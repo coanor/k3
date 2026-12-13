@@ -430,7 +430,7 @@ mod tests {
         let rendered = render_and_save_take(&mut saved, take_id, VocalEffectPreset::Ktv).unwrap();
         let filename = rendered.path.file_name().unwrap().to_str().unwrap();
         assert!(filename.starts_with(&format!("{take_id}-mix-")));
-        assert!(filename.ends_with(".wav"));
+        assert_eq!(rendered.path.extension(), Some(std::ffi::OsStr::new("wav")));
     }
 
     fn write_wav(path: &std::path::Path, channels: u16, samples: &[f32]) {

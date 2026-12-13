@@ -154,7 +154,7 @@ pub fn launch() {
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+fn create_window() -> Result<K3Window, slint::PlatformError> {
     #[cfg(target_os = "windows")]
     {
         use slint::winit_030::winit::{
@@ -169,7 +169,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             })
             .select()?;
     }
+    K3Window::new()
+}
 
+fn run() -> Result<(), Box<dyn Error>> {
     let (settings, settings_writable) = match GuiSettings::load() {
         Ok(settings) => (settings, true),
         Err(error) => {
@@ -178,7 +181,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     };
     let initial_volume = settings.volume;
-    let ui = K3Window::new()?;
+    let ui = create_window()?;
     configure_window(&ui, &settings)?;
 
     let data = Arc::new(Mutex::new(AppData {
