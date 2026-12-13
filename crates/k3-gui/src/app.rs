@@ -155,6 +155,21 @@ pub fn launch() {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
+    #[cfg(target_os = "windows")]
+    {
+        use slint::winit_030::winit::{
+            platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+            window::Icon,
+        };
+
+        let icon = Icon::from_resource(1, None).ok();
+        slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(move |attributes| {
+                attributes.with_taskbar_icon(icon.clone())
+            })
+            .select()?;
+    }
+
     let (settings, settings_writable) = match GuiSettings::load() {
         Ok(settings) => (settings, true),
         Err(error) => {

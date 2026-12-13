@@ -23,6 +23,7 @@ slint = { version = "=1.17.1", default-features = false, features = ["renderer-s
 tempfile.workspace = true
 
 [build-dependencies]
+embed-resource = "3.0.12"
 slint-build = "=1.17.1"
 fontique = { version = "=0.10.0", features = ["fontconfig-dlopen"] }
 
