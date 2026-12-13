@@ -27,8 +27,8 @@ use k3_app::{
     render_take_mix, save_lyrics_choice,
 };
 use k3_core::{
-    FileProjectRepository, LyricsTimeline, Project, ProjectPath, ProjectRepository,
-    RecordingSession, RecordingState, Take, VocalEffectPreset,
+    FileProjectRepository, KEY_SHIFT_RANGE, LyricsTimeline, Project, ProjectPath,
+    ProjectRepository, RecordingSession, RecordingState, Take, VocalEffectPreset,
 };
 use ratatui::{
     Frame, Terminal,
@@ -927,7 +927,7 @@ impl App {
 
     fn adjust_key(&mut self, delta: i8) {
         let current = self.session.project().key_shift_semitones();
-        self.set_key((current + delta).clamp(-6, 6));
+        self.set_key((current + delta).clamp(*KEY_SHIFT_RANGE.start(), *KEY_SHIFT_RANGE.end()));
     }
 
     fn reset_key(&mut self) {

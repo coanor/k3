@@ -88,6 +88,7 @@ export component K3Window inherits Window {
     in property <float> duration-seconds: 0;
     in-out property <float> volume: 1;
     in property <int> key-shift: 0;
+    property <int> min-key-shift: -12;
     in property <TrackSelection> active-track: TrackSelection.original;
     in property <bool> original-available: false;
     in property <bool> accompaniment-available: false;
@@ -340,7 +341,7 @@ export component K3Window inherits Window {
             if (event.text == Key.Delete && root.take-options.length > 0 && !root.recording-active && !root.take-busy && !root.loading && !root.current-project-separating) {
                 root.begin-delete-take(); return accept;
             }
-            if (event.text == "," && root.playback-ready && root.key-shift > -6) { root.set-key(root.key-shift - 1); return accept; }
+            if (event.text == "," && root.playback-ready && root.key-shift > root.min-key-shift) { root.set-key(root.key-shift - 1); return accept; }
             if (event.text == "." && root.playback-ready && root.key-shift < 6) { root.set-key(root.key-shift + 1); return accept; }
             if (event.text == "/" && root.playback-ready && root.key-shift != 0) { root.set-key(0); return accept; }
             if (event.text == "l" && root.playback-ready && !root.recording-active) {
@@ -1348,7 +1349,7 @@ export component K3Window inherits Window {
                             ActionButton {
                                 width: 36px;
                                 label: Strings.decrease-key;
-                                enabled: root.playback-ready && root.key-shift > -6;
+                                enabled: root.playback-ready && root.key-shift > root.min-key-shift;
                                 clicked => { root.set-key(root.key-shift - 1); }
                             }
                             Rectangle {

@@ -162,23 +162,28 @@ mod tests {
                 [phase.sin(), 0.0]
             })
             .collect::<Vec<_>>();
-        let source = SamplesBuffer::new(
-            ChannelCount::new(2).unwrap(),
-            SampleRate::new(8_000).unwrap(),
-            samples.clone(),
-        );
-        let shifted = PitchShiftSource::new(source, -4).collect::<Vec<_>>();
+        for (semitones, expected_frequency) in [(-4, 174.6), (-12, 110.0)] {
+            let source = SamplesBuffer::new(
+                ChannelCount::new(2).unwrap(),
+                SampleRate::new(8_000).unwrap(),
+                samples.clone(),
+            );
+            let shifted = PitchShiftSource::new(source, semitones).collect::<Vec<_>>();
 
-        let frame_delta = shifted.len().abs_diff(samples.len()) / 2;
-        assert!(frame_delta <= 2, "duration differs by {frame_delta} frames");
-        let (shifted_frames, _) = shifted.as_chunks::<2>();
-        assert!(shifted_frames.iter().all(|frame| frame[1].abs() < 0.000_1));
-        let left = shifted_frames
-            .iter()
-            .map(|frame| frame[0])
-            .collect::<Vec<_>>();
-        let frequency = estimate_frequency(&left[4_000..12_000], 8_000.0);
-        assert!((frequency - 174.6).abs() < 8.0, "frequency was {frequency}");
+            let frame_delta = shifted.len().abs_diff(samples.len()) / 2;
+            assert!(frame_delta <= 2, "duration differs by {frame_delta} frames");
+            let (shifted_frames, _) = shifted.as_chunks::<2>();
+            assert!(shifted_frames.iter().all(|frame| frame[1].abs() < 0.000_1));
+            let left = shifted_frames
+                .iter()
+                .map(|frame| frame[0])
+                .collect::<Vec<_>>();
+            let frequency = estimate_frequency(&left[4_000..12_000], 8_000.0);
+            assert!(
+                (frequency - expected_frequency).abs() < 8.0,
+                "frequency was {frequency}"
+            );
+        }
     }
 
     fn estimate_frequency(samples: &[f32], sample_rate: f32) -> f32 {

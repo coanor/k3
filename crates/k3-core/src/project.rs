@@ -2,6 +2,7 @@ use std::{
     fmt,
     fs::{self, File, OpenOptions},
     io::Write,
+    ops::RangeInclusive,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -12,6 +13,20 @@ use uuid::Uuid;
 
 const PROJECT_FILE: &str = "project.json";
 const PROJECT_DIRECTORIES: [&str; 5] = ["source", "stems", "takes", "lyrics", "exports"];
+
+/// Supported pitch shifts in semitones for playback and take mixes.
+pub const KEY_SHIFT_RANGE: RangeInclusive<i8> = -12..=6;
+
+fn validate_key_shift(semitones: i8) -> Result<(), ProjectError> {
+    if !KEY_SHIFT_RANGE.contains(&semitones) {
+        return Err(ProjectError::Invalid(format!(
+            "key shift must be between {} and {:+} semitones",
+            KEY_SHIFT_RANGE.start(),
+            KEY_SHIFT_RANGE.end()
+        )));
+    }
+    Ok(())
+}
 
 /// Immutable identity of the exact project document read or committed by the repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -467,13 +482,9 @@ impl Project {
     ///
     /// # Errors
     ///
-    /// Returns [`ProjectError::Invalid`] unless the shift is between -6 and +6 semitones.
+    /// Returns [`ProjectError::Invalid`] when the shift is outside [`KEY_SHIFT_RANGE`].
     pub fn set_key_shift_semitones(&mut self, semitones: i8) -> Result<(), ProjectError> {
-        if !(-6..=6).contains(&semitones) {
-            return Err(ProjectError::Invalid(
-                "key shift must be between -6 and +6 semitones".into(),
-            ));
-        }
+        validate_key_shift(semitones)?;
         self.key_shift_semitones = semitones;
         Ok(())
     }
@@ -518,11 +529,7 @@ impl Project {
                 "project title cannot be empty".into(),
             ));
         }
-        if !(-6..=6).contains(&self.key_shift_semitones) {
-            return Err(ProjectError::Invalid(
-                "key shift must be between -6 and +6 semitones".into(),
-            ));
-        }
+        validate_key_shift(self.key_shift_semitones)?;
         for path in self
             .takes
             .iter()

@@ -183,11 +183,11 @@ fn playback_service_persists_key_shift_as_a_narrow_project_change() {
     let service = PlaybackService::start(FakeAudio::default());
 
     service.execute(PlaybackCommand::Load(project)).unwrap();
-    let shifted = service.execute(PlaybackCommand::SetKeyShift(3)).unwrap();
+    let shifted = service.execute(PlaybackCommand::SetKeyShift(-12)).unwrap();
 
-    assert_eq!(shifted.key_shift_semitones, 3);
+    assert_eq!(shifted.key_shift_semitones, -12);
     let saved = FileProjectRepository.open(&project_root).unwrap();
-    assert_eq!(saved.key_shift_semitones(), 3);
+    assert_eq!(saved.key_shift_semitones(), -12);
 }
 
 #[test]

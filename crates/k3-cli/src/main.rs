@@ -110,7 +110,7 @@ enum Command {
         /// Advance recorded vocals by this many milliseconds in generated mixes.
         #[arg(long, allow_hyphen_values = true)]
         latency_ms: Option<i32>,
-        /// Shift playback and backing tracks by -6 to +6 semitones without changing speed.
+        /// Shift playback and backing tracks by -12 to +6 semitones without changing speed.
         #[arg(long, allow_hyphen_values = true)]
         key: Option<i8>,
         /// Do not query LRCLIB when the project has no local synced lyrics.

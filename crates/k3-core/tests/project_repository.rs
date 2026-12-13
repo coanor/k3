@@ -94,11 +94,12 @@ fn project_key_is_validated_and_persisted() {
         .unwrap();
 
     assert_eq!(project.key_shift_semitones(), 0);
-    project.set_key_shift_semitones(3).unwrap();
+    project.set_key_shift_semitones(-12).unwrap();
     repository.save(&mut project).unwrap();
-    assert_eq!(repository.open(&root).unwrap().key_shift_semitones(), 3);
+    assert_eq!(repository.open(&root).unwrap().key_shift_semitones(), -12);
+    assert!(project.set_key_shift_semitones(-13).is_err());
     assert!(project.set_key_shift_semitones(7).is_err());
-    assert_eq!(project.key_shift_semitones(), 3);
+    assert_eq!(project.key_shift_semitones(), -12);
 }
 
 #[test]

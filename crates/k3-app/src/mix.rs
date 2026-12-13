@@ -453,12 +453,15 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        project.set_key_shift_semitones(-2).unwrap();
+        project.set_key_shift_semitones(-12).unwrap();
         let shifted = ensure_take_render(project, "take-1", VocalEffectPreset::Theater)
             .unwrap()
             .expect("changed key must rebuild the mix before playback");
         assert_ne!(shifted.path, theater.path);
-        assert_eq!(project.take("take-1").unwrap().rendered_key_semitones(), -2);
+        assert_eq!(
+            project.take("take-1").unwrap().rendered_key_semitones(),
+            -12
+        );
         assert!(!theater.path.exists());
         fs::remove_file(&shifted.path).unwrap();
         assert!(
