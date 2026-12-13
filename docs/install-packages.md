@@ -50,9 +50,9 @@ Recommendations are stored in `runtime/python/k3-hardware.json`. The GUI applies
 
 All profiles preserve backing vocals in the accompaniment by default. To skip that pass, pass `--no-preserve-backing-vocals` to `k3 separate`, set `K3_PRESERVE_BACKING_VOCALS=false` for the batch scripts, or set `separation.preserve_backing_vocals` to `false` in the Windows batch or library TUI configuration.
 
-With multiple GPUs, setup selects the compatible GPU with the most VRAM and records its UUID. `CUDA_VISIBLE_DEVICES` overrides selection and preserves the first visible device. After changing cards, run an upgrade to select the new runtime. Dependency downloads remain cached in `.k3-download-cache` next to the installation directory, on the selected disk, so upgrades can reuse large PyTorch packages. You may delete that cache after setup; it is not required to run K3.
+With multiple GPUs, setup selects the compatible GPU with the most VRAM and records its UUID. `CUDA_VISIBLE_DEVICES` overrides selection and preserves the first visible device, including an [NVIDIA MIG instance](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/mig-device-names.html). Setup validates an explicitly selected MIG instance on that partition. After changing cards, run an upgrade to select the new runtime. Dependency downloads remain cached in `.k3-download-cache` next to the installation directory, on the selected disk, so upgrades can reuse large PyTorch packages. You may delete that cache after setup; it is not required to run K3.
 
-For a source checkout, `bash python/separator/scripts/install-gpu.sh` or `powershell -NoProfile -ExecutionPolicy Bypass -File .\install-separator.ps1` uses the same automatic selection. `install-cpu.sh` or `install-separator.ps1 -Backend cpu` forces CPU.
+For a source checkout, `bash python/separator/scripts/install-gpu.sh` or `powershell -NoProfile -ExecutionPolicy Bypass -File .\install-separator.ps1` uses the same automatic selection. `install-cpu.sh` or `install-separator.ps1 -Backend cpu` forces CPU. `install-separator.ps1 -Backend gpu` requires GPU detection and validation to succeed.
 
 ### Choosing a separation device
 

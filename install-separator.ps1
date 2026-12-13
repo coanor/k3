@@ -46,7 +46,7 @@ function Set-JsonProperty {
         [AllowNull()][object]$Value
     )
 
-    if ($Object.PSObject.Properties.Name -contains $Name) {
+    if ($null -ne $Object.PSObject.Properties[$Name]) {
         $Object.$Name = $Value
     } else {
         $Object | Add-Member -MemberType NoteProperty -Name $Name -Value $Value
@@ -155,24 +155,12 @@ $config = if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
 } else {
     [PSCustomObject]@{}
 }
-if (-not ($config.PSObject.Properties.Name -contains "separation")) {
-    $config | Add-Member -MemberType NoteProperty -Name "separation" -Value ([PSCustomObject]@{})
+if ($null -eq $config.PSObject.Properties["separation"] -or $null -eq $config.separation) {
+    Set-JsonProperty -Object $config -Name "separation" -Value ([PSCustomObject]@{})
 }
 Set-JsonProperty -Object $config.separation -Name "worker" -Value $worker
 Set-JsonProperty -Object $config.separation -Name "model_dir" -Value $modelDir
 Set-JsonProperty -Object $config.separation -Name "log_dir" -Value $logDir
-$hardware = Get-Content -LiteralPath (Join-Path $VenvPath "k3-hardware.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-if (-not ($config.separation.PSObject.Properties.Name -contains "profile")) {
-    Set-JsonProperty -Object $config.separation -Name "profile" -Value $hardware.separation.profile
-}
-foreach ($property in $hardware.separation.PSObject.Properties) {
-    if (-not ($config.separation.PSObject.Properties.Name -contains $property.Name)) {
-        if ($config.separation.profile -ne $hardware.separation.profile) { continue }
-        if (($config.separation.PSObject.Properties.Name -contains "model") -and
-            $config.separation.model -ne $hardware.separation.model) { continue }
-        Set-JsonProperty -Object $config.separation -Name $property.Name -Value $property.Value
-    }
-}
 $json = $config | ConvertTo-Json -Depth 10
 [IO.File]::WriteAllText(
     [IO.Path]::GetFullPath($ConfigPath),

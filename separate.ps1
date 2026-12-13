@@ -31,8 +31,8 @@ function Get-PropertyValue {
         [AllowNull()][object]$Default
     )
 
-    if ($null -ne $Object -and $Object.PSObject.Properties.Name -contains $Name) {
-        return $Object.$Name
+    if ($null -ne $Object -and $null -ne $Object.PSObject.Properties[$Name]) {
+        return $Object.PSObject.Properties[$Name].Value
     }
     return $Default
 }
@@ -137,24 +137,31 @@ if (-not (Test-Path -LiteralPath $worker -PathType Leaf)) {
     throw "Windows separation worker not found: $worker. Run .\install-separator.ps1 first."
 }
 
-$recommendations = $null
+$plan = $null
+$workerDirectory = Split-Path -Parent $worker
+$workerPlan = if ((Split-Path -Leaf $workerDirectory) -eq "Scripts") {
+    Join-Path (Split-Path -Parent $workerDirectory) "k3-hardware.json"
+}
 foreach ($planPath in @(
+    $workerPlan,
     (Join-Path $PSScriptRoot "runtime\python\k3-hardware.json"),
     (Join-Path $PSScriptRoot ".venv-separator\k3-hardware.json")
 )) {
-    if (Test-Path -LiteralPath $planPath -PathType Leaf) {
+    if ($planPath -and (Test-Path -LiteralPath $planPath -PathType Leaf)) {
         try {
-            $plan = Get-Content -LiteralPath $planPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ((Get-PropertyValue -Object $plan -Name "schema_version" -Default 0) -eq 1) {
-                $recommendations = Get-PropertyValue -Object $plan -Name "separation" -Default $null
+            $candidate = Get-Content -LiteralPath $planPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ((Get-PropertyValue -Object $candidate -Name "schema_version" -Default 0) -eq 1) {
+                $plan = $candidate
                 break
             }
         } catch { Write-Warning "Could not read runtime recommendations: $planPath" }
     }
 }
+$recommendations = Get-PropertyValue -Object $plan -Name "separation" -Default $null
+$runtimeBackend = Get-PropertyValue -Object $plan -Name "backend" -Default "cpu"
 $recommendedProfile = Get-PropertyValue -Object $recommendations -Name "profile" -Default "quality"
 if ($selectedDevice -eq "cpu" -or ($selectedDevice -eq "gpu" -and
-    ($null -eq $recommendations -or (Get-PropertyValue -Object $plan -Name "backend" -Default "cpu") -eq "cpu"))) {
+    ($null -eq $recommendations -or $runtimeBackend -eq "cpu"))) {
     $recommendations = [PSCustomObject]@{
         profile = "fast"; model = "uvr-mdx-karaoke-2"
         segment_size = $(if ($selectedDevice -eq "cpu") { 256 } else { 128 })
@@ -193,10 +200,18 @@ $defaultSegment = if ($useRecommendations) {
 $defaultAutocast = if ($useRecommendations) {
     Get-PropertyValue -Object $recommendations -Name "autocast" -Default $true
 } else { $true }
+$configuredSegment = Get-PropertyValue -Object $separationConfig -Name "segment_size" -Default $defaultSegment
+$configuredAutocast = Get-PropertyValue -Object $separationConfig -Name "autocast" -Default $null
+# Older source installers copied the CPU preset into config.json without marking it.
+# Let the accelerator pick its own segment for that complete preset. An environment override still wins.
+$usingAccelerator = $selectedDevice -eq "gpu" -or ($selectedDevice -eq "auto" -and $runtimeBackend -eq "cuda")
+$legacyCpuPreset = $usingAccelerator -and $configuredProfile -eq "fast" -and $configuredSegment -eq 256 -and
+    (Get-PropertyValue -Object $separationConfig -Name "model" -Default $null) -eq "uvr-mdx-karaoke-2" -and
+    $configuredAutocast -is [bool] -and -not $configuredAutocast
 $segmentSize = if (-not [string]::IsNullOrWhiteSpace($env:K3_SEGMENT_SIZE)) {
     $env:K3_SEGMENT_SIZE
 } elseif ($profile -eq $configuredProfile) {
-    Get-PropertyValue -Object $separationConfig -Name "segment_size" -Default $defaultSegment
+    if ($legacyCpuPreset) { $defaultSegment } else { $configuredSegment }
 } else {
     $null
 }

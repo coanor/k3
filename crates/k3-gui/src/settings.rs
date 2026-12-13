@@ -304,34 +304,42 @@ impl GuiSettings {
             && let Ok(script) = crate::separation::bundled_script()
             && let Some(root) = script.parent()
         {
-            let candidates = [
-                (root.join("config.json"), false),
-                (root.join("runtime/python/k3-hardware.json"), true),
-                (root.join(".venv-separator/k3-hardware.json"), true),
-            ];
-            for (candidate, requires_schema) in candidates {
-                if let Ok(bytes) = fs::read(candidate)
-                    && let Ok(plan) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                    && (!requires_schema || plan["schema_version"] == 1)
-                {
-                    if !requires_schema
-                        && let Ok(device) =
-                            serde_json::from_value(plan["separation"]["device"].clone())
-                    {
-                        settings.separation_device = device;
+            let config = fs::read(root.join("config.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .unwrap_or_default();
+            let separation = &config["separation"];
+            if let Ok(device) = serde_json::from_value(separation["device"].clone()) {
+                settings.separation_device = device;
+            }
+            if let Ok(profile) = serde_json::from_value(separation["profile"].clone()) {
+                settings.separation_profile = profile;
+            } else {
+                let worker = separation["worker"].as_str().map(|path| root.join(path));
+                let worker_plan = worker
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .filter(|path| path.ends_with("Scripts"))
+                    .and_then(Path::parent)
+                    .map(|path| path.join("k3-hardware.json"));
+                let mut candidates = worker_plan.into_iter().chain([
+                    root.join("runtime/python/k3-hardware.json"),
+                    root.join(".venv-separator/k3-hardware.json"),
+                ]);
+                if let Some(profile) = candidates.find_map(|candidate| {
+                    let bytes = fs::read(candidate).ok()?;
+                    let plan: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+                    if plan["schema_version"] != 1 {
+                        return None;
                     }
-                    if let Ok(profile) =
-                        serde_json::from_value(plan["separation"]["profile"].clone())
-                    {
-                        settings.separation_profile = if requires_schema
-                            && settings.separation_device == GuiSeparationDevice::Cpu
-                        {
+                    serde_json::from_value(plan["separation"]["profile"].clone()).ok()
+                }) {
+                    settings.separation_profile =
+                        if settings.separation_device == GuiSeparationDevice::Cpu {
                             GuiSeparationProfile::Fast
                         } else {
                             profile
                         };
-                        break;
-                    }
                 }
             }
         }

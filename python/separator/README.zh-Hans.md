@@ -45,9 +45,11 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\install-separator.ps1 -Backend gpu
 ```
 
-默认自动检测；需要强制 CPU 安装时使用 `-Backend cpu`。脚本会创建 `.venv-separator`、安装
-PyTorch 与 worker、准备用户态 FFmpeg，并更新同目录 `config.json` 的 worker
-和模型路径。Windows 不需要预装 `uv` 或系统 FFmpeg。
+默认自动检测。`-Backend gpu` 要求检测到 GPU 且通过验证，`-Backend cpu` 强制安装 CPU 版本。
+脚本会创建 `.venv-separator`、安装 PyTorch 与 worker、准备用户态 FFmpeg，并更新同目录
+`config.json` 的 worker 和模型路径。硬件推荐保存在 worker 的 `k3-hardware.json`。
+如果 `config.json` 仍包含旧安装器写入的完整 Fast CPU 预设，Windows 批处理脚本会在使用 GPU 时
+调整分段，`K3_SEGMENT_SIZE` 可覆盖当次分段。Windows 不需要预装 `uv` 或系统 FFmpeg。
 worker 会将 JSON-lines 协议的标准输入和标准输出强制设为 UTF-8，因此中文歌曲名、
 project 名和路径不依赖 Windows 当前代码页。
 

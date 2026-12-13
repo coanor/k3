@@ -32,10 +32,16 @@ Source Windows setup requires 64-bit Python 3.11 and the Python Launcher:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-separator.ps1
 # Force a CPU runtime:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-separator.ps1 -Backend cpu
+# Require a working GPU runtime:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-separator.ps1 -Backend gpu
 ```
 
 The script creates `.venv-separator`, installs dependencies and updates worker/model
-paths in `config.json`. Existing separation preferences are preserved. System FFmpeg
+paths in `config.json`. Hardware recommendations stay in the worker's
+`k3-hardware.json`, and the script preserves existing separation preferences.
+If `config.json` contains the complete Fast CPU preset written by an earlier installer,
+the Windows batch script adjusts its segment when using an accelerator.
+`K3_SEGMENT_SIZE` can override the segment for that run. System FFmpeg
 and `uv` are not required on Windows. Source install scripts use a controlled direct
 dependency set because built-in checkpoints do not need optional `diffq` extensions.
 

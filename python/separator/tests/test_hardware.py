@@ -92,6 +92,35 @@ class HardwareTests(unittest.TestCase):
               patch("k3_separator.hardware.subprocess.run", side_effect=subprocess.TimeoutExpired("smi", 10))):
             self.assertEqual([], detect_nvidia())
 
+    def test_mig_visibility_uses_the_parent_architecture_and_partition_memory(self):
+        rows = ("0, GPU-parent, NVIDIA A100, 8.0, 40960, 580.0\n"
+                "1, GPU-other, NVIDIA Blackwell, 10.0, 81920, 580.0\n")
+        listing = ("GPU 0: NVIDIA A100 (UUID: GPU-parent)\n"
+                   "  MIG 1g.5gb Device 0: (UUID: MIG-slice)\n"
+                   "GPU 1: NVIDIA Blackwell (UUID: GPU-other)\n"
+                   "  MIG 1c.3g.40gb Device 0: (UUID: MIG-other)\n")
+
+        def run(arguments, **_):
+            return subprocess.CompletedProcess(arguments, 0, listing if arguments[-1] == "-L" else rows)
+
+        with (patch("k3_separator.hardware._nvidia_smi", return_value="nvidia-smi"),
+              patch("k3_separator.hardware.subprocess.run", side_effect=run),
+              patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "MIG-slice,MIG-other"}, clear=True)):
+            plan = select_runtime(detect_nvidia(), "linux", "x86_64", "gpu")
+            self.assertEqual(("cuda", "cu126", "fast"),
+                             (plan.backend, plan.torch_build, plan.separation["profile"]))
+            self.assertEqual(("MIG-slice", 5120), (plan.gpu.uuid, plan.gpu.memory_mib))
+            self.assertEqual([], detect_nvidia("MIG-missing,MIG-slice"))
+            (other,) = detect_nvidia("MIG-other")
+            self.assertEqual(((10, 0), 40960), (other.capability, other.memory_mib))
+            (legacy,) = detect_nvidia("MIG-GPU-parent/1/2")
+            self.assertEqual(("MIG-GPU-parent/1/2", 0), (legacy.uuid, legacy.memory_mib))
+
+            os.environ.pop("CUDA_VISIBLE_DEVICES")
+            with patch("k3_separator.hardware.read_plan", return_value=plan.document()):
+                configure_device()
+            self.assertEqual("MIG-slice", os.environ["CUDA_VISIBLE_DEVICES"])
+
     def test_metadata_roundtrip_and_malformed_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -120,6 +149,48 @@ class HardwareTests(unittest.TestCase):
 
 
 class SetupRuntimeTests(unittest.TestCase):
+    def test_explicit_gpu_without_accelerator_stops_before_install(self):
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("k3_separator.hardware.detect_nvidia", return_value=[]),
+              patch("k3_separator.hardware.sys.platform", "linux"),
+              patch("k3_separator.setup_runtime.subprocess.run") as run):
+            root = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "no supported accelerator"):
+                install_torch(root / "bin/python", "uv", "gpu")
+            run.assert_not_called()
+            self.assertIsNone(read_plan(root))
+
+    def test_explicit_gpu_probe_preserves_mig_and_does_not_fall_back(self):
+        device = NvidiaGpu(0, "MIG-slice", "Fixture A100", (8, 0), 5120, (580, 0))
+        plan = select_runtime([device], "linux", "x86_64", "gpu")
+        original = select_runtime([], "linux", "x86_64", "cpu")
+        for probe_fails in (False, True):
+            with self.subTest(probe_fails=probe_fails), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                python = root / ("python.exe" if os.name == "nt" else "bin/python3")
+                write_plan(root, original)
+
+                def run(arguments, **_):
+                    self.assertEqual(original.document(), read_plan(root))
+                    if probe_fails and "--check" in arguments:
+                        raise subprocess.CalledProcessError(1, arguments)
+                    return subprocess.CompletedProcess(arguments, 0)
+
+                with (patch("k3_separator.setup_runtime.detect_runtime", return_value=plan) as detect,
+                      patch("k3_separator.setup_runtime.shutil.disk_usage", return_value=SimpleNamespace(free=64 * 1024**3)),
+                      patch("k3_separator.setup_runtime.subprocess.run", side_effect=run) as commands):
+                    if probe_fails:
+                        with self.assertRaisesRegex(RuntimeError, "GPU runtime validation failed"):
+                            install_torch(python, "uv", "gpu")
+                    else:
+                        self.assertEqual(plan, install_torch(python, "uv", "gpu"))
+                    detect.assert_called_once_with("gpu")
+                    install, probe = commands.call_args_list
+                    self.assertIn("torch==2.11.0+cu126", install.args[0])
+                    self.assertEqual(["--check", "cuda"], probe.args[0][-2:])
+                    self.assertEqual("MIG-slice", probe.kwargs["env"]["CUDA_VISIBLE_DEVICES"])
+                    self.assertEqual("cpu" if probe_fails else "cuda", read_plan(root)["backend"])
+
     def test_gpu_install_checks_kernels_then_falls_back_to_cpu(self):
         selected = select_runtime([gpu()], "linux", "x86_64")
         cpu = select_runtime([], "linux", "x86_64", "cpu")

@@ -40,17 +40,18 @@ def install_torch(python: Path, uv: str | Path | None = None,
         subprocess.run(args, check=True, env=environment)
 
     install(plan)
-    write_plan(python_root, plan)
     if plan.backend != "cpu":
         probe = Path(__file__).with_name("hardware.py")
         try:
             subprocess.run([str(python), "-I", "-X", "utf8", str(probe), "--check", plan.backend],
                            check=True, env=environment, timeout=120)
         except subprocess.SubprocessError as error:
+            if backend == "gpu":
+                raise RuntimeError(f"GPU runtime validation failed: {error}") from error
             print(f"Accelerator validation failed ({error}); preparing the CPU runtime instead.", flush=True)
             plan = detect_runtime("cpu")
             install(plan)
-            write_plan(python_root, plan)
+    write_plan(python_root, plan)
     return plan
 
 

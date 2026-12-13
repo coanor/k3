@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import csv
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -62,22 +63,49 @@ def _nvidia_smi() -> str | None:
     return None
 
 
-def detect_nvidia() -> list[NvidiaGpu]:
+def _nvidia_output(executable: str, *arguments: str) -> str:
+    try:
+        return subprocess.run(
+            [executable, *arguments],
+            check=True, capture_output=True, text=True, timeout=10,
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}),
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _visible_mig(executable: str, devices: list[NvidiaGpu], token: str) -> list[NvidiaGpu]:
+    physical_devices = {gpu.uuid: gpu for gpu in devices}
+    parent = None
+    legacy_parent = re.fullmatch(r"MIG-(GPU-[\w-]+)/\d+/\d+", token)
+    legacy_gpu = None
+    for line in _nvidia_output(executable, "-L").splitlines():
+        line = line.strip()
+        if line.startswith("GPU "):
+            match = re.search(r"\(UUID:\s*(GPU-[^)]+)\)", line)
+            parent = physical_devices.get(match[1]) if match else None
+            continue
+        instance = re.fullmatch(r"MIG (\S+)\s+Device\s+\d+:\s*\(UUID:\s*(MIG-[^)]+)\)", line)
+        if parent is None or instance is None:
+            continue
+        if instance[2] == token:
+            memory = re.search(r"\.(\d+)gb(?:\+.*)?$", instance[1])
+            return [replace(parent, uuid=token, memory_mib=int(memory[1]) * 1024 if memory else 0)]
+        if legacy_parent and legacy_parent[1] == parent.uuid:
+            # CUDA validates this instance during the probe. The parent list
+            # does not associate modern MIG UUIDs with legacy instance IDs.
+            legacy_gpu = replace(parent, uuid=token, memory_mib=0)
+    return [legacy_gpu] if legacy_gpu else []
+
+
+def detect_nvidia(visibility: str | None = None) -> list[NvidiaGpu]:
     executable = _nvidia_smi()
     if executable is None:
         return []
-    try:
-        result = subprocess.run(
-            [executable, "--query-gpu=index,uuid,name,compute_cap,memory.total,driver_version",
-             "--format=csv,noheader,nounits"],
-            check=True, capture_output=True, text=True, timeout=10,
-            **({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
+    output = _nvidia_output(executable, "--query-gpu=index,uuid,name,compute_cap,memory.total,driver_version",
+                            "--format=csv,noheader,nounits")
     devices = []
-    visibility = os.environ.get("CUDA_VISIBLE_DEVICES")
-    for fields in csv.reader(result.stdout.splitlines(), skipinitialspace=True):
+    for fields in csv.reader(output.splitlines(), skipinitialspace=True):
         try:
             index, uuid, name, capability, memory, driver = (value.strip() for value in fields)
             cc = tuple(int(value) for value in capability.split("."))
@@ -89,10 +117,14 @@ def detect_nvidia() -> list[NvidiaGpu]:
         except (ValueError, TypeError):
             continue
     if visibility is None:
+        visibility = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if visibility is None or not devices:
         return devices
     # CUDA stops at an invalid visibility token; never skip it to enable a
     # later GPU. Only the first visible device is used by the worker.
     token = visibility.split(",", 1)[0].strip()
+    if token.startswith("MIG-"):
+        return _visible_mig(executable, devices, token)
     matches = [gpu for gpu in devices if token == str(gpu.index)
                or (token.startswith("GPU-") and gpu.uuid.startswith(token))]
     # UUID prefixes must uniquely identify a physical card.
@@ -123,11 +155,15 @@ def select_runtime(gpus: list[NvidiaGpu], system: str, machine: str,
                             autocast=True)
         elif gpu.capability >= (7, 5) and gpu.memory_mib >= 6 * 1024:
             defaults.update(profile="balanced", model="uvr-mdx-inst-hq-3", autocast=False)
+        name = f"{gpu.name} MIG instance" if gpu.uuid.startswith("MIG-") else gpu.name
+        memory = f"{gpu.memory_mib} MiB, " if gpu.memory_mib else ""
         return RuntimePlan("cuda", build, gpu, defaults,
-                           f"Selected {gpu.name} ({gpu.memory_mib} MiB, compute capability {gpu.capability[0]}.{gpu.capability[1]})")
+                           f"Selected {name} ({memory}compute capability {gpu.capability[0]}.{gpu.capability[1]})")
     if backend != "cpu" and apple:
         return RuntimePlan("mps", "default", None, dict(cpu_defaults, segment_size=128),
                            "Apple Silicon uses the native PyTorch MPS backend")
+    if backend == "gpu":
+        raise RuntimeError("GPU runtime requested, but no supported accelerator and driver were detected.")
     reason = "CPU runtime requested" if backend == "cpu" else "No supported accelerator and driver were detected; using CPU"
     return RuntimePlan("cpu", base_build, None, cpu_defaults, reason)
 
@@ -170,10 +206,11 @@ def configure_device() -> None:
     """Use the installation's selected GPU unless the user explicitly controls visibility."""
     plan = read_plan()
     gpu = plan.get("gpu") if plan else None
-    if ("CUDA_VISIBLE_DEVICES" not in os.environ and gpu
-            and isinstance(gpu.get("uuid"), str) and gpu["uuid"].startswith("GPU-")
-            and any(device.uuid == gpu["uuid"] for device in detect_nvidia())):
-        os.environ["CUDA_VISIBLE_DEVICES"] = gpu["uuid"]
+    uuid = gpu.get("uuid") if gpu else None
+    if ("CUDA_VISIBLE_DEVICES" not in os.environ and isinstance(uuid, str)
+            and uuid.startswith(("GPU-", "MIG-"))
+            and any(device.uuid == uuid for device in detect_nvidia(uuid))):
+        os.environ["CUDA_VISIBLE_DEVICES"] = uuid
 
 
 def separation_defaults(device: str = "auto") -> dict[str, Any]:
