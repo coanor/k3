@@ -67,8 +67,6 @@ export component K3Window inherits Window {
         duration: root.follow-lyrics ? 280ms : 0ms;
         easing: ease-out;
     }
-    changed active-lyric => { root.follow-current-lyric(); }
-    changed follow-lyrics => { root.follow-current-lyric(); }
     in-out property <int> focus-search-serial: 0;
 
     in property <string> song-title: Strings.choose-project;
@@ -209,12 +207,6 @@ export component K3Window inherits Window {
         let minutes = floor(total / 60);
         let remainder = total - minutes * 60;
         return minutes + (remainder < 10 ? ":0" : ":") + remainder;
-    }
-
-    function follow-current-lyric() {
-        if (root.follow-lyrics && root.active-lyric >= 0) {
-            root.lyric-scroll-y = min(180px - root.active-lyric * 64px, 0px);
-        }
     }
 
     function toggle-recording() {
@@ -814,6 +806,20 @@ export component K3Window inherits Window {
                         }
 
                         if root.lyrics.length > 0: lyrics-list := ListView {
+                            property <length> row-height: 64px;
+                            property <bool> following-current: root.follow-lyrics && root.active-lyric >= 0 && self.visible-height > 0px;
+                            property <length> follow-offset: {
+                                let anchor = min(180px, max(0px, (self.visible-height - 2 * self.row-height) / 2));
+                                let bottom = min(0px, self.visible-height - root.lyrics.length * self.row-height);
+                                return clamp(anchor - root.active-lyric * self.row-height, bottom, 0px);
+                            }
+                            function follow-current-lyric() {
+                                let offset = self.follow-offset;
+                                if (self.following-current) { root.lyric-scroll-y = offset; }
+                            }
+                            init => { self.follow-current-lyric(); }
+                            changed following-current => { self.follow-current-lyric(); }
+                            changed follow-offset => { self.follow-current-lyric(); }
                             viewport-y <=> root.lyric-scroll-y;
                             scrolled => { root.follow-lyrics = false; }
                             for lyric[index] in root.lyrics: lyric-row := Rectangle {
@@ -822,7 +828,7 @@ export component K3Window inherits Window {
                                 property <bool> played: index < self.cue-index;
                                 property <bool> countdown: index == root.lyric-countdown-index && root.lyric-countdown-dots > 0;
 
-                                height: 64px;
+                                height: lyrics-list.row-height;
                                 background: transparent;
 
                                 Rectangle {

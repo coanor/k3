@@ -1867,6 +1867,7 @@ fn start_gui_recording(
             };
             match result {
                 Ok(started) => {
+                    ui.set_follow_lyrics(true);
                     ui.set_recording_state(RecordingState::Recording);
                     ui.set_recording_message(format!("Recording · {}", started.device).into());
                     clear_general_error(&ui);
