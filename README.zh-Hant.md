@@ -15,8 +15,8 @@ Python 或 uv。安裝程式會讓你選擇磁碟和目錄，確認後下載目�
 **2–10 GiB**，保留的相依套件快取還需額外空間；
 Windows ARM64 和 Intel macOS 的精簡 CLI 安裝需預留 **512 MiB**。
 
-**目前正式版本：[v0.1.2](https://github.com/coanor/k3/releases/tag/v0.1.2)。
-六平台線上安裝已通過驗證；請選擇下面對應系統的一行命令。**
+**目前正式版本：[v0.1.7](https://github.com/coanor/k3/releases/tag/v0.1.7)。
+請選擇下面對應系統的一行線上安裝命令。**
 
 系統需求：Linux 需 glibc ≥ 2.39（如 Ubuntu 24.04），macOS 需 14 或更高，Windows x64
 需 Windows 10/11，Windows ARM64 需 Windows 11。Ubuntu 24.04 安裝前準備執行階段函式庫：
@@ -25,21 +25,21 @@ Windows ARM64 和 Intel macOS 的精簡 CLI 安裝需預留 **512 MiB**。
 sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri
 ```
 
-### 一行安裝：v0.1.2
+### 一行安裝：v0.1.7
 
 複製對應系統的一行命令即可開始安裝，無需登入 GitHub 或手動下載平台元件。
-以下命令明確選擇正式版 `v0.1.2`。
+以下命令明確選擇正式版 `v0.1.7`。
 
 Linux/macOS：
 
 ```bash
-curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.2/install.sh | bash -s -- --version v0.1.2
+curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.7/install.sh | bash -s -- --version v0.1.7
 ```
 
 Windows PowerShell：
 
 ```powershell
-irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.2/get.ps1 | iex
+irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.7/get.ps1 | iex
 ```
 
 腳本從終端機讀取選擇磁碟和確認輸入。Windows 啟動腳本自動驗證安裝入口的 SHA-256 並處理 UTF-8 編碼；
@@ -53,7 +53,7 @@ irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.2/get.
 Linux/macOS：
 
 ```bash
-release_url='https://github.com/coanor/k3/releases/download/v0.1.2'
+release_url='https://github.com/coanor/k3/releases/download/v0.1.7'
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh" -o install.sh &&
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh.sha256" -o install.sh.sha256 &&
 if command -v sha256sum >/dev/null; then
@@ -61,7 +61,7 @@ if command -v sha256sum >/dev/null; then
 else
     shasum -a 256 --check install.sh.sha256
 fi &&
-bash ./install.sh --version v0.1.2
+bash ./install.sh --version v0.1.7
 ```
 
 Windows PowerShell：
@@ -69,14 +69,14 @@ Windows PowerShell：
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.2'
+    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.7'
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1" -OutFile .\install.ps1
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1.sha256" -OutFile .\install.ps1.sha256
     $expected = ((Get-Content .\install.ps1.sha256 -Raw).Trim() -split '\s+')[0]
     if ((Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
         throw 'Installer script SHA-256 verification failed'
     }
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.2
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.7
 }
 ```
 
@@ -99,7 +99,7 @@ Windows PowerShell：
 <details>
 <summary>可選：從 Actions 元件安裝</summary>
 
-1. 登入 GitHub，開啟[v0.1.2 發行版建置](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.2)，
+1. 登入 GitHub，開啟[v0.1.7 發行版建置](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.7)，
    在頁面底部 Artifacts 下載 **`online-support`** 和上表中與你的系統對應的一組元件。
    建置產物保留 14 天；若已過期，請從 [Actions](https://github.com/coanor/k3/actions/workflows/dist.yml)
    選擇較新的成功六平台建置，並從同一次建置下載兩組檔案。
