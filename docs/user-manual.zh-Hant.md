@@ -13,18 +13,18 @@ GUI 支援 **Windows x64** 和 **Linux x64/ARM64**。
 macOS 和 Windows ARM64 目前僅提供 CLI/TUI，這些平台請參閱
 [專案 README](https://github.com/coanor/k3)。
 
-安裝 [v0.1.6 正式版](https://github.com/coanor/k3/releases/tag/v0.1.6)：
+安裝 [v0.1.7 正式版](https://github.com/coanor/k3/releases/tag/v0.1.7)：
 
 Windows：開啟 PowerShell，貼上並執行：
 
 ```powershell
-irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.6/get.ps1 | iex
+irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.7/get.ps1 | iex
 ```
 
 Linux：開啟終端機，貼上並執行：
 
 ```bash
-curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.6/install.sh | bash -s -- --version v0.1.6
+curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.7/install.sh | bash -s -- --version v0.1.7
 ```
 
 選擇**至少有 12 GiB 可用空間（CUDA 需 24 GiB）**的磁碟，輸入新的或空的安裝目錄，再輸入 `y` 確認。
