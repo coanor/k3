@@ -64,7 +64,7 @@ class SeparationServiceTests(unittest.TestCase):
                     self.assertEqual("fast", provenance["profile"])
                     self.assertEqual(128, provenance["runtime_options"]["segment_size"])
                     self.assertFalse(provenance["runtime_options"]["autocast"])
-                    self.assertNotIn("backing_vocals", result)
+                    self.assertEqual(b"backing vocals", Path(result["backing_vocals"]).read_bytes())
                 elif name == "explicit":
                     self.assertEqual("mel-band-roformer-kim-vocal-2", provenance["checkpoint_id"])
                     self.assertEqual(64, provenance["runtime_options"]["segment_size"])
@@ -72,6 +72,7 @@ class SeparationServiceTests(unittest.TestCase):
                     self.assertIn("backing_vocals", result)
                 else:
                     self.assertEqual(128, provenance["runtime_options"]["segment_size"])
+                    self.assertNotIn("backing_vocals", result)
 
     def test_hardware_defaults_preserve_registry_overrides(self) -> None:
         defaults = {"profile": "fast", "model": "uvr-mdx-karaoke-2", "segment_size": 128,

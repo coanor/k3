@@ -107,7 +107,7 @@ def select_runtime(gpus: list[NvidiaGpu], system: str, machine: str,
     apple = system == "darwin" and machine.lower() in {"arm64", "aarch64"}
     base_build = "default" if system == "darwin" else "cpu"
     cpu_defaults = {"profile": "fast", "model": "uvr-mdx-karaoke-2", "segment_size": 256,
-                    "autocast": False, "preserve_backing_vocals": False}
+                    "autocast": False}
     minimum_driver = (528, 33) if system == "win32" else (525, 60, 13)
     supported_host = system in {"linux", "win32"} and machine.lower() in {"amd64", "x86_64"}
     supported = [gpu for gpu in gpus if supported_host
@@ -120,7 +120,7 @@ def select_runtime(gpus: list[NvidiaGpu], system: str, machine: str,
         defaults = dict(cpu_defaults, segment_size=128)
         if gpu.capability >= (7, 5) and gpu.memory_mib >= 8 * 1024:
             defaults.update(profile="quality", model="bs-roformer-viperx-1297", segment_size=256,
-                            autocast=True, preserve_backing_vocals=True)
+                            autocast=True)
         elif gpu.capability >= (7, 5) and gpu.memory_mib >= 6 * 1024:
             defaults.update(profile="balanced", model="uvr-mdx-inst-hq-3", autocast=False)
         return RuntimePlan("cuda", build, gpu, defaults,
@@ -159,7 +159,6 @@ def read_plan(python_root: Path | None = None) -> dict[str, Any] | None:
                 or isinstance(settings.get("segment_size"), bool)
                 or not 1 <= settings["segment_size"] <= 4096
                 or not isinstance(settings.get("autocast"), bool)
-                or not isinstance(settings.get("preserve_backing_vocals"), bool)
                 or (gpu is not None and not isinstance(gpu, dict))):
             return None
         return document

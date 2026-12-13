@@ -188,12 +188,11 @@ try:
     settings = separation_defaults(os.environ.get("K3_DEVICE", "auto"))
 except ImportError:
     settings = {}
-for key, fallback in (("profile", "quality"), ("model", ""), ("segment_size", ""),
-                      ("autocast", True), ("preserve_backing_vocals", True)):
+for key, fallback in (("profile", "quality"), ("model", ""), ("segment_size", ""), ("autocast", True)):
     print(str(settings.get(key, fallback)).lower())
 PY
 )
-if [[ ${#hardware_defaults[@]} -ne 5 ]]; then
+if [[ ${#hardware_defaults[@]} -ne 4 ]]; then
     echo "k3-separate: could not read runtime defaults" >&2
     exit 1
 fi
@@ -201,12 +200,10 @@ profile="${K3_PROFILE:-${hardware_defaults[0]}}"
 model_id="${K3_MODEL:-}"
 segment_size="${K3_SEGMENT_SIZE:-}"
 default_autocast=true
-default_backing=true
 if [[ "$profile" == "${hardware_defaults[0]}" && ( -z "$model_id" || "$model_id" == "${hardware_defaults[1]}" ) ]]; then
     model_id="${model_id:-${hardware_defaults[1]}}"
     segment_size="${segment_size:-${hardware_defaults[2]}}"
     default_autocast="${hardware_defaults[3]}"
-    default_backing="${hardware_defaults[4]}"
 fi
 case "${K3_AUTOCAST:-$default_autocast}" in
     1|true|yes|on)
@@ -220,7 +217,7 @@ case "${K3_AUTOCAST:-$default_autocast}" in
         exit 2
         ;;
 esac
-case "${K3_PRESERVE_BACKING_VOCALS:-$default_backing}" in
+case "${K3_PRESERVE_BACKING_VOCALS:-true}" in
     1|true|yes|on)
         preserve_backing_vocals=1
         ;;

@@ -79,11 +79,10 @@ Quality (BS-RoFormer or Mel-Band RoFormer), and Compatible (HTDemucs ensemble).
 Checkpoints are cached in `~/.cache/k3/models` unless `--model-dir` overrides it.
 Default models work offline after installation; optional models may download on use.
 
-With `preserve_backing_vocals: true`, a second `uvr-mdx-karaoke-2` pass separates
-lead/backing vocals and mixes backing vocals into the accompaniment. Fast/Balanced
-hardware recommendations disable this extra pass; other requests default to enabling
-it. Provenance records both models and their effective runtime options. All stages
-must succeed before new stems are committed.
+By default, a second `uvr-mdx-karaoke-2` pass separates lead and backing vocals and
+mixes the backing vocals into the accompaniment. Set `preserve_backing_vocals: false`
+to skip this pass. Provenance records the models used and their effective runtime
+options. All stages must succeed before new stems are committed.
 
 Use `--models /path/to/models.json` to merge checkpoints over the built-in registry.
 Each model specifies its ID, filename, architecture, profiles, output stems, license,

@@ -87,8 +87,15 @@ $global:LASTEXITCODE = 0
     $captured = Get-Content -LiteralPath (Join-Path $fixture "captured.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($captured[$captured.IndexOf("--profile") + 1] -ne "fast" -or
         $captured[$captured.IndexOf("--segment-size") + 1] -ne "128" -or
-        $captured -notcontains "--no-autocast" -or $captured -notcontains "--no-preserve-backing-vocals") {
-        throw "Hardware defaults did not reach the separation command."
+        $captured -notcontains "--no-autocast" -or $captured -contains "--no-preserve-backing-vocals") {
+        throw "Hardware defaults did not reach the separation command with backing vocals enabled."
+    }
+    $explicitConfig = @{ separation = @{ worker = $worker; preserve_backing_vocals = $false } } | ConvertTo-Json -Depth 10
+    [IO.File]::WriteAllText((Join-Path $fixture "config.json"), $explicitConfig, $utf8)
+    & $script -f $audio -d $projectRoot | Out-Null
+    $captured = Get-Content -LiteralPath (Join-Path $fixture "captured.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($captured -notcontains "--no-preserve-backing-vocals") {
+        throw "The config setting did not disable backing-vocal preservation."
     }
     $env:K3_PROFILE = "quality"
     $env:K3_MODEL = "mel-band-roformer-kim-vocal-2"
@@ -103,6 +110,7 @@ $global:LASTEXITCODE = 0
         throw "Explicit settings did not override hardware recommendations."
     }
     Write-Output "Hardware defaults and explicit preferences passed on Windows PowerShell"
+    [IO.File]::WriteAllText((Join-Path $fixture "config.json"), $config, $utf8)
     foreach ($name in @("K3_PROFILE", "K3_MODEL", "K3_SEGMENT_SIZE", "K3_AUTOCAST", "K3_PRESERVE_BACKING_VOCALS")) {
         [Environment]::SetEnvironmentVariable($name, "", "Process")
     }
@@ -111,7 +119,8 @@ $global:LASTEXITCODE = 0
         $captured = Get-Content -LiteralPath (Join-Path $fixture "captured.json") -Raw -Encoding UTF8 | ConvertFrom-Json
         $expectedSegment = if ($device -eq "cpu") { "256" } else { "128" }
         if ($captured[$captured.IndexOf("--device") + 1] -cne $device.ToLowerInvariant() -or
-            $captured[$captured.IndexOf("--segment-size") + 1] -ne $expectedSegment) {
+            $captured[$captured.IndexOf("--segment-size") + 1] -ne $expectedSegment -or
+            $captured -contains "--no-preserve-backing-vocals") {
             throw "Explicit device selection did not reach the separation command."
         }
     }

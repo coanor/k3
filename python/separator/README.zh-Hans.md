@@ -86,7 +86,7 @@ python -m k3_separator --model-dir ~/.cache/k3/models
 
 ## 保留和声模式
 
-未匹配硬件推荐时，`preserve_backing_vocals` 默认为 `true`。Fast/Balanced 硬件推荐默认关闭额外和声阶段。worker 会先用选定的主模型分离全部人声，
+`preserve_backing_vocals` 默认为 `true`。worker 会先用选定的主模型分离全部人声，
 再固定使用 `uvr-mdx-karaoke-2` 把人声拆成主唱与和声；只有在请求的 `params` 中
 明确设置 `"preserve_backing_vocals": false` 才会关闭。默认输出为：
 

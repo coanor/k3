@@ -158,7 +158,7 @@ if ($selectedDevice -eq "cpu" -or ($selectedDevice -eq "gpu" -and
     $recommendations = [PSCustomObject]@{
         profile = "fast"; model = "uvr-mdx-karaoke-2"
         segment_size = $(if ($selectedDevice -eq "cpu") { 256 } else { 128 })
-        autocast = $false; preserve_backing_vocals = $false
+        autocast = $false
     }
     $recommendedProfile = "fast"
 }
@@ -193,9 +193,6 @@ $defaultSegment = if ($useRecommendations) {
 $defaultAutocast = if ($useRecommendations) {
     Get-PropertyValue -Object $recommendations -Name "autocast" -Default $true
 } else { $true }
-$defaultBacking = if ($useRecommendations) {
-    Get-PropertyValue -Object $recommendations -Name "preserve_backing_vocals" -Default $true
-} else { $true }
 $segmentSize = if (-not [string]::IsNullOrWhiteSpace($env:K3_SEGMENT_SIZE)) {
     $env:K3_SEGMENT_SIZE
 } elseif ($profile -eq $configuredProfile) {
@@ -212,10 +209,8 @@ $autocast = if (-not [string]::IsNullOrWhiteSpace($env:K3_AUTOCAST)) {
 }
 $preserveBackingVocals = if (-not [string]::IsNullOrWhiteSpace($env:K3_PRESERVE_BACKING_VOCALS)) {
     ConvertTo-Boolean -Value $env:K3_PRESERVE_BACKING_VOCALS -Name "K3_PRESERVE_BACKING_VOCALS"
-} elseif ($null -ne $config) {
-    [bool](Get-PropertyValue -Object $separationConfig -Name "preserve_backing_vocals" -Default $defaultBacking)
 } else {
-    [bool]$defaultBacking
+    [bool](Get-PropertyValue -Object $separationConfig -Name "preserve_backing_vocals" -Default $true)
 }
 $logDir = Get-PropertyValue -Object $separationConfig -Name "log_dir" -Default $null
 if (-not [string]::IsNullOrWhiteSpace($logDir)) {

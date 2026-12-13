@@ -80,9 +80,7 @@ class SeparationService:
         if recommended_model:
             options = {**{key: self._defaults[key] for key in ("segment_size", "autocast")
                           if key in self._defaults}, **options}
-        preserve_backing_vocals = params.get(
-            "preserve_backing_vocals", self._defaults.get("preserve_backing_vocals", True) if recommended_model else True
-        )
+        preserve_backing_vocals = params.get("preserve_backing_vocals", True)
         if not isinstance(preserve_backing_vocals, bool):
             raise WorkerError(
                 "invalid_request", "preserve_backing_vocals must be a boolean"

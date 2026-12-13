@@ -119,7 +119,7 @@ Click Play and select a track:
 | Track | What you hear |
 | --- | --- |
 | **Original** | The original song |
-| **Backing** | The accompaniment; Quality defaults preserve backing vocals, while Fast/Balanced hardware recommendations skip the extra pass |
+| **Backing** | The accompaniment, with backing vocals preserved by default in all separation profiles |
 | **Vocals** | The separated lead vocal |
 | **Take** | Your selected saved recording mixed with accompaniment |
 

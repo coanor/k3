@@ -25,6 +25,7 @@ class WrapperDefaultsTests(unittest.TestCase):
             (site / "worker.pth").write_text(str(repo / "python/separator/src") + "\n")
             plan = select_runtime([NvidiaGpu(0, "GPU-fixture", "750 Ti", (5, 0), 4096, (560, 94))],
                                   "linux", "x86_64")
+            plan.separation["preserve_backing_vocals"] = False  # Legacy hardware plan.
             write_plan(environment, plan)
             song = root / "song.wav"
             song.write_bytes(b"audio")
@@ -50,7 +51,7 @@ else:
                                     ("gpu", {"K3_DEVICE": "gpu"}), ("explicit", {
                     "K3_PROFILE": "quality", "K3_MODEL": "mel-band-roformer-kim-vocal-2",
                     "K3_SEGMENT_SIZE": "64", "K3_AUTOCAST": "true",
-                    "K3_PRESERVE_BACKING_VOCALS": "true"})):
+                    "K3_PRESERVE_BACKING_VOCALS": "false"})):
                 result = subprocess.run(["bash", str(repo / "separate.sh"), "-f", str(song),
                                          "-d", str(root / name)], env={**env, **overrides},
                                         capture_output=True, text=True, timeout=30)
@@ -63,13 +64,13 @@ else:
                     self.assertEqual("uvr-mdx-karaoke-2", args[args.index("--model") + 1])
                     self.assertEqual("256" if name == "cpu" else "128", args[args.index("--segment-size") + 1])
                     self.assertIn("--no-autocast", args)
-                    self.assertIn("--no-preserve-backing-vocals", args)
+                    self.assertNotIn("--no-preserve-backing-vocals", args)
                 else:
                     self.assertEqual("quality", args[args.index("--profile") + 1])
                     self.assertEqual("mel-band-roformer-kim-vocal-2", args[args.index("--model") + 1])
                     self.assertEqual("64", args[args.index("--segment-size") + 1])
                     self.assertNotIn("--no-autocast", args)
-                    self.assertNotIn("--no-preserve-backing-vocals", args)
+                    self.assertIn("--no-preserve-backing-vocals", args)
 
 
 if __name__ == "__main__":

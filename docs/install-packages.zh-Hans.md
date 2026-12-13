@@ -9,7 +9,7 @@ Apple Silicon 使用 MPS；AMD/Intel 或不兼容的显卡、驱动使用 CPU。
 
 首次打开 GUI 时，旧显卡或显存不足 6 GiB 推荐 Fast，较新显卡 6–8 GiB 推荐 Balanced，
 8 GiB 以上推荐 Quality；已有设置与手动选择优先。750 Ti 默认 MDX 分段为 128，
-关闭 autocast 和额外和声分离。离线包仍默认使用 CPU。
+关闭 autocast。所有分离档位默认将和声混回伴奏。离线包仍默认使用 CPU。
 依赖下载保存在安装目录旁的 `.k3-download-cache`，升级可复用；安装后可删除缓存。
 更换显卡后运行升级以重新适配。详见 [英文硬件选择说明](install-packages.md#hardware-selection)。
 

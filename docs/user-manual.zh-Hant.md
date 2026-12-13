@@ -107,7 +107,7 @@ curl --proto '=https' --proto-redir '=https' -fsSL https://github.com/coanor/k3/
 | 音軌 | 聽到的內容 |
 | --- | --- |
 | **原唱（Original）** | 原始歌曲 |
-| **伴奏（Backing）** | 伴奏；Quality 預設保留和聲，Fast/Balanced 硬體推薦略過額外和聲分離 |
+| **伴奏（Backing）** | 伴奏，所有分離檔位預設保留和聲 |
 | **人聲（Vocals）** | 分離出的主唱 |
 | **錄音（Take）** | 所選錄音與伴奏混合後的效果 |
 
