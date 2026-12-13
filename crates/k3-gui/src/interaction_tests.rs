@@ -161,8 +161,8 @@ fn recording_shortcuts_keep_all_rehearsal_controls_available() {
     press_key(&ui, "r");
 
     assert_eq!(recording.borrow().as_slice(), [true, false]);
-    assert_eq!(monitoring.borrow().as_slice(), [true, false]);
-    assert!(!ui.get_monitoring());
+    assert_eq!(monitoring.borrow().as_slice(), [false, true]);
+    assert!(ui.get_monitoring());
     assert_eq!(
         playback.borrow().as_slice(),
         [
@@ -346,7 +346,7 @@ fn custom_buttons_activate_on_first_click() {
     ui.show().expect("test UI should show");
     window.draw_if_needed(|_| {});
     click(&ui, LogicalPosition::new(268.0, 142.0));
-    click(&ui, LogicalPosition::new(630.0, 715.0));
+    click(&ui, LogicalPosition::new(650.0, 715.0));
     click(&ui, LogicalPosition::new(162.0, 715.0));
     click(&ui, LogicalPosition::new(150.0, 200.0));
 
@@ -363,7 +363,7 @@ fn custom_buttons_activate_on_first_click() {
 }
 
 #[test]
-fn transport_record_button_enables_monitoring_by_default() {
+fn transport_record_button_starts_and_stops_recording() {
     let window = setup_window();
     let ui = K3Window::new().expect("test UI should construct");
     ui.set_view_mode(ViewMode::Rehearsal);
@@ -373,21 +373,13 @@ fn transport_record_button_enables_monitoring_by_default() {
     let recording = Rc::new(RefCell::new(Vec::<bool>::new()));
     let observed_recording = Rc::clone(&recording);
     ui.on_recording_command(move |start| observed_recording.borrow_mut().push(start));
-    let monitoring = Rc::new(RefCell::new(Vec::<bool>::new()));
-    let observed_monitoring = Rc::clone(&monitoring);
-    ui.on_set_monitoring(move |enabled| observed_monitoring.borrow_mut().push(enabled));
-
     ui.show().expect("test UI should show");
     window.draw_if_needed(|_| {});
-    click(&ui, LogicalPosition::new(557.0, 715.0));
-    assert!(ui.get_monitoring());
+    click(&ui, LogicalPosition::new(588.0, 715.0));
     ui.set_recording_state(RecordingState::Recording);
-    click(&ui, LogicalPosition::new(671.0, 715.0));
-    click(&ui, LogicalPosition::new(557.0, 715.0));
+    click(&ui, LogicalPosition::new(588.0, 715.0));
 
     assert_eq!(recording.borrow().as_slice(), [true, false]);
-    assert_eq!(monitoring.borrow().as_slice(), [true, false]);
-    assert!(!ui.get_monitoring());
 }
 
 #[test]
@@ -401,16 +393,13 @@ fn transport_round_buttons_share_one_size_and_center_line() {
     ui.set_playback_state(PlaybackState::Playing);
     ui.set_accompaniment_available(true);
     ui.set_recording_state(RecordingState::Recording);
-    ui.set_monitoring(true);
     ui.show().expect("test UI should show");
     let pixels = render_pixels(&window, None);
 
-    let record = vertical_color_span(&pixels, CUE, 530..590, 680..800);
-    let play = vertical_color_span(&pixels, PAPER, 590..650, 680..800);
-    let monitor = vertical_color_span(&pixels, CUE, 650..710, 680..800);
+    let record = vertical_color_span(&pixels, CUE, 560..620, 680..800);
+    let play = vertical_color_span(&pixels, PAPER, 620..680, 680..800);
 
     assert_eq!(record, play, "Record and Play circles must align");
-    assert_eq!(monitor, play, "Monitor and Play circles must align");
 }
 
 #[test]

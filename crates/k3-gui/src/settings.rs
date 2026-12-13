@@ -94,6 +94,8 @@ pub struct GuiSettings {
     #[serde(default)]
     pub separation_quality_model: GuiQualityModel,
     #[serde(default)]
+    pub separation_device: GuiSeparationDevice,
+    #[serde(default)]
     pub language: GuiLanguage,
     pub window: WindowSize,
     pub last_project_id: Option<String>,
@@ -108,6 +110,7 @@ impl Default for GuiSettings {
             recording: RecordingSettings::default(),
             separation_profile: GuiSeparationProfile::default(),
             separation_quality_model: GuiQualityModel::default(),
+            separation_device: GuiSeparationDevice::default(),
             language: GuiLanguage::default(),
             window: WindowSize::default(),
             last_project_id: None,
@@ -123,6 +126,45 @@ pub enum GuiSeparationProfile {
     #[default]
     Quality,
     Compatible,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GuiSeparationDevice {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+impl GuiSeparationDevice {
+    #[must_use]
+    pub const fn index(self) -> i32 {
+        match self {
+            Self::Auto => 0,
+            Self::Cpu => 1,
+            Self::Gpu => 2,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Auto),
+            1 => Some(Self::Cpu),
+            2 => Some(Self::Gpu),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Cpu => "cpu",
+            Self::Gpu => "gpu",
+        }
+    }
 }
 
 impl GuiSeparationProfile {
@@ -228,10 +270,25 @@ impl GuiLanguage {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordingSettings {
     #[serde(default)]
     pub default_effect: VocalEffectPreset,
+    #[serde(default = "default_monitoring")]
+    pub monitoring: bool,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            default_effect: VocalEffectPreset::default(),
+            monitoring: default_monitoring(),
+        }
+    }
+}
+
+const fn default_monitoring() -> bool {
+    true
 }
 
 impl GuiSettings {
@@ -255,7 +312,53 @@ impl GuiSettings {
     ///
     /// Returns an error for unreadable, invalid, or unsupported settings.
     pub fn load() -> Result<Self, SettingsError> {
-        Self::load_from(&Self::path()?)
+        let path = Self::path()?;
+        let first_use = !path.exists();
+        let mut settings = Self::load_from(&path)?;
+        if first_use
+            && let Ok(script) = crate::separation::bundled_script()
+            && let Some(root) = script.parent()
+        {
+            let config = fs::read(root.join("config.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .unwrap_or_default();
+            let separation = &config["separation"];
+            if let Ok(device) = serde_json::from_value(separation["device"].clone()) {
+                settings.separation_device = device;
+            }
+            if let Ok(profile) = serde_json::from_value(separation["profile"].clone()) {
+                settings.separation_profile = profile;
+            } else {
+                let worker = separation["worker"].as_str().map(|path| root.join(path));
+                let worker_plan = worker
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .filter(|path| path.ends_with("Scripts"))
+                    .and_then(Path::parent)
+                    .map(|path| path.join("k3-hardware.json"));
+                let mut candidates = worker_plan.into_iter().chain([
+                    root.join("runtime/python/k3-hardware.json"),
+                    root.join(".venv-separator/k3-hardware.json"),
+                ]);
+                if let Some(profile) = candidates.find_map(|candidate| {
+                    let bytes = fs::read(candidate).ok()?;
+                    let plan: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+                    if plan["schema_version"] != 1 {
+                        return None;
+                    }
+                    serde_json::from_value(plan["separation"]["profile"].clone()).ok()
+                }) {
+                    settings.separation_profile =
+                        if settings.separation_device == GuiSeparationDevice::Cpu {
+                            GuiSeparationProfile::Fast
+                        } else {
+                            profile
+                        };
+                }
+            }
+        }
+        Ok(settings)
     }
 
     /// Loads GUI settings from an explicit path.

@@ -79,12 +79,74 @@ fn loading_a_selected_take_starts_that_take_from_the_beginning() {
         path: take_path,
     });
     let mut engine = PlaybackEngine::new(FakeAudio::default());
+    engine.execute(PlaybackCommand::Load(project.clone()));
+    engine.execute(PlaybackCommand::SeekTo(Duration::from_secs(28)));
 
     let snapshot = engine.execute(PlaybackCommand::LoadTake(project));
 
     assert_eq!(snapshot.track, Some(TrackKind::Take));
     assert_eq!(snapshot.status, PlaybackStatus::Playing);
     assert_eq!(snapshot.position, Duration::ZERO);
+}
+
+#[test]
+fn switching_back_to_a_take_keeps_the_current_playback_position() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut project = LoadedProject::open(&create_project(directory.path())).unwrap();
+    let source = project.track(TrackKind::Original).unwrap().path.clone();
+    for track in &mut project.tracks {
+        track.path.clone_from(&source);
+    }
+    project.tracks.push(ProjectTrack {
+        kind: TrackKind::Take,
+        path: source,
+    });
+    let playback = PlaybackService::start(FakeAudio::default());
+    playback
+        .execute(PlaybackCommand::LoadTake(project.clone()))
+        .unwrap();
+    let mut expected_position = Duration::from_secs(23);
+    playback
+        .execute(PlaybackCommand::SeekTo(expected_position))
+        .unwrap();
+
+    for (track, expected_status) in [
+        (TrackKind::Original, PlaybackStatus::Playing),
+        (TrackKind::Accompaniment, PlaybackStatus::Playing),
+        (TrackKind::Vocals, PlaybackStatus::Playing),
+        (TrackKind::Original, PlaybackStatus::Paused),
+    ] {
+        let switched = playback
+            .execute(PlaybackCommand::SwitchTrack(track))
+            .unwrap();
+        assert_eq!(switched.position, expected_position);
+        if expected_status == PlaybackStatus::Paused {
+            playback.execute(PlaybackCommand::Toggle).unwrap();
+        }
+        expected_position += Duration::from_secs(5);
+        playback
+            .execute(PlaybackCommand::SeekTo(expected_position))
+            .unwrap();
+
+        // Reproduce the transport commands the GUI uses to release and load a take.
+        let current = playback.execute(PlaybackCommand::Refresh).unwrap();
+        let released = playback
+            .execute(PlaybackCommand::SwitchTrack(TrackKind::Accompaniment))
+            .unwrap();
+        if released.status == PlaybackStatus::Playing {
+            playback.execute(PlaybackCommand::Toggle).unwrap();
+        }
+        let take = playback
+            .execute(PlaybackCommand::LoadTakeAt {
+                project: project.clone(),
+                position: current.position,
+                should_play: current.status == PlaybackStatus::Playing,
+            })
+            .unwrap();
+        assert_eq!(take.track, Some(TrackKind::Take));
+        assert_eq!(take.status, expected_status);
+        assert_eq!(take.position, expected_position);
+    }
 }
 
 #[test]
@@ -183,11 +245,11 @@ fn playback_service_persists_key_shift_as_a_narrow_project_change() {
     let service = PlaybackService::start(FakeAudio::default());
 
     service.execute(PlaybackCommand::Load(project)).unwrap();
-    let shifted = service.execute(PlaybackCommand::SetKeyShift(3)).unwrap();
+    let shifted = service.execute(PlaybackCommand::SetKeyShift(-12)).unwrap();
 
-    assert_eq!(shifted.key_shift_semitones, 3);
+    assert_eq!(shifted.key_shift_semitones, -12);
     let saved = FileProjectRepository.open(&project_root).unwrap();
-    assert_eq!(saved.key_shift_semitones(), 3);
+    assert_eq!(saved.key_shift_semitones(), -12);
 }
 
 #[test]

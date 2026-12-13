@@ -124,7 +124,7 @@ impl RecordingSession {
     ///
     /// # Errors
     ///
-    /// Returns [`ProjectError::Invalid`] when the shift is outside -6 through +6 semitones.
+    /// Returns [`ProjectError::Invalid`] when the shift is outside [`crate::KEY_SHIFT_RANGE`].
     pub fn set_key_shift_semitones(&mut self, semitones: i8) -> Result<(), ProjectError> {
         self.project.set_key_shift_semitones(semitones)
     }

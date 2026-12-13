@@ -8,8 +8,7 @@ use std::{
     time::Duration,
 };
 
-use k3_core::LyricsTimeline;
-use k3_core::{FileProjectRepository, ProjectMutation};
+use k3_core::{FileProjectRepository, KEY_SHIFT_RANGE, LyricsTimeline, ProjectMutation};
 use thiserror::Error;
 
 use crate::{LoadedProject, ProjectRevision, ProjectTrack, TrackKind};
@@ -75,6 +74,11 @@ pub trait PlaybackBackend: Send + 'static {
 pub enum PlaybackCommand {
     Load(LoadedProject),
     LoadTake(LoadedProject),
+    LoadTakeAt {
+        project: LoadedProject,
+        position: Duration,
+        should_play: bool,
+    },
     Unload,
     Toggle,
     SeekBy(i64),
@@ -288,6 +292,11 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
             PlaybackCommand::LoadTake(project) => {
                 self.load(project, true, Duration::ZERO, Some(TrackKind::Take))
             }
+            PlaybackCommand::LoadTakeAt {
+                project,
+                position,
+                should_play,
+            } => self.load(project, should_play, position, Some(TrackKind::Take)),
             PlaybackCommand::Unload => {
                 self.audio(AudioCommand::Unload)?;
                 self.project = None;
@@ -385,7 +394,7 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
         semitones: i8,
         persist: bool,
     ) -> Result<(), PlaybackFailure> {
-        if !(-6..=6).contains(&semitones) {
+        if !KEY_SHIFT_RANGE.contains(&semitones) {
             return Err(PlaybackFailure::InvalidKeyShift(semitones));
         }
         let Some(track) = self.snapshot.track else {
@@ -502,7 +511,7 @@ pub(crate) enum PlaybackFailure {
     NoPlayableTrack,
     #[error("{0:?} track is unavailable")]
     TrackUnavailable(TrackKind),
-    #[error("key shift must be between -6 and +6 semitones: {0}")]
+    #[error("key shift must be between {min} and {max:+} semitones: {0}", min = KEY_SHIFT_RANGE.start(), max = KEY_SHIFT_RANGE.end())]
     InvalidKeyShift(i8),
     #[error("audio: {0}")]
     Audio(String),

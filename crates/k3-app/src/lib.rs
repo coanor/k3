@@ -35,7 +35,9 @@ pub use playback::{
 pub use recorder::{
     AudioRecorder, RecordingSummary, RecordingTimelineAnchor, place_recording_on_timeline,
 };
-pub use recording::{GuiRecordingController, GuiRecordingResult, GuiRecordingStarted};
+pub use recording::{
+    GuiRecordingController, GuiRecordingResult, GuiRecordingStarted, RecordingPaths,
+};
 pub use rodio_backend::RodioBackend;
 pub use rodio_player::{AudioPlayer, MonitorControl, MonitorTap};
 pub use session_playback::{SessionPlayback, SessionTrackKind};

@@ -1,4 +1,12 @@
 fn main() {
+    println!("cargo::rerun-if-changed=k3.rc");
+    println!("cargo::rerun-if-changed=assets/k3.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile_for("k3.rc", ["k3-gui"], embed_resource::NONE)
+            .manifest_required()
+            .expect("failed to embed the K3 Windows application icon");
+    }
+
     // Windows 的默认主线程栈不足以编译完整的 Slint UI。
     std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)

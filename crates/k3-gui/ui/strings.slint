@@ -40,7 +40,6 @@ export global Strings {
     out property <string> refresh-projects: @tr("Refresh projects");
     out property <string> project-repair-needed: @tr("Repair needed");
     out property <string> project-ready: @tr("Ready");
-    out property <string> change-projects-folder: @tr("Change projects folder");
     out property <string> now-rehearsing: @tr("NOW REHEARSING");
     out property <string> ready-room: @tr("READY ROOM");
     out property <string> playing: @tr("Playing");
@@ -82,6 +81,11 @@ export global Strings {
     out property <string> no-audio-selected: @tr("No audio selected");
     out property <string> choose-audio: @tr("Choose files");
     out property <string> separation-profile: @tr("QUALITY PROFILE");
+    out property <string> separation-device: @tr("SEPARATION DEVICE");
+    out property <string> device-auto: @tr("Auto (GPU preferred)");
+    out property <string> device-cpu: @tr("CPU only");
+    out property <string> device-gpu: @tr("GPU only");
+    out property <string> separation-device-hint: @tr("CPU disables GPU acceleration. GPU requires a compatible device and never falls back to CPU. Changes apply to new jobs.");
     out property <string> profile-fast: @tr("Fast");
     out property <string> profile-balanced: @tr("Balanced");
     out property <string> profile-quality: @tr("Quality");
@@ -130,8 +134,7 @@ export global Strings {
     out property <string> record: @tr("Record");
     out property <string> stop-recording: @tr("Stop");
     out property <string> working: @tr("Working…");
-    out property <string> monitor-on: @tr("Monitor on");
-    out property <string> monitor-off: @tr("Monitor off");
+    out property <string> microphone-monitoring: @tr("Microphone monitoring");
     out property <string> effect-clean: @tr("Clean");
     out property <string> effect-studio: @tr("Studio");
     out property <string> effect-ktv: @tr("KTV");

@@ -21,13 +21,14 @@ use crossterm::{
 use k3_app::updates::{ReleaseStatus, start_release_check};
 use k3_app::{
     AudioRecorder, LyricsChoice, LyricsProgress, LyricsSearch, PlaybackCommand, PlaybackStatus,
-    RecordingTimelineAnchor, SessionPlayback, SessionTrackKind, TrackKind as ProjectTrackKind,
-    default_lyrics_query, find_lyrics_again, find_missing_lyrics, lyric_countdown, lyric_window,
-    place_recording_on_timeline, render_and_save_take, render_take_mix, save_lyrics_choice,
+    RecordingPaths, RecordingTimelineAnchor, SessionPlayback, SessionTrackKind,
+    TrackKind as ProjectTrackKind, default_lyrics_query, find_lyrics_again, find_missing_lyrics,
+    lyric_countdown, lyric_window, place_recording_on_timeline, render_and_save_take,
+    render_take_mix, save_lyrics_choice,
 };
 use k3_core::{
-    FileProjectRepository, LyricsTimeline, Project, ProjectPath, ProjectRepository,
-    RecordingSession, RecordingState, Take, VocalEffectPreset,
+    FileProjectRepository, KEY_SHIFT_RANGE, LyricsTimeline, Project, ProjectPath,
+    ProjectRepository, RecordingSession, RecordingState, Take, VocalEffectPreset,
 };
 use ratatui::{
     Frame, Terminal,
@@ -926,7 +927,7 @@ impl App {
 
     fn adjust_key(&mut self, delta: i8) {
         let current = self.session.project().key_shift_semitones();
-        self.set_key((current + delta).clamp(-6, 6));
+        self.set_key((current + delta).clamp(*KEY_SHIFT_RANGE.start(), *KEY_SHIFT_RANGE.end()));
     }
 
     fn reset_key(&mut self) {
@@ -981,7 +982,7 @@ impl App {
     }
 
     fn start_recording(&mut self) {
-        let paths = match recording_paths(self.session.project()) {
+        let paths = match RecordingPaths::new(self.session.project()) {
             Ok(paths) => paths,
             Err(error) => {
                 self.recording_message = Some(error.to_string());
@@ -2446,47 +2447,6 @@ fn lyric_seek_target(
     }
     let next = lines.partition_point(|line| line.at <= position);
     lines.get(next).map(|line| line.at)
-}
-
-struct RecordingPaths {
-    id: String,
-    dry_relative_path: String,
-    dry_temporary_path: PathBuf,
-    dry_final_path: PathBuf,
-    mix_relative_path: String,
-    mix_temporary_path: PathBuf,
-    mix_final_path: PathBuf,
-}
-
-fn recording_paths(project: &Project) -> Result<RecordingPaths, Box<dyn Error>> {
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    let id = format!("take-{timestamp}");
-    let dry_relative_path = format!("takes/{id}-dry.wav");
-    let dry_final_path = project.root().join(Path::new(&dry_relative_path));
-    let dry_temporary_path = project.root().join(format!("takes/.{id}-dry.wav.partial"));
-    let mix_relative_path = format!("takes/{id}-mix.wav");
-    let mix_final_path = project.root().join(Path::new(&mix_relative_path));
-    let mix_temporary_path = project.root().join(format!("takes/.{id}-mix.wav.partial"));
-    if [
-        &dry_final_path,
-        &dry_temporary_path,
-        &mix_final_path,
-        &mix_temporary_path,
-    ]
-    .into_iter()
-    .any(|path| path.exists())
-    {
-        return Err(format!("recording destination already exists for {id}").into());
-    }
-    Ok(RecordingPaths {
-        id,
-        dry_relative_path,
-        dry_temporary_path,
-        dry_final_path,
-        mix_relative_path,
-        mix_temporary_path,
-        mix_final_path,
-    })
 }
 
 fn format_duration(duration: Duration) -> String {
