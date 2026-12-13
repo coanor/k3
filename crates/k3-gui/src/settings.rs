@@ -270,10 +270,25 @@ impl GuiLanguage {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordingSettings {
     #[serde(default)]
     pub default_effect: VocalEffectPreset,
+    #[serde(default = "default_monitoring")]
+    pub monitoring: bool,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            default_effect: VocalEffectPreset::default(),
+            monitoring: default_monitoring(),
+        }
+    }
+}
+
+const fn default_monitoring() -> bool {
+    true
 }
 
 impl GuiSettings {

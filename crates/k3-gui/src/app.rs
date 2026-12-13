@@ -297,6 +297,7 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
     ));
     ui.set_volume(settings.volume);
     ui.set_effect_index(effect_index(settings.recording.default_effect));
+    ui.set_monitoring(settings.recording.monitoring);
     ui.set_projects_root(
         settings
             .projects_root
@@ -1415,9 +1416,15 @@ fn install_open_project_callback(
             let Ok(id) = Uuid::parse_str(id.as_str()) else {
                 return;
             };
-            request_project_open(&ui, &data, &playback, &recording, id, None, false);
+            request_project_open(&ui, &data, &playback, &recording, id, None, None);
         });
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TakePlayback {
+    FromStart,
+    KeepPosition,
 }
 
 fn request_project_open(
@@ -1427,7 +1434,7 @@ fn request_project_open(
     recording: &Arc<Mutex<GuiRecordingController>>,
     id: Uuid,
     take_id: Option<String>,
-    play_take: bool,
+    take_playback: Option<TakePlayback>,
 ) {
     if data
         .lock()
@@ -1457,7 +1464,7 @@ fn request_project_open(
         });
         data.open_generation = data.open_generation.wrapping_add(1);
         data.pending_open_id = Some(id);
-        data.take_operation_running = play_take;
+        data.take_operation_running = take_playback.is_some();
         // An explicit project choice supersedes the automatic reopen of the
         // project that was unloaded for separation.
         data.reopen_after_separation = None;
@@ -1468,10 +1475,14 @@ fn request_project_open(
         return;
     };
     if let Some(ui) = ui.upgrade() {
-        if play_take {
+        if take_playback.is_some() {
             ui.set_take_busy(true);
         }
-        begin_project_load(&ui);
+        if take_playback == Some(TakePlayback::KeepPosition) {
+            mark_playback_loading(&ui);
+        } else {
+            begin_project_load(&ui);
+        }
     }
     open_project(
         ui.clone(),
@@ -1480,16 +1491,20 @@ fn request_project_open(
         generation,
         project,
         preferred_take,
-        play_take,
+        take_playback,
     );
 }
 
 fn begin_project_load(ui: &K3Window) {
+    mark_playback_loading(ui);
+    ui.set_position_seconds(0.0);
+    ui.set_duration_seconds(0.0);
+}
+
+fn mark_playback_loading(ui: &K3Window) {
     ui.set_loading(true);
     ui.set_error_kind(ErrorKind::None);
     ui.set_playback_state(PlaybackState::Loading);
-    ui.set_position_seconds(0.0);
-    ui.set_duration_seconds(0.0);
 }
 
 fn install_recording_callbacks(
@@ -1536,7 +1551,7 @@ fn install_recording_callbacks(
                     &recording,
                     project_id,
                     Some(take_id),
-                    true,
+                    Some(TakePlayback::FromStart),
                 );
             }
         });
@@ -1558,7 +1573,15 @@ fn install_recording_callbacks(
 
     {
         let recording = Arc::clone(recording);
+        let data = Arc::clone(data);
+        let settings_writer = settings_writer.clone();
         ui.on_set_monitoring(move |enabled| {
+            if let Ok(mut data) = data.lock() {
+                data.settings.recording.monitoring = enabled;
+                if data.settings_writable {
+                    settings_writer.persist(data.settings.clone());
+                }
+            }
             if let Ok(recording) = recording.lock() {
                 recording.set_monitoring(enabled);
             }
@@ -1722,7 +1745,7 @@ fn delete_selected_take(
                 &recording,
                 selection.project_id,
                 None,
-                false,
+                None,
             );
             match result {
                 Ok(deleted) => {
@@ -1750,43 +1773,57 @@ fn install_select_take_callback(
     playback: &Arc<PlaybackService>,
     recording: &Arc<Mutex<GuiRecordingController>>,
 ) {
+    let ui = ui.as_weak();
+    let data = Arc::clone(data);
+    let playback = Arc::clone(playback);
+    let recording = Arc::clone(recording);
+    ui.unwrap().on_select_existing_take(move |index| {
+        request_take_open(
+            &ui,
+            &data,
+            &playback,
+            &recording,
+            index,
+            TakePlayback::FromStart,
+        );
+    });
+}
+
+fn request_take_open(
+    ui: &slint::Weak<K3Window>,
+    data: &Arc<Mutex<AppData>>,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+    index: i32,
+    take_playback: TakePlayback,
+) {
+    let Some(window) = ui.upgrade() else { return };
+    if window.get_recording_state() != RecordingState::Idle
+        || window.get_loading()
+        || window.get_current_project_separating()
     {
-        let ui = ui.as_weak();
-        let data = Arc::clone(data);
-        let playback = Arc::clone(playback);
-        let recording = Arc::clone(recording);
-        ui.unwrap().on_select_existing_take(move |index| {
-            if ui.upgrade().is_none_or(|window| {
-                window.get_recording_state() != RecordingState::Idle
-                    || window.get_loading()
-                    || window.get_current_project_separating()
-            }) {
-                return;
-            }
-            let selection = usize::try_from(index).ok().and_then(|index| {
-                data.lock().ok().and_then(|state| {
-                    let project_id = state.selected_id?;
-                    let take = state.takes.get(index)?;
-                    (!state.take_operation_running).then(|| (project_id, take.id.clone()))
-                })
-            });
-            let Some((project_id, take_id)) = selection else {
-                return;
-            };
-            if let Some(window) = ui.upgrade() {
-                window.set_take_effect_message(SharedString::default());
-            }
-            request_project_open(
-                &ui,
-                &data,
-                &playback,
-                &recording,
-                project_id,
-                Some(take_id),
-                true,
-            );
-        });
+        return;
     }
+    let selection = usize::try_from(index).ok().and_then(|index| {
+        data.lock().ok().and_then(|state| {
+            let project_id = state.selected_id?;
+            let take = state.takes.get(index)?;
+            (!state.take_operation_running).then(|| (project_id, take.id.clone()))
+        })
+    });
+    let Some((project_id, take_id)) = selection else {
+        return;
+    };
+    window.set_take_effect_message(SharedString::default());
+    request_project_open(
+        ui,
+        data,
+        playback,
+        recording,
+        project_id,
+        Some(take_id),
+        Some(take_playback),
+    );
 }
 
 const fn effect_for_index(index: i32) -> Option<VocalEffectPreset> {
@@ -1829,21 +1866,23 @@ fn start_gui_recording(
         if data.project_is_separating(selected) {
             return None;
         }
-        data.projects
+        let project = data
+            .projects
             .iter()
-            .find(|project| project.id == selected)
-            .map(|project| (project.path.clone(), data.settings.recording.default_effect))
+            .find(|project| project.id == selected)?;
+        let settings = &data.settings.recording;
+        Some((
+            project.path.clone(),
+            settings.default_effect,
+            settings.monitoring,
+        ))
     });
-    let Some((project_root, effect_preset)) = selection else {
+    let Some((project_root, effect_preset, monitoring)) = selection else {
         if let Some(ui) = ui.upgrade() {
             show_error(&ui, "Choose a project before recording");
         }
         return;
     };
-    let monitoring = ui.upgrade().is_some_and(|ui| {
-        ui.set_monitoring(true);
-        true
-    });
     let volume = ui.upgrade().map_or(1.0, |ui| ui.get_volume());
     let data = Arc::clone(data);
     if let Some(ui) = ui.upgrade() {
@@ -1877,7 +1916,6 @@ fn start_gui_recording(
                 }
                 Err(error) => {
                     ui.set_recording_state(RecordingState::Idle);
-                    ui.set_monitoring(false);
                     ui.set_recording_message(SharedString::default());
                     show_error(&ui, format!("Cannot start recording: {error}"));
                     start_next_queued_separation(&ui, &data);
@@ -1922,7 +1960,6 @@ fn stop_gui_recording(
 ) {
     if let Some(ui) = ui.upgrade() {
         ui.set_recording_state(RecordingState::Stopping);
-        ui.set_monitoring(false);
         ui.set_recording_message("Saving recording…".into());
     }
     thread::spawn(move || {
@@ -2051,34 +2088,46 @@ fn install_playback_callbacks(
         });
     }
 
-    {
-        let ui = ui.as_weak();
-        let playback = Arc::clone(playback);
-        let recording = Arc::clone(recording);
-        ui.unwrap().on_switch_track(move |track| {
-            if track == TrackSelection::Take
-                && ui.upgrade().is_some_and(|window| window.get_take_busy())
-            {
-                return;
-            }
-            if track == TrackSelection::Take && !recording_controls_active(&ui) {
-                if let Some(window) = ui.upgrade() {
-                    window.invoke_select_existing_take(window.get_selected_take_index());
-                }
-                return;
-            }
-            let track = match track {
-                TrackSelection::Original => TrackKind::Original,
-                TrackSelection::Accompaniment => TrackKind::Accompaniment,
-                TrackSelection::Vocals => TrackKind::Vocals,
-                TrackSelection::Take => TrackKind::Take,
-            };
-            if recording_controls_active(&ui) {
-                dispatch_recording(&ui, &recording, PlaybackCommand::SwitchTrack(track));
-            }
-            dispatch_playback(&ui, &playback, PlaybackCommand::SwitchTrack(track));
-        });
-    }
+    install_track_switch_callback(ui, data, playback, recording);
+}
+
+fn install_track_switch_callback(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+) {
+    let ui = ui.as_weak();
+    let playback = Arc::clone(playback);
+    let recording = Arc::clone(recording);
+    let data = Arc::clone(data);
+    ui.unwrap().on_switch_track(move |track| {
+        let Some(window) = ui.upgrade() else { return };
+        if track == TrackSelection::Take && window.get_take_busy() {
+            return;
+        }
+        if track == TrackSelection::Take && !recording_controls_active(&ui) {
+            request_take_open(
+                &ui,
+                &data,
+                &playback,
+                &recording,
+                window.get_selected_take_index(),
+                TakePlayback::KeepPosition,
+            );
+            return;
+        }
+        let track = match track {
+            TrackSelection::Original => TrackKind::Original,
+            TrackSelection::Accompaniment => TrackKind::Accompaniment,
+            TrackSelection::Vocals => TrackKind::Vocals,
+            TrackSelection::Take => TrackKind::Take,
+        };
+        if recording_controls_active(&ui) {
+            dispatch_recording(&ui, &recording, PlaybackCommand::SwitchTrack(track));
+        }
+        dispatch_playback(&ui, &playback, PlaybackCommand::SwitchTrack(track));
+    });
 }
 
 fn install_volume_callbacks(
@@ -2282,11 +2331,16 @@ fn open_project(
     generation: u64,
     project: ProjectSummary,
     preferred_take: Option<String>,
-    play_take: bool,
+    take_playback: Option<TakePlayback>,
 ) {
     thread::spawn(move || {
-        let loaded =
-            load_project_for_playback(&data, &playback, &project.path, preferred_take, play_take);
+        let loaded = load_project_for_playback(
+            &data,
+            &playback,
+            &project.path,
+            preferred_take,
+            take_playback,
+        );
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
                 return;
@@ -2294,13 +2348,13 @@ fn open_project(
             if !is_current_open(&data, generation) {
                 return;
             }
-            if play_take {
+            if take_playback.is_some() {
                 if let Ok(mut state) = data.lock() {
                     state.take_operation_running = false;
                 }
                 ui.set_take_busy(false);
             }
-            let (loaded, takes, selected) = match loaded {
+            let (command, takes, selected) = match loaded {
                 Ok(loaded) => loaded,
                 Err(error) => {
                     clear_pending_open(&data, generation);
@@ -2327,11 +2381,6 @@ fn open_project(
             }
             ui.set_take_options(take_options);
             ui.set_selected_take_index(i32::try_from(selected_index).unwrap_or(i32::MAX));
-            let command = if play_take && selected.is_some() {
-                PlaybackCommand::LoadTake(loaded)
-            } else {
-                PlaybackCommand::Load(loaded)
-            };
             match playback.dispatch(command) {
                 Ok(()) => {}
                 Err(error) => {
@@ -2340,7 +2389,7 @@ fn open_project(
                     show_playback_error(&ui, error.to_string());
                 }
             }
-            if play_take {
+            if take_playback.is_some() {
                 start_next_queued_separation(&ui, &data);
             }
         });
@@ -2352,10 +2401,19 @@ fn load_project_for_playback(
     playback: &PlaybackService,
     root: &Path,
     preferred_take: Option<String>,
-    play_take: bool,
-) -> Result<(LoadedProject, Vec<TakeChoice>, Option<String>), String> {
+    take_playback: Option<TakePlayback>,
+) -> Result<(PlaybackCommand, Vec<TakeChoice>, Option<String>), String> {
+    // Capture transport before releasing the old audio for take rendering.
+    let resume = if take_playback == Some(TakePlayback::KeepPosition) {
+        let current = playback
+            .execute(PlaybackCommand::Refresh)
+            .map_err(|error| error.to_string())?;
+        Some((current.position, current.status == PlaybackStatus::Playing))
+    } else {
+        None
+    };
     // 同步经过播放队列，保证此前的调号命令已经保存，再读取实际工程。
-    if play_take {
+    if take_playback.is_some() {
         let switched = playback
             .execute(PlaybackCommand::SwitchTrack(TrackKind::Accompaniment))
             .map_err(|error| error.to_string())?;
@@ -2383,7 +2441,9 @@ fn load_project_for_playback(
     let selected = preferred_take
         .filter(|id| takes.iter().any(|take| take.id == *id))
         .or_else(|| takes.last().map(|take| take.id.clone()));
-    if play_take && let Some(take_id) = selected.as_deref() {
+    if take_playback.is_some()
+        && let Some(take_id) = selected.as_deref()
+    {
         let effect = data
             .lock()
             .map_err(|error| error.to_string())?
@@ -2405,7 +2465,16 @@ fn load_project_for_playback(
             LoadedProject::from_project_with_lyrics(&project).map_err(|error| error.to_string())?
         }
     };
-    Ok((loaded, takes, selected))
+    let command = match (selected.as_ref(), take_playback, resume) {
+        (Some(_), Some(_), Some((position, should_play))) => PlaybackCommand::LoadTakeAt {
+            project: loaded,
+            position,
+            should_play,
+        },
+        (Some(_), Some(_), None) => PlaybackCommand::LoadTake(loaded),
+        _ => PlaybackCommand::Load(loaded),
+    };
+    Ok((command, takes, selected))
 }
 
 fn take_options(total: usize, language: GuiLanguage) -> ModelRc<SharedString> {

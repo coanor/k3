@@ -76,9 +76,6 @@ msgstr "需要修复"
 msgid "Ready"
 msgstr "就绪"
 
-msgid "Change projects folder"
-msgstr "更换项目文件夹"
-
 msgid "NOW REHEARSING"
 msgstr "正在排练"
 
@@ -337,11 +334,8 @@ msgstr "停止"
 msgid "Working…"
 msgstr "处理中…"
 
-msgid "Monitor on"
-msgstr "监听已开启"
-
-msgid "Monitor off"
-msgstr "监听已关闭"
+msgid "Microphone monitoring"
+msgstr "麦克风耳返"
 
 msgid "Clean"
 msgstr "纯净"

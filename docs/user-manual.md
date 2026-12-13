@@ -136,7 +136,7 @@ unchanged until you save a result. You can cancel without replacing them.
    K3 uses the default devices.
 2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
-4. The headphones button controls live microphone monitoring. Turn it off if you hear an echo or delay.
+4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
 5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
 6. Select it in the **Take** dropdown and choose the **Take** track to listen.
 

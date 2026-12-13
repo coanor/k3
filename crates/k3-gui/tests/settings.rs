@@ -14,6 +14,7 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
         volume: 0.72,
         recording: RecordingSettings {
             default_effect: VocalEffectPreset::Church,
+            monitoring: false,
         },
         separation_profile: GuiSeparationProfile::Compatible,
         separation_quality_model: GuiQualityModel::BsRoformer1297,
@@ -32,17 +33,19 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
 }
 
 #[test]
-fn existing_gui_settings_default_to_clean_recordings() {
+fn existing_gui_settings_default_to_clean_recordings_with_monitoring() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("gui.json");
     std::fs::write(
         &path,
-        r#"{"schema_version":1,"projects_root":null,"volume":1.0,"window":{"width":1280,"height":800},"last_project_id":null}"#,
+        r#"{"schema_version":1,"projects_root":null,"volume":1.0,"recording":{},"window":{"width":1280,"height":800},"last_project_id":null}"#,
     )
     .unwrap();
 
     let settings = GuiSettings::load_from(&path).unwrap();
     assert_eq!(settings.recording.default_effect, VocalEffectPreset::Clean);
+    assert!(settings.recording.monitoring);
+    assert!(GuiSettings::default().recording.monitoring);
     assert_eq!(settings.separation_profile, GuiSeparationProfile::Quality);
     assert_eq!(
         settings.separation_quality_model,

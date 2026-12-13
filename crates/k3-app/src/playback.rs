@@ -74,6 +74,11 @@ pub trait PlaybackBackend: Send + 'static {
 pub enum PlaybackCommand {
     Load(LoadedProject),
     LoadTake(LoadedProject),
+    LoadTakeAt {
+        project: LoadedProject,
+        position: Duration,
+        should_play: bool,
+    },
     Unload,
     Toggle,
     SeekBy(i64),
@@ -287,6 +292,11 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
             PlaybackCommand::LoadTake(project) => {
                 self.load(project, true, Duration::ZERO, Some(TrackKind::Take))
             }
+            PlaybackCommand::LoadTakeAt {
+                project,
+                position,
+                should_play,
+            } => self.load(project, should_play, position, Some(TrackKind::Take)),
             PlaybackCommand::Unload => {
                 self.audio(AudioCommand::Unload)?;
                 self.project = None;
