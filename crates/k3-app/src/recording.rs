@@ -2,13 +2,16 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
+use chrono::{DateTime, FixedOffset, Local};
 use k3_core::{
     FileProjectRepository, Project, ProjectPath, ProjectRepository, RecordingSession,
     SeparationState, Take, VocalEffectPreset,
 };
+
+pub(crate) const TAKE_TIMESTAMP_FORMAT: &str = "%Y-%m-%d_%H-%M-%S%.3f%z";
 
 use crate::{
     AudioRecorder, PlaybackCommand, PlaybackSnapshot, PlaybackStatus, RecordingSummary,
@@ -71,7 +74,7 @@ impl GuiRecordingController {
             return Err("a recording is already active".into());
         }
         let project = FileProjectRepository.open(project_root)?;
-        let paths = recording_paths(&project)?;
+        let paths = RecordingPaths::new(&project)?;
         let mut session = RecordingSession::new(project.clone());
         session.arm()?;
 
@@ -271,51 +274,62 @@ fn save_completed_recording(
     })
 }
 
-struct RecordingPaths {
-    id: String,
-    dry_relative_path: String,
-    dry_temporary_path: PathBuf,
-    dry_final_path: PathBuf,
-    mix_relative_path: String,
-    mix_temporary_path: PathBuf,
-    mix_final_path: PathBuf,
+/// Temporary and final paths for a new recording and its mix.
+pub struct RecordingPaths {
+    pub id: String,
+    pub dry_relative_path: String,
+    pub dry_temporary_path: PathBuf,
+    pub dry_final_path: PathBuf,
+    pub mix_relative_path: String,
+    pub mix_temporary_path: PathBuf,
+    pub mix_final_path: PathBuf,
 }
 
-fn recording_paths(project: &Project) -> Result<RecordingPaths, Box<dyn Error>> {
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    let id = format!("take-{timestamp}");
-    let dry_relative_path = format!("takes/{id}-dry.wav");
-    let dry_final_path = project.root().join(&dry_relative_path);
-    let dry_temporary_path = project.root().join(format!("takes/.{id}-dry.wav.partial"));
-    let mix_relative_path = format!("takes/{id}-mix.wav");
-    let mix_final_path = project.root().join(&mix_relative_path);
-    let mix_temporary_path = project.root().join(format!("takes/.{id}-mix.wav.partial"));
-    if [
-        &dry_final_path,
-        &dry_temporary_path,
-        &mix_final_path,
-        &mix_temporary_path,
-    ]
-    .iter()
-    .any(|path| path.exists())
-    {
-        return Err(format!("recording destination already exists for {id}").into());
+impl RecordingPaths {
+    /// Names a take using the local date, time, and UTC offset at recording start.
+    ///
+    /// # Errors
+    /// Returns an error if the project already has this take or one of its paths is occupied.
+    pub fn new(project: &Project) -> Result<Self, Box<dyn Error>> {
+        Self::at(project, Local::now().fixed_offset())
     }
-    Ok(RecordingPaths {
-        id,
-        dry_relative_path,
-        dry_temporary_path,
-        dry_final_path,
-        mix_relative_path,
-        mix_temporary_path,
-        mix_final_path,
-    })
+
+    fn at(project: &Project, timestamp: DateTime<FixedOffset>) -> Result<Self, Box<dyn Error>> {
+        let id = format!("take-{}", timestamp.format(TAKE_TIMESTAMP_FORMAT));
+        let dry_relative_path = format!("takes/{id}-dry.wav");
+        let dry_final_path = project.root().join(&dry_relative_path);
+        let dry_temporary_path = project.root().join(format!("takes/.{id}-dry.wav.partial"));
+        let mix_relative_path = format!("takes/{id}-mix.wav");
+        let mix_final_path = project.root().join(&mix_relative_path);
+        let mix_temporary_path = project.root().join(format!("takes/.{id}-mix.wav.partial"));
+        if project.take(&id).is_some()
+            || [
+                &dry_final_path,
+                &dry_temporary_path,
+                &mix_final_path,
+                &mix_temporary_path,
+            ]
+            .into_iter()
+            .any(|path| path.exists())
+        {
+            return Err(format!("recording destination already exists for {id}").into());
+        }
+        Ok(Self {
+            id,
+            dry_relative_path,
+            dry_temporary_path,
+            dry_final_path,
+            mix_relative_path,
+            mix_temporary_path,
+            mix_final_path,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{recording_paths, save_completed_recording};
-    use crate::{LoadedProject, TrackKind};
+    use super::{RecordingPaths, save_completed_recording};
+    use crate::{LoadedProject, TrackKind, render_and_save_take};
     use k3_core::{FileProjectRepository, ProjectRepository, RecordingSession, VocalEffectPreset};
     use std::{fs, time::Duration};
 
@@ -356,7 +370,9 @@ mod tests {
         )
         .unwrap();
         let project = FileProjectRepository.open(root).unwrap();
-        let paths = recording_paths(&project).unwrap();
+        let timestamp =
+            chrono::DateTime::parse_from_rfc3339("2026-12-13T14:30:05.123+08:00").unwrap();
+        let paths = RecordingPaths::at(&project, timestamp).unwrap();
         fs::rename(root.join("takes/dry.wav"), &paths.dry_final_path).unwrap();
         let mut session = RecordingSession::new(project);
         session.arm().unwrap();
@@ -372,9 +388,18 @@ mod tests {
         )
         .unwrap();
 
-        let saved = FileProjectRepository.open(root).unwrap();
+        let mut saved = FileProjectRepository.open(root).unwrap();
         let take = saved.takes().last().unwrap();
-        assert!(take.mix_audio().is_some());
+        let take_id = "take-2026-12-13_14-30-05.123+0800";
+        assert_eq!(take.id(), take_id);
+        assert_eq!(
+            take.dry_audio().as_str(),
+            format!("takes/{take_id}-dry.wav")
+        );
+        assert_eq!(
+            take.mix_audio().unwrap().as_str(),
+            format!("takes/{take_id}-mix.wav")
+        );
         assert_eq!(take.effect_preset(), VocalEffectPreset::Church);
         let mut dry_reader = hound::WavReader::open(take.dry_audio().resolve(root)).unwrap();
         assert!(
@@ -402,6 +427,10 @@ mod tests {
             samples.iter().any(|sample| *sample > 0.1),
             "saved take has no backing audio: {samples:?}"
         );
+        let rendered = render_and_save_take(&mut saved, take_id, VocalEffectPreset::Ktv).unwrap();
+        let filename = rendered.path.file_name().unwrap().to_str().unwrap();
+        assert!(filename.starts_with(&format!("{take_id}-mix-")));
+        assert!(filename.ends_with(".wav"));
     }
 
     fn write_wav(path: &std::path::Path, channels: u16, samples: &[f32]) {

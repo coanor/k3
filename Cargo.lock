@@ -3539,6 +3539,7 @@ dependencies = [
 name = "k3-app"
 version = "0.1.6"
 dependencies = [
+ "chrono",
  "hound",
  "k3-audio",
  "k3-core",

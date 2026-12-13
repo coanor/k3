@@ -108,7 +108,18 @@ fn prepare_take_render(
     if takes.canonicalize()? != takes {
         return Err("take render directory is redirected outside its project location".into());
     }
-    let relative_path = ProjectPath::new(format!("takes/mix-{}.wav", uuid::Uuid::new_v4()))?;
+    let timestamp = take_id.strip_prefix("take-").and_then(|timestamp| {
+        chrono::DateTime::parse_from_str(timestamp, crate::recording::TAKE_TIMESTAMP_FORMAT).ok()
+    });
+    let version = uuid::Uuid::new_v4();
+    let filename = match timestamp {
+        Some(timestamp) => format!(
+            "take-{}-mix-{version}.wav",
+            timestamp.format(crate::recording::TAKE_TIMESTAMP_FORMAT)
+        ),
+        None => format!("mix-{version}.wav"),
+    };
+    let relative_path = ProjectPath::new(format!("takes/{filename}"))?;
     let rendered = PreparedTakeRender {
         path: relative_path.resolve(project.root()),
         relative_path,
