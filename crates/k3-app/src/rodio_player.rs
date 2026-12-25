@@ -4,7 +4,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -338,13 +338,14 @@ impl AudioPlayer {
 }
 
 const MONITOR_BUFFER_MS: usize = 250;
-const MONITOR_GAIN: f32 = 4.0;
+const MAX_MONITOR_PERCENT: u16 = 400;
 
 /// Producer handle for microphone samples mixed into the active playback device.
 pub struct MonitorTap {
     producer: rtrb::Producer<f32>,
     enabled: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
+    percent: Arc<AtomicU16>,
 }
 
 impl MonitorTap {
@@ -358,6 +359,7 @@ impl MonitorTap {
         MonitorControl {
             enabled: Arc::clone(&self.enabled),
             closed: Arc::clone(&self.closed),
+            percent: Arc::clone(&self.percent),
         }
     }
 }
@@ -367,9 +369,15 @@ impl MonitorTap {
 pub struct MonitorControl {
     enabled: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
+    percent: Arc<AtomicU16>,
 }
 
 impl MonitorControl {
+    pub fn set_level(&self, percent: u16) {
+        self.percent
+            .store(percent.min(MAX_MONITOR_PERCENT), Ordering::Relaxed);
+    }
+
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Relaxed);
     }
@@ -384,6 +392,7 @@ struct LiveMonitorSource {
     consumer: rtrb::Consumer<f32>,
     enabled: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
+    percent: Arc<AtomicU16>,
     channels: ChannelCount,
     sample_rate: SampleRate,
     prefill_samples: usize,
@@ -411,7 +420,10 @@ impl Iterator for LiveMonitorSource {
         }
 
         match self.consumer.pop() {
-            Ok(sample) => Some((sample * MONITOR_GAIN).clamp(-1.0, 1.0)),
+            Ok(sample) => {
+                let gain = f32::from(self.percent.load(Ordering::Relaxed)) / 100.0;
+                Some((sample * gain).clamp(-1.0, 1.0))
+            }
             Err(rtrb::PopError::Empty) => {
                 self.started = false;
                 Some(0.0)
@@ -450,12 +462,15 @@ fn live_monitor(
     let (producer, consumer) = rtrb::RingBuffer::new(capacity);
     let enabled = Arc::new(AtomicBool::new(enabled));
     let closed = Arc::new(AtomicBool::new(false));
+    let percent = Arc::new(AtomicU16::new(MAX_MONITOR_PERCENT));
     let tap = MonitorTap {
+        percent: Arc::clone(&percent),
         producer,
         enabled: Arc::clone(&enabled),
         closed: Arc::clone(&closed),
     };
     let source = LiveMonitorSource {
+        percent,
         consumer,
         enabled,
         closed,
@@ -544,9 +559,15 @@ mod tests {
         let mut samples = vec![0.0; 100];
         samples[0] = 0.125;
         samples[1] = -0.25;
+        samples[2] = 0.5;
+        samples[3] = -0.25;
         tap.send(&samples);
         assert_eq!(source.next(), Some(0.5));
         assert_eq!(source.next(), Some(-1.0));
+        tap.control().set_level(50);
+        assert_eq!(source.next(), Some(0.25));
+        tap.control().set_level(0);
+        assert_eq!(source.next(), Some(0.0));
 
         tap.enabled.store(false, Ordering::Relaxed);
         assert_eq!(source.next(), Some(0.0));

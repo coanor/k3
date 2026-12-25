@@ -4,7 +4,7 @@ import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProg
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum ViewMode { setup, rehearsal }
-export enum Overlay { none, about, settings, confirm-root-change, lyrics-search, confirm-take-delete }
+export enum Overlay { none, about, settings, levels, confirm-root-change, lyrics-search, confirm-take-delete }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
@@ -40,6 +40,42 @@ export struct NeteaseSongItem {
     selected: bool,
     queued: bool,
     downloaded: bool,
+}
+
+component LevelRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> maximum;
+    in-out property <int> percent;
+    in property <bool> enabled: true;
+    callback update(bool);
+    height: 36px;
+    spacing: 12px;
+    Text {
+        width: 144px;
+        text: root.label;
+        color: root.enabled ? Tokens.ink : Tokens.faint;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    Slider {
+        horizontal-stretch: 1;
+        minimum: 0;
+        maximum: root.maximum;
+        step: 1;
+        value: root.percent;
+        accessible-label: root.label;
+        enabled: root.enabled;
+        changed(value) => { root.percent = round(value); root.update(false); }
+        released(value) => { root.percent = round(value); root.update(true); }
+    }
+    Text {
+        width: 46px;
+        text: root.percent + "%";
+        color: root.enabled ? Tokens.cue : Tokens.faint;
+        font-size: 13px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
 }
 
 export component K3Window inherits Window {
@@ -111,6 +147,9 @@ export component K3Window inherits Window {
     in property <bool> take-busy: false;
     in property <string> take-effect-message;
     in-out property <bool> monitoring: true;
+    in-out property <int> backing-level: 100;
+    in-out property <int> vocal-level: 100;
+    in-out property <int> monitor-level: 100;
     in property <string> recording-message;
     in property <string> delete-take-name;
     property <length> take-menu-x;
@@ -184,6 +223,8 @@ export component K3Window inherits Window {
     callback cancel-delete-take;
     callback confirm-delete-take;
     callback set-monitoring(bool);
+    callback update-levels(bool);
+    callback apply-vocal-level();
     callback begin-lyrics-search;
     callback close-lyrics-search;
     callback search-online-lyrics(string);
@@ -1517,6 +1558,85 @@ export component K3Window inherits Window {
         }
     }
 
+    if root.overlay == Overlay.levels: Rectangle {
+        background: #15162bee;
+        Rectangle {
+            width: 560px;
+            height: 440px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Tokens.panel;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 10px;
+                HorizontalLayout {
+                    height: 34px;
+                    Text {
+                        text: Strings.recording-levels;
+                        color: Tokens.ink;
+                        font-size: 22px;
+                        font-weight: 650;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: 34px;
+                        accessible-name: Strings.close;
+                        icon: @image-url("../assets/close.svg");
+                        clicked => { root.overlay = Overlay.settings; }
+                    }
+                }
+                SectionLabel { text: Strings.monitor-mix; }
+                LevelRow {
+                    label: Strings.backing-level;
+                    maximum: 100;
+                    percent <=> root.backing-level;
+                    update(save) => { root.update-levels(save); }
+                }
+                LevelRow {
+                    label: Strings.monitor-level;
+                    maximum: 400;
+                    percent <=> root.monitor-level;
+                    enabled: root.monitoring;
+                    update(save) => { root.update-levels(save); }
+                }
+                Text { text: Strings.monitor-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Tokens.line; }
+                SectionLabel { text: Strings.saved-mix; }
+                LevelRow {
+                    label: Strings.vocal-level;
+                    maximum: 200;
+                    percent <=> root.vocal-level;
+                    update(save) => { root.update-levels(save); }
+                }
+                Text { text: Strings.vocal-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Text {
+                        text: root.take-options.length > 0 ? root.take-options[root.selected-take-index] : "";
+                        color: Tokens.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    ActionButton {
+                        width: 190px;
+                        primary: true;
+                        label: Strings.apply-vocal-level;
+                        enabled: root.take-options.length > 0 && !root.recording-active && !root.take-busy && !root.loading && !root.current-project-separating;
+                        clicked => { root.overlay = Overlay.none; root.apply-vocal-level(); shortcuts.focus(); }
+                    }
+                }
+            }
+        }
+    }
+
     if root.overlay == Overlay.settings: Rectangle {
         background: #15162bee;
         Rectangle {
@@ -1590,6 +1710,11 @@ export component K3Window inherits Window {
                         accessible-label: Strings.volume;
                         changed(value) => { root.set-volume(value); }
                         released(value) => { root.save-volume(value); }
+                    }
+                    ActionButton {
+                        width: 122px;
+                        label: Strings.recording-levels;
+                        clicked => { root.overlay = Overlay.levels; }
                     }
                     monitoring-switch := Switch {
                         text: Strings.microphone-monitoring;

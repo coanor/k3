@@ -14,7 +14,7 @@ use rodio::{ChannelCount, Decoder, SampleRate, source::UniformSourceIterator};
 
 use crate::effects::VocalEffect;
 
-const VOICE_GAIN: f32 = 4.0;
+const LEGACY_VOICE_GAIN: f32 = 4.0;
 const BACKING_GAIN: f32 = 0.65;
 const MIX_PEAK: f32 = 0.89; // About -1 dBFS of sample peak headroom.
 
@@ -131,13 +131,17 @@ fn prepare_take_render(
         relative_path,
         committed: false,
     };
-    render_take_mix(
+    render_mix(
         &separation.accompaniment.resolve(project.root()),
         &take.dry_audio().resolve(project.root()),
         &rendered.path,
         take.compensation_ms(project.latency_compensation_ms()),
         project.key_shift_semitones(),
-        preset,
+        VocalMix {
+            preset,
+            percent: take.vocal_level_percent(),
+        },
+        None,
     )?;
     Ok(rendered)
 }
@@ -161,9 +165,58 @@ pub fn render_take_mix(
         destination,
         latency_compensation_ms,
         key_shift_semitones,
-        effect_preset,
+        VocalMix {
+            preset: effect_preset,
+            percent: None,
+        },
         None,
     )
+}
+
+#[derive(Clone, Copy)]
+struct VocalMix {
+    preset: VocalEffectPreset,
+    percent: Option<u16>,
+}
+
+impl VocalMix {
+    fn gain(self, samples: &[f32], channels: usize, inputs: [usize; 2], rate: u32) -> f32 {
+        let Some(percent) = self.percent else {
+            return LEGACY_VOICE_GAIN;
+        };
+        // Measure 200 ms blocks on the routed inputs. Use one gain for the
+        // entire take so quiet phrases, pauses and breaths retain their dynamics.
+        let block = (rate as usize / 5).max(1);
+        let mut levels = Vec::new();
+        for window in samples.chunks(block * channels) {
+            let mut power = 0.0_f64;
+            for frame in window.chunks_exact(channels) {
+                let left = f64::from(frame[inputs[0]]);
+                let right = f64::from(frame[inputs[1]]);
+                power += f64::midpoint(left * left, right * right);
+            }
+            let count = u32::try_from(window.len() / channels).unwrap_or(u32::MAX);
+            let rms = (power / f64::from(count)).sqrt();
+            if rms >= 0.003 {
+                levels.push(rms);
+            }
+        }
+        levels.sort_unstable_by(f64::total_cmp);
+        let auto = if levels.is_empty() {
+            1.0
+        } else {
+            // Ignore pauses 20 dB below a strong phrase. A single transient
+            // should not set the reference for the entire song.
+            let gate = levels[(levels.len() - 1) * 95 / 100] * 0.1;
+            let first = levels.partition_point(|level| *level < gate);
+            let typical = levels[first + (levels.len() - first) / 2];
+            // Target about -24 dBFS RMS, limiting automatic boost to +12 dB.
+            #[allow(clippy::cast_possible_truncation)]
+            let gain = (0.06 / typical).min(4.0) as f32;
+            gain
+        };
+        auto * f32::from(percent.min(200)) / 100.0
+    }
 }
 
 /// Aligns a fresh capture and records the measurement for subsequent remixes.
@@ -177,7 +230,7 @@ pub fn render_recorded_take(
     destination: &Path,
     project_ms: i32,
     key_shift_semitones: i8,
-    effect_preset: VocalEffectPreset,
+    take: &k3_core::Take,
     timing: &mut RecordingTiming,
 ) -> Result<(), Box<dyn Error>> {
     render_mix(
@@ -186,7 +239,10 @@ pub fn render_recorded_take(
         destination,
         project_ms,
         key_shift_semitones,
-        effect_preset,
+        VocalMix {
+            preset: take.effect_preset(),
+            percent: take.vocal_level_percent(),
+        },
         Some(timing),
     )
 }
@@ -197,7 +253,7 @@ fn render_mix(
     destination: &Path,
     project_ms: i32,
     key_shift_semitones: i8,
-    effect_preset: VocalEffectPreset,
+    vocals: VocalMix,
     timing: Option<&mut RecordingTiming>,
 ) -> Result<(), Box<dyn Error>> {
     let mut dry_reader = hound::WavReader::open(dry_path)?;
@@ -255,7 +311,8 @@ fn render_mix(
         offset_ms = timing.compensation_ms(project_ms);
     }
     let mut backing = intro.into_iter().chain(backing);
-    let [left_input, right_input] = vocal_inputs(&dry_samples, dry_channels);
+    let inputs @ [left_input, right_input] = vocal_inputs(&dry_samples, dry_channels);
+    let voice_gain = vocals.gain(&dry_samples, dry_channels, inputs, dry_spec.sample_rate);
     let voice_offset_frames = i64::from(offset_ms) * i64::from(dry_spec.sample_rate) / 1_000;
     let spec = hound::WavSpec {
         channels: 2,
@@ -263,7 +320,7 @@ fn render_mix(
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let mut effect = VocalEffect::new(effect_preset, dry_spec.sample_rate);
+    let mut effect = VocalEffect::new(vocals.preset, dry_spec.sample_rate);
     let delay = usize::try_from(-voice_offset_frames).unwrap_or(0);
     let minimum_frames = frames
         .saturating_add(delay)
@@ -279,9 +336,9 @@ fn render_mix(
         }
         let dry_frame = i64::try_from(frame)? + voice_offset_frames;
         let left =
-            dry_sample(&dry_samples, dry_channels, frames, dry_frame, left_input) * VOICE_GAIN;
+            dry_sample(&dry_samples, dry_channels, frames, dry_frame, left_input) * voice_gain;
         let right =
-            dry_sample(&dry_samples, dry_channels, frames, dry_frame, right_input) * VOICE_GAIN;
+            dry_sample(&dry_samples, dry_channels, frames, dry_frame, right_input) * voice_gain;
         let (left, right) = effect.process(left, right);
         // Float WAV can hold peaks above unity until the whole mix is measured.
         for sample in [
@@ -346,6 +403,57 @@ mod tests {
     use super::{ensure_take_render, prepare_take_render, render_and_save_take, render_take_mix};
     use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
     use std::fs;
+
+    #[test]
+    fn automatic_level_uses_active_audio_and_keeps_a_single_gain() {
+        let mix = super::VocalMix {
+            preset: VocalEffectPreset::Clean,
+            percent: Some(100),
+        };
+        let gain = |value: f32| mix.gain(&[value; 1000], 1, [0, 0], 1000);
+        assert!((gain(0.03) - 2.0).abs() < 0.0001);
+        assert!((gain(0.12) - 0.5).abs() < 0.0001);
+        assert!((gain(0.005) - 4.0).abs() < 0.0001);
+        assert!((gain(0.0001) - 1.0).abs() < 0.0001);
+        let mut stereo = vec![0.0; 8_000];
+        stereo.extend([0.0, 0.03].repeat(1000));
+        stereo.extend([0.0, 0.01].repeat(200));
+        stereo.extend([0.0, 0.6].repeat(200));
+        let routed = super::vocal_inputs(&stereo, 2);
+        assert!((mix.gain(&stereo, 2, routed, 1000) - 2.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn fresh_take_trim_scales_only_the_vocal_and_leaves_capture_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let dry = dir.path().join("dry.wav");
+        let backing = dir.path().join("backing.wav");
+        let mix = dir.path().join("mix.wav");
+        write_wav_at_rate(&dry, 1, 1000, &[0.03; 1000]);
+        write_wav_at_rate(&backing, 1, 1000, &[0.1; 1000]);
+        let original = fs::read(&dry).unwrap();
+        for (percent, expected) in [(0, 0.065), (50, 0.095), (100, 0.125), (200, 0.185)] {
+            let take = k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap())
+                .with_vocal_level(percent);
+            super::render_recorded_take(
+                &backing,
+                &dry,
+                &mix,
+                0,
+                0,
+                &take,
+                &mut k3_core::RecordingTiming::default(),
+            )
+            .unwrap();
+            let mut reader = hound::WavReader::open(&mix).unwrap();
+            let sample = reader.samples::<f32>().nth(500).unwrap().unwrap();
+            assert!(
+                (sample - expected).abs() < 0.0001,
+                "trim {percent}%, sample {sample}"
+            );
+        }
+        assert_eq!(fs::read(dry).unwrap(), original);
+    }
 
     #[test]
     fn loud_mix_preserves_peak_ratios_and_stereo_balance() {
@@ -449,7 +557,7 @@ mod tests {
             &mix,
             0,
             0,
-            VocalEffectPreset::Clean,
+            &k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap()),
             &mut timing,
         )
         .unwrap();
@@ -495,7 +603,7 @@ mod tests {
             &mix,
             0,
             0,
-            VocalEffectPreset::Clean,
+            &k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap()),
             &mut timing,
         )
         .unwrap();
@@ -524,7 +632,7 @@ mod tests {
             &mix,
             0,
             0,
-            VocalEffectPreset::Clean,
+            &k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap()),
             &mut timing,
         )
         .unwrap();
@@ -701,6 +809,20 @@ mod tests {
         .unwrap();
         let mut project = FileProjectRepository.open(root).unwrap();
         exercise_effect_changes(&mut project);
+        assert_eq!(project.take("take-1").unwrap().vocal_level_percent(), None);
+        let mut updated = project.with_take_vocal_level("take-1", 75).unwrap();
+        assert_eq!(project.take("take-1").unwrap().vocal_level_percent(), None);
+        render_and_save_take(&mut updated, "take-1", VocalEffectPreset::Clean).unwrap();
+        let mut reopened = FileProjectRepository.open(root).unwrap();
+        assert_eq!(
+            reopened.take("take-1").unwrap().vocal_level_percent(),
+            Some(75)
+        );
+        render_and_save_take(&mut reopened, "take-1", VocalEffectPreset::Church).unwrap();
+        assert_eq!(
+            reopened.take("take-1").unwrap().vocal_level_percent(),
+            Some(75)
+        );
     }
 
     fn exercise_effect_changes(project: &mut k3_core::Project) {

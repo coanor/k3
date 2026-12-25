@@ -15,6 +15,11 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
         recording: RecordingSettings {
             default_effect: VocalEffectPreset::Church,
             monitoring: false,
+            levels: k3_app::RecordingLevels {
+                backing: 60,
+                vocal: 115,
+                monitor: 150,
+            },
         },
         separation_profile: GuiSeparationProfile::Compatible,
         separation_quality_model: GuiQualityModel::BsRoformer1297,
@@ -44,6 +49,10 @@ fn existing_gui_settings_default_to_clean_recordings_with_monitoring() {
 
     let settings = GuiSettings::load_from(&path).unwrap();
     assert_eq!(settings.recording.default_effect, VocalEffectPreset::Clean);
+    assert_eq!(
+        settings.recording.levels,
+        k3_app::RecordingLevels::default()
+    );
     assert!(settings.recording.monitoring);
     assert!(GuiSettings::default().recording.monitoring);
     assert_eq!(settings.separation_profile, GuiSeparationProfile::Quality);

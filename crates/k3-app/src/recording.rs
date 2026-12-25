@@ -35,18 +35,45 @@ pub struct GuiRecordingResult {
     pub warning: Option<String>,
 }
 
+/// The two monitoring levels are independent of the saved vocal trim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RecordingLevels {
+    pub backing: u16,
+    pub vocal: u16,
+    pub monitor: u16,
+}
+
+impl Default for RecordingLevels {
+    fn default() -> Self {
+        Self {
+            backing: 100,
+            vocal: 100,
+            monitor: 100,
+        }
+    }
+}
+
+impl RecordingLevels {
+    fn backing_volume(self, master: f32) -> f32 {
+        master * f32::from(self.backing.min(100)) / 100.0
+    }
+}
+
 /// 拥有一次 GUI 录音所需的播放、麦克风和工程事务。
 ///
 /// GUI 只负责在后台线程调用此接口，不直接接触音频设备回调。
 #[derive(Default)]
 pub struct GuiRecordingController {
     active: Option<ActiveRecording>,
+    levels: RecordingLevels,
 }
 
 struct ActiveRecording {
     recorder: AudioRecorder,
     session: RecordingSession,
     playback: SessionPlayback,
+    master: f32,
     paths: RecordingPaths,
     timeline: Vec<RecordingTimelineAnchor>,
     effect_preset: VocalEffectPreset,
@@ -56,6 +83,18 @@ impl GuiRecordingController {
     #[must_use]
     pub fn is_recording(&self) -> bool {
         self.active.is_some()
+    }
+
+    pub fn set_levels(&mut self, levels: RecordingLevels) {
+        if let Some(active) = &mut self.active {
+            if levels.backing != self.levels.backing {
+                active.playback.execute(PlaybackCommand::SetVolume(
+                    levels.backing_volume(active.master),
+                ));
+            }
+            active.recorder.set_monitor_level(levels.monitor);
+        }
+        self.levels = levels;
     }
 
     /// 从头播放伴奏并开始采集默认麦克风。
@@ -83,17 +122,18 @@ impl GuiRecordingController {
             return Err("project accompaniment is unavailable".into());
         }
         playback.switch_track(SessionTrackKind::Accompaniment);
-        playback.execute(crate::PlaybackCommand::SetVolume(volume));
+        playback.execute(PlaybackCommand::SetVolume(
+            self.levels.backing_volume(volume),
+        ));
         if let Some(error) = playback.error() {
             return Err(error.to_owned().into());
         }
         playback.prepare_recording()?;
 
-        let recorder = AudioRecorder::start(
-            &paths.dry_temporary_path,
-            playback.monitor_player(),
-            monitoring,
-        )?;
+        let recorder =
+            AudioRecorder::start(&paths.dry_temporary_path, playback.monitor_player(), false)?;
+        recorder.set_monitor_level(self.levels.monitor);
+        recorder.set_monitoring(monitoring);
         let device = recorder.device().to_owned();
         if let Err(error) = playback.play_from_start() {
             cleanup_failed_start(recorder, &paths.dry_temporary_path);
@@ -108,6 +148,7 @@ impl GuiRecordingController {
             recorder,
             session,
             playback,
+            master: volume,
             paths,
             timeline: vec![RecordingTimelineAnchor {
                 capture_frame: 0,
@@ -136,7 +177,13 @@ impl GuiRecordingController {
                 | PlaybackCommand::SwitchTrack(_)
                 | PlaybackCommand::SetKeyShift(_)
         );
-        let snapshot = match command {
+        let mut snapshot = match command {
+            PlaybackCommand::SetVolume(volume) => {
+                active.master = volume.clamp(0.0, 1.0);
+                active.playback.execute(PlaybackCommand::SetVolume(
+                    self.levels.backing_volume(active.master),
+                ))
+            }
             PlaybackCommand::SetKeyShift(semitones) => {
                 if active.session.set_key_shift_semitones(semitones).is_ok() {
                     let _ = active.playback.set_key_shift(semitones);
@@ -157,6 +204,7 @@ impl GuiRecordingController {
                 song_position: snapshot.position,
             });
         }
+        snapshot.volume = active.master;
         Some(snapshot)
     }
 
@@ -164,7 +212,9 @@ impl GuiRecordingController {
     pub fn snapshot(&mut self) -> Option<PlaybackSnapshot> {
         let active = self.active.as_mut()?;
         active.playback.refresh_stream_error();
-        Some(active.playback.snapshot())
+        let mut snapshot = active.playback.snapshot();
+        snapshot.volume = active.master;
+        Some(snapshot)
     }
 
     /// 停止采集、保存 dry take，并原子写回 `project.json`。
@@ -176,7 +226,7 @@ impl GuiRecordingController {
         let Some(active) = self.active.take() else {
             return Err("no recording is active".into());
         };
-        finish_recording(active)
+        finish_recording(active, self.levels.vocal)
     }
 
     /// 放弃当前录音并清理临时 WAV。
@@ -195,18 +245,22 @@ fn cleanup_failed_start(recorder: AudioRecorder, temporary: &Path) {
     let _ = fs::remove_file(temporary);
 }
 
-fn finish_recording(active: ActiveRecording) -> Result<GuiRecordingResult, Box<dyn Error>> {
+fn finish_recording(
+    active: ActiveRecording,
+    vocal_percent: u16,
+) -> Result<GuiRecordingResult, Box<dyn Error>> {
     let ActiveRecording {
         recorder,
         mut session,
         playback: _,
+        master: _,
         paths,
         timeline,
         effect_preset,
     } = active;
     let summary = recorder.stop()?;
     place_recording_on_timeline(&paths.dry_temporary_path, &paths.dry_final_path, &timeline)?;
-    save_completed_recording(&mut session, paths, summary, effect_preset)
+    save_completed_recording(&mut session, paths, summary, effect_preset, vocal_percent)
 }
 
 fn save_completed_recording(
@@ -214,6 +268,7 @@ fn save_completed_recording(
     paths: RecordingPaths,
     summary: RecordingSummary,
     effect_preset: VocalEffectPreset,
+    vocal_percent: u16,
 ) -> Result<GuiRecordingResult, Box<dyn Error>> {
     let RecordingSummary {
         device,
@@ -222,7 +277,9 @@ fn save_completed_recording(
         mut timing,
     } = summary;
     let dry_path = ProjectPath::new(paths.dry_relative_path)?;
-    let mut take = Take::new(paths.id.clone(), dry_path).with_effect_preset(effect_preset);
+    let mut take = Take::new(paths.id.clone(), dry_path)
+        .with_effect_preset(effect_preset)
+        .with_vocal_level(vocal_percent);
     let mix_result = match session.project().separation() {
         SeparationState::Ready(manifest) => render_recorded_take(
             &manifest.accompaniment.resolve(session.project().root()),
@@ -230,7 +287,7 @@ fn save_completed_recording(
             &paths.mix_temporary_path,
             session.project().latency_compensation_ms(),
             session.project().key_shift_semitones(),
-            effect_preset,
+            &take,
             &mut timing,
         )
         .and_then(|()| {
@@ -364,6 +421,17 @@ mod tests {
     }
 
     #[test]
+    fn backing_level_scales_the_master_independently_of_voice_and_monitor() {
+        let levels = super::RecordingLevels {
+            backing: 50,
+            monitor: 400,
+            vocal: 0,
+        };
+        assert!((levels.backing_volume(0.8) - 0.4).abs() < 0.0001);
+        assert!((levels.backing_volume(0.0)).abs() < 0.0001);
+    }
+
+    #[test]
     fn saved_gui_take_contains_backing_audio() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
@@ -391,6 +459,7 @@ mod tests {
                 },
             },
             VocalEffectPreset::Church,
+            85,
         )
         .unwrap();
 
@@ -407,6 +476,7 @@ mod tests {
             format!("takes/{take_id}-mix.wav")
         );
         assert_eq!(take.effect_preset(), VocalEffectPreset::Church);
+        assert_eq!(take.vocal_level_percent(), Some(85));
         assert_eq!(take.compensation_ms(0), 16);
         assert_eq!(take.compensation_ms(50), 50);
         let mut dry_reader = hound::WavReader::open(take.dry_audio().resolve(root)).unwrap();

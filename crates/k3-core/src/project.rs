@@ -327,6 +327,9 @@ pub struct Take {
     recording_timing: Option<RecordingTiming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rendered_latency_ms: Option<i32>,
+    // Absent on legacy takes, which used a fixed vocal gain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vocal_level_percent: Option<u16>,
 }
 
 impl Take {
@@ -340,6 +343,7 @@ impl Take {
             rendered_key_semitones: 0,
             recording_timing: None,
             rendered_latency_ms: None,
+            vocal_level_percent: None,
         }
     }
 
@@ -360,6 +364,17 @@ impl Take {
     pub fn with_effect_preset(mut self, effect_preset: VocalEffectPreset) -> Self {
         self.effect_preset = effect_preset;
         self
+    }
+
+    #[must_use]
+    pub fn with_vocal_level(mut self, percent: u16) -> Self {
+        self.vocal_level_percent = Some(percent.min(200));
+        self
+    }
+
+    #[must_use]
+    pub fn vocal_level_percent(&self) -> Option<u16> {
+        self.vocal_level_percent
     }
 
     #[must_use]
@@ -541,6 +556,22 @@ impl Project {
         validate_key_shift(semitones)?;
         self.key_shift_semitones = semitones;
         Ok(())
+    }
+
+    /// Stages a level change on a copy for a subsequent atomic mix commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the requested take is missing.
+    pub fn with_take_vocal_level(&self, take_id: &str, percent: u16) -> Result<Self, ProjectError> {
+        let mut updated = self.clone();
+        let take = updated
+            .takes
+            .iter_mut()
+            .find(|take| take.id == take_id)
+            .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
+        take.vocal_level_percent = Some(percent.min(200));
+        Ok(updated)
     }
 
     /// Records a successfully rendered mix and the preset used to create it.

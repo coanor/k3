@@ -1084,20 +1084,21 @@ impl App {
                 return false;
             }
         };
+        let mut take = Take::new(active.id, dry_project_path)
+            .with_effect_preset(self.default_effect)
+            .with_vocal_level(100);
         let mix_result = render_recorded_take(
             &active.backing_path,
             &active.dry_final_path,
             &active.mix_temporary_path,
             self.session.project().latency_compensation_ms(),
             active.backing_key_shift_semitones,
-            self.default_effect,
+            &take,
             &mut summary.timing,
         )
         .and_then(|()| {
             fs::rename(&active.mix_temporary_path, &active.mix_final_path).map_err(Into::into)
         });
-        let mut take =
-            Take::new(active.id, dry_project_path).with_effect_preset(self.default_effect);
         let mix_warning = match mix_result {
             Ok(()) => match ProjectPath::new(active.mix_relative_path) {
                 Ok(path) => {

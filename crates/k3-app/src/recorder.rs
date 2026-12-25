@@ -296,6 +296,12 @@ impl AudioRecorder {
         &self.device
     }
 
+    pub fn set_monitor_level(&self, percent: u16) {
+        if let Some(control) = &self.monitor_control {
+            control.set_level(percent);
+        }
+    }
+
     pub fn set_monitoring(&self, enabled: bool) {
         if let Some(control) = &self.monitor_control {
             control.set_enabled(enabled);

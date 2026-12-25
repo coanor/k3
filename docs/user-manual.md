@@ -140,6 +140,10 @@ unchanged until you save a result. You can cancel without replacing them.
 5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
 6. Select it in the **Take** dropdown and choose the **Take** track to listen.
 
+Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
+
+**Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
+
 Each recording is saved as a separate take. Stopping early still keeps the accompaniment
 through the end of the song in the mix. Closing K3 while recording stops and saves it before exiting.
 

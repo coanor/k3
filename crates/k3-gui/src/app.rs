@@ -298,6 +298,10 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
     ui.set_volume(settings.volume);
     ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
+    let levels = settings.recording.levels;
+    ui.set_backing_level(i32::from(levels.backing.min(100)));
+    ui.set_vocal_level(i32::from(levels.vocal.min(200)));
+    ui.set_monitor_level(i32::from(levels.monitor.min(400)));
     ui.set_projects_root(
         settings
             .projects_root
@@ -1424,6 +1428,7 @@ fn install_open_project_callback(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TakePlayback {
     FromStart,
+    ApplyVocalLevel(u16),
     KeepPosition,
 }
 
@@ -1507,6 +1512,62 @@ fn mark_playback_loading(ui: &K3Window) {
     ui.set_playback_state(PlaybackState::Loading);
 }
 
+fn install_level_callbacks(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    {
+        let data = Arc::clone(data);
+        let recording = Arc::clone(recording);
+        let settings_writer = settings_writer.clone();
+        let weak = ui.as_weak();
+        ui.on_update_levels(move |save| {
+            let Some(window) = weak.upgrade() else { return };
+            let levels = k3_app::RecordingLevels {
+                backing: u16::try_from(window.get_backing_level())
+                    .unwrap_or_default()
+                    .min(100),
+                vocal: u16::try_from(window.get_vocal_level())
+                    .unwrap_or_default()
+                    .min(200),
+                monitor: u16::try_from(window.get_monitor_level())
+                    .unwrap_or_default()
+                    .min(400),
+            };
+            if let Ok(mut state) = data.lock() {
+                state.settings.recording.levels = levels;
+                if save && state.settings_writable {
+                    settings_writer.persist(state.settings.clone());
+                }
+            }
+            if let Ok(mut controller) = recording.lock() {
+                controller.set_levels(levels);
+            }
+        });
+    }
+    let data = Arc::clone(data);
+    let playback = Arc::clone(playback);
+    let recording = Arc::clone(recording);
+    let weak = ui.as_weak();
+    ui.on_apply_vocal_level(move || {
+        let Some(window) = weak.upgrade() else { return };
+        let Ok(percent) = u16::try_from(window.get_vocal_level()) else {
+            return;
+        };
+        request_take_open(
+            &weak,
+            &data,
+            &playback,
+            &recording,
+            window.get_selected_take_index(),
+            TakePlayback::ApplyVocalLevel(percent),
+        );
+    });
+}
+
 fn install_recording_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -1514,6 +1575,7 @@ fn install_recording_callbacks(
     recording: &Arc<Mutex<GuiRecordingController>>,
     settings_writer: &SettingsWriterHandle,
 ) {
+    install_level_callbacks(ui, data, playback, recording, settings_writer);
     {
         let weak = ui.as_weak();
         let data = Arc::clone(data);
@@ -1875,9 +1937,10 @@ fn start_gui_recording(
             project.path.clone(),
             settings.default_effect,
             settings.monitoring,
+            settings.levels,
         ))
     });
-    let Some((project_root, effect_preset, monitoring)) = selection else {
+    let Some((project_root, effect_preset, monitoring, levels)) = selection else {
         if let Some(ui) = ui.upgrade() {
             show_error(&ui, "Choose a project before recording");
         }
@@ -1897,6 +1960,7 @@ fn start_gui_recording(
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
             .and_then(|mut recording| {
+                recording.set_levels(levels);
                 recording
                     .start(&project_root, monitoring, volume, effect_preset)
                     .map_err(|error| error.to_string())
@@ -2449,20 +2513,34 @@ fn load_project_for_playback(
             id: take.id().to_owned(),
         })
         .collect::<Vec<_>>();
-    let selected = preferred_take
-        .filter(|id| takes.iter().any(|take| take.id == *id))
-        .or_else(|| takes.last().map(|take| take.id.clone()));
-    if take_playback.is_some()
+    let selected = preferred_take.filter(|id| takes.iter().any(|take| take.id == *id));
+    // Never fall back to the latest take for a write requested on another one.
+    if matches!(take_playback, Some(TakePlayback::ApplyVocalLevel(_))) && selected.is_none() {
+        return Err("The selected take is no longer available".into());
+    }
+    let selected = selected.or_else(|| takes.last().map(|take| take.id.clone()));
+    if let Some(action) = take_playback
         && let Some(take_id) = selected.as_deref()
     {
-        let effect = data
-            .lock()
-            .map_err(|error| error.to_string())?
-            .settings
-            .recording
-            .default_effect;
-        let rendered =
-            ensure_take_render(&mut project, take_id, effect).map_err(|error| error.to_string())?;
+        let rendered = if let TakePlayback::ApplyVocalLevel(percent) = action {
+            project = project
+                .with_take_vocal_level(take_id, percent)
+                .map_err(|error| error.to_string())?;
+            let effect = project
+                .take(take_id)
+                .ok_or("The selected take is no longer available")?
+                .effect_preset();
+            k3_app::render_and_save_take(&mut project, take_id, effect).map(Some)
+        } else {
+            let effect = data
+                .lock()
+                .map_err(|error| error.to_string())?
+                .settings
+                .recording
+                .default_effect;
+            ensure_take_render(&mut project, take_id, effect)
+        }
+        .map_err(|error| error.to_string())?;
         if let Some(warning) = rendered.and_then(|rendered| rendered.cleanup_warning)
             && let Ok(log) = DiagnosticLog::initialize()
         {

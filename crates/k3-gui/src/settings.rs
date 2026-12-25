@@ -276,6 +276,8 @@ pub struct RecordingSettings {
     pub default_effect: VocalEffectPreset,
     #[serde(default = "default_monitoring")]
     pub monitoring: bool,
+    #[serde(default)]
+    pub levels: k3_app::RecordingLevels,
 }
 
 impl Default for RecordingSettings {
@@ -283,6 +285,7 @@ impl Default for RecordingSettings {
         Self {
             default_effect: VocalEffectPreset::default(),
             monitoring: default_monitoring(),
+            levels: k3_app::RecordingLevels::default(),
         }
     }
 }

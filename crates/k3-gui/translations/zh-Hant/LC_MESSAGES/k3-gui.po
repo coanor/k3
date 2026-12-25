@@ -334,6 +334,33 @@ msgstr "停止"
 msgid "Working…"
 msgstr "處理中…"
 
+msgid "Recording levels"
+msgstr "錄音音量"
+
+msgid "While recording"
+msgstr "錄音時監聽"
+
+msgid "Backing track"
+msgstr "伴奏音量"
+
+msgid "Software monitor"
+msgstr "軟體耳返"
+
+msgid "These levels only affect what you hear. For direct monitoring, turn off microphone monitoring in Settings and use your audio interface."
+msgstr "這兩項只影響錄音時聽到的聲音。使用錄音介面直接監聽時，請在設定中關閉麥克風耳返，並在錄音介面上調整監聽音量。"
+
+msgid "Saved mix"
+msgstr "儲存的混音"
+
+msgid "Vocal level"
+msgstr "人聲音量"
+
+msgid "100% uses automatic gain for each new take. Apply to update the selected mix and keep the original dry recording."
+msgstr "100% 使用每次錄音自動計算的增益。新錄音自動生效。手動套用可更新所選錄音的混音，原始乾聲會保留。"
+
+msgid "Apply to selected take"
+msgstr "套用至所選錄音"
+
 msgid "Microphone monitoring"
 msgstr "麥克風耳返"
 
