@@ -284,10 +284,14 @@ pub fn default_recording_route() -> Option<RecordingRoute> {
     let input = host.default_input_device()?;
     let output = host.default_output_device()?;
     let mic = Endpoint::new(&input, &input_config(&input).ok()?.config())?;
-    Some(mic.paired_with(&Endpoint::new(
-        &output,
-        &output.default_output_config().ok()?.config(),
-    )?))
+    let config = output.default_output_config().ok()?;
+    let endpoint = Endpoint::new(&output, &config.config())?;
+    let endpoint = if config.sample_format() == SampleFormat::F32 {
+        endpoint.render_clock(None)
+    } else {
+        endpoint
+    };
+    Some(mic.paired_with(&endpoint))
 }
 
 fn open_monitor(

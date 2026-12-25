@@ -21,6 +21,11 @@ use rodio::{
 
 use crate::audio_config;
 
+#[cfg(any(windows, test))]
+mod device_clock;
+#[cfg(windows)]
+mod wasapi_output;
+
 /// Owns the operating-system audio stream and one controllable decoded track.
 ///
 /// This adapter deliberately knows nothing about the TUI or project format.
@@ -108,9 +113,19 @@ impl OutputClock {
     }
 }
 
+enum RenderStream {
+    Cpal {
+        _stream: cpal::Stream,
+    },
+    #[cfg(windows)]
+    Wasapi {
+        _stream: wasapi_output::Stream,
+    },
+}
+
 enum Output {
     Timed {
-        _stream: cpal::Stream,
+        _stream: RenderStream,
         mixer: Mixer,
         clock: Arc<OutputClock>,
         endpoint: Option<crate::audio_config::Endpoint>,
@@ -126,14 +141,37 @@ impl Output {
         }
     }
 
-    // Rodio's device sink discards OutputCallbackInfo. Keep its mixer and feed
-    // it to CPAL directly when the default output supports a timed stream.
+    // Keep Rodio's mixer but get presentation times from the render client.
+    // Prefer the device playhead on Windows, then use CPAL callback timing.
     fn open_timed(errors: &Arc<Mutex<Option<String>>>) -> Option<Self> {
         let device = cpal::default_host().default_output_device()?;
         let supported = device.default_output_config().ok()?;
         let mut config = supported.config();
         if let Some(size) = audio_config::output_buffer_size() {
             config.buffer_size = size;
+        }
+        #[cfg(windows)]
+        if supported.sample_format() == SampleFormat::F32 {
+            let (mixer, samples) = mixer(
+                ChannelCount::new(config.channels)?,
+                SampleRate::new(config.sample_rate)?,
+            );
+            let clock = Arc::new(OutputClock::new());
+            if let Some(stream) = wasapi_output::Stream::start(
+                &device,
+                &config,
+                Arc::clone(&clock),
+                samples,
+                Arc::clone(errors),
+            ) {
+                return Some(Self::Timed {
+                    _stream: RenderStream::Wasapi { _stream: stream },
+                    endpoint: audio_config::Endpoint::new(&device, &config)
+                        .map(|endpoint| endpoint.render_clock(Some(true))),
+                    mixer,
+                    clock,
+                });
+            }
         }
         macro_rules! stream {
             ($sample:ty) => {
@@ -193,8 +231,9 @@ impl Output {
             .ok()?;
         stream.play().ok()?;
         Some(Self::Timed {
-            _stream: stream,
-            endpoint: crate::audio_config::Endpoint::new(device, config),
+            _stream: RenderStream::Cpal { _stream: stream },
+            endpoint: audio_config::Endpoint::new(device, config)
+                .map(|endpoint| endpoint.render_clock(Some(false))),
             mixer,
             clock,
         })

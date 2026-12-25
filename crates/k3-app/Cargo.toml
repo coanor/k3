@@ -19,6 +19,9 @@ thiserror.workspace = true
 ureq = { version = "3.4.0", features = ["json"] }
 uuid.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.26.0"
+
 [dev-dependencies]
 tempfile.workspace = true
 

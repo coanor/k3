@@ -40,6 +40,7 @@ fn is_wsl() -> bool {
         .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Endpoint {
     id: String,
     name: String,
@@ -55,6 +56,30 @@ impl Endpoint {
             rate: config.sample_rate,
             channels: config.channels,
         })
+    }
+
+    // Residual calibration depends on how the playback timestamp was
+    // measured. Keep older estimates available for the CPAL fallback.
+    pub(crate) fn render_clock(mut self, active: Option<bool>) -> Self {
+        // The settings screen can inspect the default pair without opening
+        // another stream. Remember whether this device needed the fallback.
+        static LAST_OUTPUT: std::sync::Mutex<Option<(Endpoint, bool)>> =
+            std::sync::Mutex::new(None);
+        let mut last = LAST_OUTPUT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let use_position = if let Some(enabled) = active {
+            *last = Some((self.clone(), enabled));
+            enabled
+        } else {
+            last.as_ref()
+                .filter(|(device, _)| device == &self)
+                .map_or(cfg!(windows), |(_, enabled)| *enabled)
+        };
+        if use_position {
+            self.id.push_str("/iaudioclock");
+        }
+        self
     }
 
     pub(crate) fn paired_with(&self, output: &Self) -> RecordingRoute {
@@ -96,5 +121,13 @@ mod tests {
         assert_ne!(key, mic.paired_with(&endpoint("out", 44100)).key);
         assert_ne!(key, mic.paired_with(&endpoint("other", 48000)).key);
         assert_ne!(key, endpoint("other", 48000).paired_with(&out).key);
+        let native = mic.paired_with(&out.clone().render_clock(Some(true))).key;
+        assert_ne!(key, native);
+        assert_eq!(native, mic.paired_with(&out.clone().render_clock(None)).key);
+        assert_eq!(
+            key,
+            mic.paired_with(&out.clone().render_clock(Some(false))).key
+        );
+        assert_eq!(key, mic.paired_with(&out.render_clock(None)).key);
     }
 }

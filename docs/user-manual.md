@@ -154,6 +154,12 @@ with silence. When device timing is unavailable, K3 estimates timing from playba
 commands and incoming packets. Speech, noise and missed verses never shift the song.
 Earlier takes keep their saved timing.
 
+On Windows, K3 uses the playback device's position and the number of frames
+already submitted to estimate when the backing reaches the output. If the
+device clock is unavailable at startup, K3 falls back to the previous playback
+method. Each method has its own calibration, so a correction saved with the
+previous method does not shift a new recording using the device clock.
+
 Calibration is optional. Use it if your device has a consistent delay that its
 timestamps do not account for.
 
