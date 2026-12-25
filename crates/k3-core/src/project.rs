@@ -287,6 +287,31 @@ impl VocalEffectPreset {
     }
 }
 
+/// Signed offsets on the recording timeline, in milliseconds.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RecordingTiming {
+    pub capture_to_play_command_ms: Option<i32>,
+    pub play_command_to_output_ms: Option<i32>,
+    pub acoustic_offset_ms: Option<i32>,
+}
+
+impl RecordingTiming {
+    /// An explicit project correction takes precedence over the measured total.
+    #[must_use]
+    pub fn compensation_ms(self, project_ms: i32) -> i32 {
+        if project_ms != 0 {
+            return project_ms;
+        }
+        let measured = self.acoustic_offset_ms.or_else(|| {
+            self.capture_to_play_command_ms?
+                .checked_add(self.play_command_to_output_ms?)
+        });
+        measured
+            .filter(|ms| (-1000..=1000).contains(ms))
+            .unwrap_or(0)
+    }
+}
+
 /// One immutable dry vocal recording plus mutable render choices.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Take {
@@ -298,6 +323,10 @@ pub struct Take {
     effect_preset: VocalEffectPreset,
     #[serde(default)]
     rendered_key_semitones: i8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording_timing: Option<RecordingTiming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rendered_latency_ms: Option<i32>,
 }
 
 impl Take {
@@ -309,6 +338,8 @@ impl Take {
             mix_audio: None,
             effect_preset: VocalEffectPreset::Clean,
             rendered_key_semitones: 0,
+            recording_timing: None,
+            rendered_latency_ms: None,
         }
     }
 
@@ -329,6 +360,29 @@ impl Take {
     pub fn with_effect_preset(mut self, effect_preset: VocalEffectPreset) -> Self {
         self.effect_preset = effect_preset;
         self
+    }
+
+    #[must_use]
+    pub fn with_recording_timing(mut self, timing: RecordingTiming, project_ms: i32) -> Self {
+        self.recording_timing = Some(timing);
+        self.rendered_latency_ms = self
+            .mix_audio
+            .as_ref()
+            .map(|_| timing.compensation_ms(project_ms));
+        self
+    }
+
+    #[must_use]
+    pub fn compensation_ms(&self, project_ms: i32) -> i32 {
+        self.recording_timing
+            .unwrap_or_default()
+            .compensation_ms(project_ms)
+    }
+
+    #[must_use]
+    pub fn latency_changed(&self, project_ms: i32) -> bool {
+        self.rendered_latency_ms
+            .is_some_and(|ms| ms != self.compensation_ms(project_ms))
     }
 
     #[must_use]
@@ -509,6 +563,7 @@ impl Project {
         take.effect_preset = preset;
         take.mix_audio = Some(mix_audio);
         take.rendered_key_semitones = rendered_key_semitones;
+        take.rendered_latency_ms = Some(take.compensation_ms(self.latency_compensation_ms));
         Ok(())
     }
 

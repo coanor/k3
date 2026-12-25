@@ -16,7 +16,7 @@ pub(crate) const TAKE_TIMESTAMP_FORMAT: &str = "%Y-%m-%d_%H-%M-%S%.3f%z";
 use crate::{
     AudioRecorder, PlaybackCommand, PlaybackSnapshot, PlaybackStatus, RecordingSummary,
     RecordingTimelineAnchor, SessionPlayback, SessionTrackKind, place_recording_on_timeline,
-    render_take_mix,
+    render_recorded_take,
 };
 
 /// GUI 开始录音后可立即展示的信息。
@@ -204,40 +204,34 @@ fn finish_recording(active: ActiveRecording) -> Result<GuiRecordingResult, Box<d
         timeline,
         effect_preset,
     } = active;
-    let RecordingSummary {
-        device,
-        duration,
-        warning,
-    } = recorder.stop()?;
+    let summary = recorder.stop()?;
     place_recording_on_timeline(&paths.dry_temporary_path, &paths.dry_final_path, &timeline)?;
-    save_completed_recording(
-        &mut session,
-        paths,
-        device,
-        duration,
-        warning,
-        effect_preset,
-    )
+    save_completed_recording(&mut session, paths, summary, effect_preset)
 }
 
 fn save_completed_recording(
     session: &mut RecordingSession,
     paths: RecordingPaths,
-    device: String,
-    duration: Duration,
-    warning: Option<String>,
+    summary: RecordingSummary,
     effect_preset: VocalEffectPreset,
 ) -> Result<GuiRecordingResult, Box<dyn Error>> {
+    let RecordingSummary {
+        device,
+        duration,
+        warning,
+        mut timing,
+    } = summary;
     let dry_path = ProjectPath::new(paths.dry_relative_path)?;
     let mut take = Take::new(paths.id.clone(), dry_path).with_effect_preset(effect_preset);
     let mix_result = match session.project().separation() {
-        SeparationState::Ready(manifest) => render_take_mix(
+        SeparationState::Ready(manifest) => render_recorded_take(
             &manifest.accompaniment.resolve(session.project().root()),
             &paths.dry_final_path,
             &paths.mix_temporary_path,
             session.project().latency_compensation_ms(),
             session.project().key_shift_semitones(),
             effect_preset,
+            &mut timing,
         )
         .and_then(|()| {
             fs::rename(&paths.mix_temporary_path, &paths.mix_final_path).map_err(Into::into)
@@ -257,7 +251,8 @@ fn save_completed_recording(
             Some(format!("cannot render mix preview: {error}"))
         }
     };
-    session.stop(take)?;
+    session
+        .stop(take.with_recording_timing(timing, session.project().latency_compensation_ms()))?;
     FileProjectRepository.save(session.project_mut())?;
     let warning = match (warning, mix_warning) {
         (Some(recording), Some(mix)) => Some(format!("{recording}; {mix}")),
@@ -333,10 +328,7 @@ mod tests {
     use k3_core::{FileProjectRepository, ProjectRepository, RecordingSession, VocalEffectPreset};
     use std::{fs, time::Duration};
 
-    #[test]
-    fn saved_gui_take_contains_backing_audio() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+    fn prepare_recording_project(root: &std::path::Path) {
         fs::create_dir(root.join("stems")).unwrap();
         fs::create_dir(root.join("takes")).unwrap();
         write_wav(&root.join("stems/accompaniment.wav"), 2, &[0.2; 8]);
@@ -369,6 +361,13 @@ mod tests {
 }"#,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn saved_gui_take_contains_backing_audio() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        prepare_recording_project(root);
         let project = FileProjectRepository.open(root).unwrap();
         let timestamp =
             chrono::DateTime::parse_from_rfc3339("2026-12-13T14:30:05.123+08:00").unwrap();
@@ -381,9 +380,16 @@ mod tests {
         save_completed_recording(
             &mut session,
             paths,
-            "test microphone".into(),
-            Duration::from_millis(4),
-            None,
+            crate::RecordingSummary {
+                device: "test microphone".into(),
+                duration: Duration::from_millis(4),
+                warning: None,
+                timing: k3_core::RecordingTiming {
+                    capture_to_play_command_ms: Some(4),
+                    play_command_to_output_ms: Some(12),
+                    acoustic_offset_ms: None,
+                },
+            },
             VocalEffectPreset::Church,
         )
         .unwrap();
@@ -401,6 +407,8 @@ mod tests {
             format!("takes/{take_id}-mix.wav")
         );
         assert_eq!(take.effect_preset(), VocalEffectPreset::Church);
+        assert_eq!(take.compensation_ms(0), 16);
+        assert_eq!(take.compensation_ms(50), 50);
         let mut dry_reader = hound::WavReader::open(take.dry_audio().resolve(root)).unwrap();
         assert!(
             dry_reader
@@ -428,6 +436,7 @@ mod tests {
             "saved take has no backing audio: {samples:?}"
         );
         let rendered = render_and_save_take(&mut saved, take_id, VocalEffectPreset::Ktv).unwrap();
+        assert_eq!(saved.take(take_id).unwrap().compensation_ms(0), 16);
         let filename = rendered.path.file_name().unwrap().to_str().unwrap();
         assert!(filename.starts_with(&format!("{take_id}-mix-")));
         assert_eq!(rendered.path.extension(), Some(std::ffi::OsStr::new("wav")));

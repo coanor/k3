@@ -3562,6 +3562,7 @@ dependencies = [
  "rtrb",
  "serde",
  "serde_json",
+ "symphonia-core",
  "tempfile",
  "thiserror 2.0.20",
  "ureq",

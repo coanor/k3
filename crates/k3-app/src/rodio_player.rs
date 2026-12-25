@@ -3,15 +3,20 @@ use std::{
     fs::File,
     path::Path,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use k3_audio::PitchShiftSource;
 use rodio::{
     ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source, cpal,
+    cpal::{
+        SampleFormat,
+        traits::{DeviceTrait, HostTrait, StreamTrait},
+    },
+    mixer::{Mixer, mixer},
 };
 
 use crate::audio_config;
@@ -20,10 +25,146 @@ use crate::audio_config;
 ///
 /// This adapter deliberately knows nothing about the TUI or project format.
 pub struct AudioPlayer {
-    device: MixerDeviceSink,
+    device: Output,
+    pub(crate) start: Arc<PlaybackStart>,
     player: Player,
     duration: Option<Duration>,
     stream_error: Arc<Mutex<Option<String>>>,
+}
+
+#[derive(Default)]
+pub(crate) struct PlaybackStart {
+    pub command: OnceLock<Instant>,
+    pub output: OnceLock<Instant>,
+}
+
+// The first unpaused frame can fall anywhere in the output buffer. Store
+// its predicted presentation time relative to a monotonic process clock.
+struct OutputClock {
+    origin: Instant,
+    frame_ns: AtomicU64,
+}
+
+impl OutputClock {
+    fn new() -> Self {
+        Self {
+            origin: Instant::now(),
+            frame_ns: AtomicU64::new(u64::MAX),
+        }
+    }
+
+    fn mark_source<S: Source>(
+        self: &Arc<Self>,
+        source: S,
+        start: Arc<PlaybackStart>,
+    ) -> impl Source + use<S> {
+        let clock = Arc::clone(self);
+        // Rodio calls this on the first pull, including for leading silence.
+        source.periodic_access(Duration::MAX, move |_| {
+            let ns = clock.frame_ns.load(Ordering::Relaxed);
+            if ns != u64::MAX {
+                let _ = start.output.set(clock.origin + Duration::from_nanos(ns));
+            }
+        })
+    }
+}
+
+enum Output {
+    Timed {
+        _stream: cpal::Stream,
+        mixer: Mixer,
+        clock: Arc<OutputClock>,
+    },
+    Fallback(MixerDeviceSink),
+}
+
+impl Output {
+    fn mixer(&self) -> &Mixer {
+        match self {
+            Self::Timed { mixer, .. } => mixer,
+            Self::Fallback(sink) => sink.mixer(),
+        }
+    }
+
+    // Rodio's device sink discards OutputCallbackInfo. Keep its mixer and feed
+    // it to CPAL directly when the default output supports a timed stream.
+    fn open_timed(errors: &Arc<Mutex<Option<String>>>) -> Option<Self> {
+        let device = cpal::default_host().default_output_device()?;
+        let supported = device.default_output_config().ok()?;
+        let mut config = supported.config();
+        if let Some(size) = audio_config::output_buffer_size() {
+            config.buffer_size = size;
+        }
+        macro_rules! stream {
+            ($sample:ty) => {
+                Self::build_timed::<$sample>(&device, &config, Arc::clone(errors))
+            };
+        }
+        match supported.sample_format() {
+            SampleFormat::F32 => stream!(f32),
+            SampleFormat::F64 => stream!(f64),
+            SampleFormat::I8 => stream!(i8),
+            SampleFormat::I16 => stream!(i16),
+            SampleFormat::I24 => stream!(cpal::I24),
+            SampleFormat::I32 => stream!(i32),
+            SampleFormat::I64 => stream!(i64),
+            SampleFormat::U8 => stream!(u8),
+            SampleFormat::U16 => stream!(u16),
+            SampleFormat::U24 => stream!(cpal::U24),
+            SampleFormat::U32 => stream!(u32),
+            SampleFormat::U64 => stream!(u64),
+            _ => None,
+        }
+    }
+
+    fn build_timed<T>(
+        device: &cpal::Device,
+        config: &cpal::StreamConfig,
+        errors: Arc<Mutex<Option<String>>>,
+    ) -> Option<Self>
+    where
+        T: cpal::SizedSample + cpal::FromSample<f32>,
+    {
+        let (mixer, mut samples) = mixer(
+            ChannelCount::new(config.channels)?,
+            SampleRate::new(config.sample_rate)?,
+        );
+        let clock = Arc::new(OutputClock::new());
+        let cursor = Arc::clone(&clock);
+        let channels = usize::from(config.channels);
+        let frame_ns = 1_000_000_000 / u64::from(config.sample_rate);
+        let stream = device
+            .build_output_stream(
+                config,
+                move |data: &mut [T], info| {
+                    let timestamp = info.timestamp();
+                    let mut presentation_ns = timestamp
+                        .playback
+                        .duration_since(&timestamp.callback)
+                        .filter(|lead| *lead <= Duration::from_secs(1))
+                        .and_then(|lead| {
+                            u64::try_from((cursor.origin.elapsed() + lead).as_nanos()).ok()
+                        })
+                        .unwrap_or(u64::MAX);
+                    for frame in data.chunks_mut(channels) {
+                        cursor.frame_ns.store(presentation_ns, Ordering::Relaxed);
+                        for sample in frame {
+                            *sample = T::from_sample(samples.next().unwrap_or(0.0));
+                        }
+                        presentation_ns = presentation_ns.saturating_add(frame_ns);
+                    }
+                },
+                move |error| record_stream_error(&errors, &error),
+                None,
+            )
+            .ok()?;
+        stream.play().ok()?;
+        Some(Self::Timed {
+            _stream: stream,
+            mixer,
+            clock,
+        })
+    }
 }
 
 impl AudioPlayer {
@@ -51,18 +192,24 @@ impl AudioPlayer {
         should_play: bool,
     ) -> Result<Self, Box<dyn Error>> {
         let stream_error = Arc::new(Mutex::new(None));
-        let callback_state = Arc::clone(&stream_error);
-        let mut builder = DeviceSinkBuilder::from_default_device()?;
-        if let Some(buffer_size) = audio_config::output_buffer_size() {
-            builder = builder.with_buffer_size(buffer_size);
-        }
-        let mut device = builder
-            .with_error_callback(move |error| record_stream_error(&callback_state, &error))
-            .open_sink_or_fallback()?;
-        device.log_on_drop(false);
+        let device = if let Some(output) = Output::open_timed(&stream_error) {
+            output
+        } else {
+            let callback_state = Arc::clone(&stream_error);
+            let mut builder = DeviceSinkBuilder::from_default_device()?;
+            if let Some(buffer_size) = audio_config::output_buffer_size() {
+                builder = builder.with_buffer_size(buffer_size);
+            }
+            let mut sink = builder
+                .with_error_callback(move |error| record_stream_error(&callback_state, &error))
+                .open_sink_or_fallback()?;
+            sink.log_on_drop(false);
+            Output::Fallback(sink)
+        };
         let player = Player::connect_new(device.mixer());
         let mut this = Self {
             device,
+            start: Arc::default(),
             player,
             duration: None,
             stream_error,
@@ -86,8 +233,14 @@ impl AudioPlayer {
         let decoder = Decoder::try_from(File::open(path)?)?;
         let duration = decoder.total_duration();
         self.player.clear();
-        self.player
-            .append(PitchShiftSource::new(decoder, key_shift_semitones));
+        self.start = Arc::default();
+        let source = PitchShiftSource::new(decoder, key_shift_semitones);
+        if let Output::Timed { clock, .. } = &self.device {
+            self.player
+                .append(clock.mark_source(source, Arc::clone(&self.start)));
+        } else {
+            self.player.append(source);
+        }
         self.player.try_seek(position)?;
         if should_play {
             self.player.play();
@@ -100,6 +253,7 @@ impl AudioPlayer {
 
     pub fn toggle(&self) {
         if self.player.is_paused() {
+            let _ = self.start.command.set(Instant::now());
             self.player.play();
         } else {
             self.player.pause();
@@ -326,9 +480,38 @@ fn record_stream_error(state: &Mutex<Option<String>>, error: &cpal::StreamError)
 
 #[cfg(test)]
 mod tests {
-    use super::{live_monitor, record_stream_error};
-    use rodio::cpal::StreamError;
-    use std::{sync::Mutex, sync::atomic::Ordering};
+    use super::{OutputClock, PlaybackStart, live_monitor, record_stream_error};
+    use rodio::{
+        ChannelCount, Player, SampleRate, buffer::SamplesBuffer, cpal::StreamError, mixer::mixer,
+    };
+    use std::{
+        sync::atomic::Ordering,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    #[test]
+    fn timestamps_first_unpaused_source_frame_even_during_silence() {
+        let channels = ChannelCount::new(2).unwrap();
+        let rate = SampleRate::new(44_100).unwrap();
+        let (mixer, mut output) = mixer(channels, rate);
+        let player = Player::connect_new(&mixer);
+        let clock = Arc::new(OutputClock::new());
+        let start = Arc::new(PlaybackStart::default());
+        let silent = SamplesBuffer::new(channels, rate, vec![0.0; 8_820]);
+        player.pause();
+        player.append(clock.mark_source(silent, Arc::clone(&start)));
+        clock.frame_ns.store(1_000_000, Ordering::Relaxed);
+        assert_eq!(output.by_ref().take(1_024).count(), 1_024);
+        assert!(start.output.get().is_none());
+        clock.frame_ns.store(37_000_000, Ordering::Relaxed);
+        player.play();
+        assert_eq!(output.by_ref().take(1_024).count(), 1_024);
+        assert_eq!(
+            start.output.get().copied(),
+            Some(clock.origin + Duration::from_millis(37))
+        );
+    }
 
     #[test]
     fn ignores_recoverable_buffer_underrun() {

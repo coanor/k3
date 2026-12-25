@@ -1902,6 +1902,11 @@ fn start_gui_recording(
                     .map_err(|error| error.to_string())
             });
         let started = result.as_ref().ok().cloned();
+        if let Some(started) = &started
+            && let Ok(log) = DiagnosticLog::initialize()
+        {
+            log.record(format!("Recording input: {}", started.device));
+        }
         let event_ui = ui.clone();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = event_ui.upgrade() else {
@@ -1967,6 +1972,12 @@ fn stop_gui_recording(
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
             .and_then(|mut recording| recording.stop().map_err(|error| error.to_string()));
+        if let Ok(saved) = &result
+            && let Some(warning) = &saved.warning
+            && let Ok(log) = DiagnosticLog::initialize()
+        {
+            log.record(format!("Recording warning: {warning}"));
+        }
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
                 return;

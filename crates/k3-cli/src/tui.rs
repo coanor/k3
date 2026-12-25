@@ -24,7 +24,7 @@ use k3_app::{
     RecordingPaths, RecordingTimelineAnchor, SessionPlayback, SessionTrackKind,
     TrackKind as ProjectTrackKind, default_lyrics_query, find_lyrics_again, find_missing_lyrics,
     lyric_countdown, lyric_window, place_recording_on_timeline, render_and_save_take,
-    render_take_mix, save_lyrics_choice,
+    render_recorded_take, save_lyrics_choice,
 };
 use k3_core::{
     FileProjectRepository, KEY_SHIFT_RANGE, LyricsTimeline, Project, ProjectPath,
@@ -813,6 +813,7 @@ impl App {
         };
         let take = &self.session.project().takes()[index];
         let stale = take.mix_audio().is_none()
+            || take.latency_changed(self.session.project().latency_compensation_ms())
             || take.rendered_key_semitones() != self.session.project().key_shift_semitones();
         let path = if stale {
             match self.rerender_take(index, take.effect_preset()) {
@@ -1053,7 +1054,7 @@ impl App {
             let _ = self.session.abort();
             return false;
         };
-        let summary = match active.recorder.stop() {
+        let mut summary = match active.recorder.stop() {
             Ok(summary) => summary,
             Err(error) => {
                 let _ = fs::remove_file(&active.dry_temporary_path);
@@ -1083,13 +1084,14 @@ impl App {
                 return false;
             }
         };
-        let mix_result = render_take_mix(
+        let mix_result = render_recorded_take(
             &active.backing_path,
             &active.dry_final_path,
             &active.mix_temporary_path,
             self.session.project().latency_compensation_ms(),
             active.backing_key_shift_semitones,
             self.default_effect,
+            &mut summary.timing,
         )
         .and_then(|()| {
             fs::rename(&active.mix_temporary_path, &active.mix_final_path).map_err(Into::into)
@@ -1111,6 +1113,10 @@ impl App {
             }
         };
         let mix_saved = mix_warning.is_none();
+        let take = take.with_recording_timing(
+            summary.timing,
+            self.session.project().latency_compensation_ms(),
+        );
         if let Err(error) = self.session.stop(take) {
             self.recording_message = Some(error.to_string());
             return false;

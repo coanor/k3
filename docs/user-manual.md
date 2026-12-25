@@ -143,6 +143,11 @@ unchanged until you save a result. You can cancel without replacing them.
 Each recording is saved as a separate take. Stopping early still keeps the accompaniment
 through the end of the song in the mix. Closing K3 while recording stops and saves it before exiting.
 
+K3 estimates the timing offset for each new take using audio device timestamps.
+If the microphone picks up a clear, consistent copy of the backing track, K3 uses that
+measurement instead. K3 saves the offset with the take and applies it when mixing.
+A nonzero project setting from `--latency-ms` overrides automatic alignment.
+
 Change **Effect** to rebuild the selected recording's mix; the original microphone recording
 is preserved. Wait for processing to finish before switching takes or recording again.
 
