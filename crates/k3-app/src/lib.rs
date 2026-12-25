@@ -23,6 +23,7 @@ mod rodio_player;
 mod session_playback;
 pub mod updates;
 
+pub use audio_config::RecordingRoute;
 pub use lyrics_download::{
     LyricsChoice, LyricsProgress, LyricsSaved, LyricsSearch, default_lyrics_query,
     default_project_lyrics_query, find_lyrics_again, find_missing_lyrics, find_project_lyrics,
@@ -34,7 +35,8 @@ pub use playback::{
     PlaybackServiceError, PlaybackSnapshot, PlaybackStatus,
 };
 pub use recorder::{
-    AudioRecorder, RecordingSummary, RecordingTimelineAnchor, place_recording_on_timeline,
+    AudioRecorder, Calibration, CalibrationError, RecordingSummary, RecordingTimelineAnchor,
+    calibrate_recording_route, default_recording_route, place_recording_on_timeline,
 };
 pub use recording::{
     GuiRecordingController, GuiRecordingResult, GuiRecordingStarted, RecordingLevels,

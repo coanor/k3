@@ -1,15 +1,16 @@
-import { AboutSlint, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, Switch } from "std-widgets.slint";
+import { AboutSlint, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
 import { Strings } from "strings.slint";
 import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProgressCard, Tokens, TrackPill, TransportIconButton } from "controls.slint";
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum ViewMode { setup, rehearsal }
-export enum Overlay { none, about, settings, levels, confirm-root-change, lyrics-search, confirm-take-delete }
+export enum Overlay { none, about, settings, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
 export enum TrackSelection { original, accompaniment, vocals, take }
 export enum ProjectState { ready, repair-needed, separating }
+export enum CalibrationState { ready, measuring, success, unreliable, changed, unavailable, read-only }
 export enum RecordingState { idle, starting, recording, stopping }
 export enum LyricsPanelState { idle, preparing, searching, results, saving }
 export enum SeparationState { idle, running, success, error }
@@ -225,6 +226,18 @@ export component K3Window inherits Window {
     callback set-monitoring(bool);
     callback update-levels(bool);
     callback apply-vocal-level();
+    in-out property <string> route-key;
+    in-out property <string> route-label;
+    in-out property <int> correction-ms;
+    in-out property <CalibrationState> calibration-state: CalibrationState.ready;
+    in-out property <int> round-trip-ms;
+    in-out property <int> clock-ms;
+    property <bool> measuring: root.calibration-state == CalibrationState.measuring;
+    callback start-calibration();
+    callback cancel-calibration();
+    callback load-calibration();
+    callback save-calibration(int);
+    callback apply-correction();
     callback begin-lyrics-search;
     callback close-lyrics-search;
     callback search-online-lyrics(string);
@@ -302,7 +315,19 @@ export component K3Window inherits Window {
         shortcuts.focus();
     }
 
+    function leave-calibration() {
+        if (root.measuring) {
+            root.cancel-calibration();
+        } else {
+            root.overlay = Overlay.levels;
+        }
+    }
+
     public function close-top-layer() -> bool {
+        if (root.overlay == Overlay.calibration) {
+            root.leave-calibration();
+            return true;
+        }
         if (take-actions-popup.is-open) {
             take-actions-popup.close();
             shortcuts.focus();
@@ -1558,11 +1583,11 @@ export component K3Window inherits Window {
         }
     }
 
-    if root.overlay == Overlay.levels: Rectangle {
+    if root.overlay == Overlay.calibration: Rectangle {
         background: #15162bee;
         Rectangle {
-            width: 560px;
-            height: 440px;
+            width: 540px;
+            height: 390px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 10px;
@@ -1571,7 +1596,81 @@ export component K3Window inherits Window {
             border-color: Tokens.line;
             VerticalLayout {
                 padding: 24px;
-                spacing: 10px;
+                spacing: 12px;
+                Text { text: Strings.auto-calibrate; color: Tokens.ink; font-size: 22px; font-weight: 650; }
+                Text {
+                    text: root.route-label == "" ? Strings.route-unavailable : root.route-label;
+                    color: Tokens.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                Rectangle { height: 1px; background: Tokens.line; }
+                Text { text: Strings.calibration-setup; wrap: word-wrap; color: Tokens.ink; font-size: 14px; }
+                Text { text: Strings.calibration-privacy; wrap: word-wrap; color: Tokens.muted; font-size: 12px; }
+                Rectangle { vertical-stretch: 1; }
+                if root.calibration-state == CalibrationState.success: HorizontalLayout {
+                    height: 52px;
+                    for entry in [
+                        {label: Strings.round-trip, ms: root.round-trip-ms},
+                        {label: Strings.clock-offset, ms: root.clock-ms},
+                        {label: Strings.timing-correction, ms: root.correction-ms}
+                    ]: VerticalLayout {
+                        Text { text: entry.label; font-size: 12px; color: Tokens.muted; }
+                        Text { text: entry.ms + " ms"; font-size: 18px; color: Tokens.cue; }
+                    }
+                }
+                Text {
+                    text: root.measuring ? Strings.calibration-running
+                        : root.calibration-state == CalibrationState.success ? Strings.calibration-success
+                        : root.calibration-state == CalibrationState.unreliable ? Strings.calibration-weak
+                        : root.calibration-state == CalibrationState.changed ? Strings.calibration-changed
+                        : root.calibration-state == CalibrationState.unavailable ? Strings.calibration-device
+                        : root.calibration-state == CalibrationState.read-only ? Strings.calibration-read-only
+                        : root.playing || root.volume <= 0 ? Strings.calibration-pause : "";
+                    font-size: 13px;
+                    color: Tokens.cue;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    ActionButton {
+                        width: 132px;
+                        label: root.measuring ? Strings.cancel : Strings.close;
+                        clicked => { root.leave-calibration(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.playing && !root.measuring: ActionButton {
+                        width: 160px;
+                        label: Strings.pause;
+                        clicked => { root.playback-command(PlaybackAction.toggle); }
+                    }
+                    if !root.playing: ActionButton {
+                        width: 180px;
+                        primary: true;
+                        label: Strings.start-calibration;
+                        enabled: root.route-key != "" && root.volume > 0 && !root.measuring && !root.recording-active && !root.take-busy && !root.loading;
+                        clicked => { root.start-calibration(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.overlay == Overlay.levels: Rectangle {
+        background: #15162bee;
+        Rectangle {
+            width: 560px;
+            height: 576px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Tokens.panel;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 6px;
                 HorizontalLayout {
                     height: 34px;
                     Text {
@@ -1604,6 +1703,56 @@ export component K3Window inherits Window {
                     update(save) => { root.update-levels(save); }
                 }
                 Text { text: Strings.monitor-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Tokens.line; }
+                HorizontalLayout {
+                    height: 32px;
+                    SectionLabel { text: Strings.device-timing; }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: 190px;
+                        height: 32px;
+                        label: Strings.auto-calibrate;
+                        enabled: !root.recording-active && !root.take-busy && !root.loading && !root.measuring;
+                        clicked => {
+                            root.load-calibration();
+                            root.calibration-state = CalibrationState.ready;
+                            root.overlay = Overlay.calibration;
+                        }
+                    }
+                }
+                Text {
+                    text: root.route-label == "" ? Strings.route-unavailable : root.route-label;
+                    color: Tokens.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Text {
+                        text: Strings.timing-correction;
+                        color: Tokens.ink;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    SpinBox {
+                        width: 128px;
+                        minimum: -1000;
+                        maximum: 1000;
+                        value <=> root.correction-ms;
+                        accessible-label: Strings.timing-correction;
+                        enabled: root.route-key != "" && !root.recording-active;
+                        edited(value) => { root.save-calibration(value); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: 190px;
+                        label: Strings.apply-timing;
+                        enabled: root.route-key != "" && root.take-options.length > 0 && !root.recording-active && !root.take-busy && !root.loading && !root.current-project-separating;
+                        clicked => { root.overlay = Overlay.none; root.apply-correction(); shortcuts.focus(); }
+                    }
+                }
+                Text { text: Strings.timing-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
                 Rectangle { height: 1px; background: Tokens.line; }
                 SectionLabel { text: Strings.saved-mix; }
                 LevelRow {
@@ -1714,7 +1863,7 @@ export component K3Window inherits Window {
                     ActionButton {
                         width: 122px;
                         label: Strings.recording-levels;
-                        clicked => { root.overlay = Overlay.levels; }
+                        clicked => { root.load-calibration(); root.overlay = Overlay.levels; }
                     }
                     monitoring-switch := Switch {
                         text: Strings.microphone-monitoring;

@@ -15,6 +15,7 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
         recording: RecordingSettings {
             default_effect: VocalEffectPreset::Church,
             monitoring: false,
+            device_corrections_ms: [("input-output".into(), 47)].into(),
             levels: k3_app::RecordingLevels {
                 backing: 60,
                 vocal: 115,

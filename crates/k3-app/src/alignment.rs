@@ -1,14 +1,22 @@
 use symphonia_core::dsp::{complex::Complex, fft::Fft};
 
+/// Read-only troubleshooting. Never used to choose the recording offset.
+pub(crate) fn diagnose_bleed(
+    dry: &[f32],
+    channels: usize,
+    mut backing: impl Iterator<Item = f32>,
+    rate: u32,
+) -> Option<i32> {
+    let limit = (dry.len() / channels).min(rate as usize * 12);
+    let intro: Vec<_> = backing.by_ref().take(limit * 2).collect();
+    acoustic_offset_ms(&dry[..limit * channels], channels, &intro, rate)
+        .or_else(|| weak_bleed_offset_ms(dry, channels, intro.into_iter().chain(backing), rate))
+}
+
 /// Compare one-second sections of microphone bleed with the rendered backing.
 /// Require agreement across independent windows so a sung note or a single
 /// transient cannot override the device timestamps.
-pub(crate) fn acoustic_offset_ms(
-    dry: &[f32],
-    channels: usize,
-    backing: &[f32],
-    rate: u32,
-) -> Option<i32> {
+fn acoustic_offset_ms(dry: &[f32], channels: usize, backing: &[f32], rate: u32) -> Option<i32> {
     let block = (rate as usize / 2_000).max(1);
     let second = rate as usize / block;
     if second < 1_000 || backing.len() / 2 < 4 * second * block {
@@ -40,7 +48,7 @@ pub(crate) fn acoustic_offset_ms(
 /// A quiet intro can hide the bleed. Rank windows across the take by the
 /// backing-to-microphone energy ratio, then check a bounded number at higher
 /// resolution. Keep only downsampled signals during this second pass.
-pub(crate) fn weak_bleed_offset_ms(
+fn weak_bleed_offset_ms(
     dry: &[f32],
     channels: usize,
     backing: impl Iterator<Item = f32>,
@@ -198,6 +206,22 @@ fn correlation_peak(window: &[f32], search: &[f32]) -> Option<Peak> {
         runner_up,
         rms: mean_square.sqrt(),
     })
+}
+
+/// Locate a known calibration burst in one microphone channel. Reject
+/// ambiguous echoes, weak matches and peaks close to the noise floor.
+pub(crate) fn probe_lag_ms(
+    burst: &[f32],
+    capture: &[f32],
+    origin: usize,
+    block: usize,
+    rate: u32,
+) -> Option<i32> {
+    let peak = correlation_peak(burst, capture)?;
+    if peak.score < 0.09 || peak.score < 6.0 * peak.rms || peak.runner_up > 0.8 * peak.score {
+        return None;
+    }
+    peak.offset_ms(origin, block, rate)?.checked_neg()
 }
 
 #[cfg(test)]

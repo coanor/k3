@@ -292,7 +292,14 @@ impl VocalEffectPreset {
 pub struct RecordingTiming {
     pub capture_to_play_command_ms: Option<i32>,
     pub play_command_to_output_ms: Option<i32>,
+    /// Used only to preserve the alignment of previously saved takes.
     pub acoustic_offset_ms: Option<i32>,
+    /// Additional signed correction for this recording's device pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_correction_ms: Option<i32>,
+    /// Frame zero of the dry WAV is already aligned to the backing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_aligned: bool,
 }
 
 impl RecordingTiming {
@@ -302,13 +309,23 @@ impl RecordingTiming {
         if project_ms != 0 {
             return project_ms;
         }
-        let measured = self.acoustic_offset_ms.or_else(|| {
-            self.capture_to_play_command_ms?
-                .checked_add(self.play_command_to_output_ms?)
-        });
-        measured
+        if self.timeline_aligned {
+            return self.device_correction_ms.unwrap_or(0).clamp(-1000, 1000);
+        }
+        if self.device_correction_ms.is_none()
+            && let Some(legacy) = self
+                .acoustic_offset_ms
+                .filter(|ms| (-1000..=1000).contains(ms))
+        {
+            return legacy;
+        }
+        let measured = self
+            .capture_to_play_command_ms
+            .zip(self.play_command_to_output_ms)
+            .and_then(|(capture, output)| capture.checked_add(output))
             .filter(|ms| (-1000..=1000).contains(ms))
-            .unwrap_or(0)
+            .unwrap_or(0);
+        measured + self.device_correction_ms.unwrap_or(0).clamp(-1000, 1000)
     }
 }
 
@@ -571,6 +588,24 @@ impl Project {
             .find(|take| take.id == take_id)
             .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
         take.vocal_level_percent = Some(percent.min(200));
+        Ok(updated)
+    }
+
+    /// Stages a replacement correction, leaving the original capture timestamps intact.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selected take is missing.
+    pub fn with_take_correction(&self, take_id: &str, ms: i32) -> Result<Self, ProjectError> {
+        let mut updated = self.clone();
+        let take = updated
+            .takes
+            .iter_mut()
+            .find(|take| take.id == take_id)
+            .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
+        let timing = take.recording_timing.get_or_insert_default();
+        timing.device_correction_ms = Some(ms.clamp(-1000, 1000));
+        timing.acoustic_offset_ms = None;
         Ok(updated)
     }
 

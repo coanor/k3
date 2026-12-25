@@ -89,6 +89,19 @@ impl PlaybackEngine<RodioBackend> {
     /// # Errors
     ///
     /// Returns an error when playback is unavailable.
+    pub fn start_recording_playback(
+        &mut self,
+        recorder: &crate::AudioRecorder,
+    ) -> Result<(), Box<dyn Error>> {
+        recorder.prime(self.monitor_player().ok_or("playback is unavailable")?);
+        self.play_from_start()
+    }
+
+    /// Starts the prepared backing without waiting for an input stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when playback is unavailable.
     pub fn play_from_start(&mut self) -> Result<(), Box<dyn Error>> {
         self.audio(AudioCommand::Toggle)?;
         Ok(())

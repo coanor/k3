@@ -1,6 +1,6 @@
 use std::fs;
 
-use rodio::cpal::{BufferSize, SupportedBufferSize};
+use rodio::cpal::{self, BufferSize, SupportedBufferSize, traits::DeviceTrait};
 
 const NATIVE_LOW_LATENCY_FRAMES: u32 = 512;
 const NATIVE_MONITOR_PREFILL_MS: usize = 5;
@@ -38,4 +38,63 @@ pub(crate) fn monitor_prefill_ms() -> usize {
 fn is_wsl() -> bool {
     fs::read_to_string("/proc/sys/kernel/osrelease")
         .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
+}
+
+pub(crate) struct Endpoint {
+    id: String,
+    name: String,
+    rate: u32,
+    channels: u16,
+}
+
+impl Endpoint {
+    pub(crate) fn new(device: &cpal::Device, config: &cpal::StreamConfig) -> Option<Self> {
+        Some(Self {
+            id: device.id().ok()?.to_string(),
+            name: device.description().ok()?.name().to_owned(),
+            rate: config.sample_rate,
+            channels: config.channels,
+        })
+    }
+
+    pub(crate) fn paired_with(&self, output: &Self) -> RecordingRoute {
+        RecordingRoute {
+            key: format!(
+                "{:?}/{}/{}->{:?}/{}/{}",
+                self.id, self.rate, self.channels, output.id, output.rate, output.channels
+            ),
+            label: format!(
+                "{} ({} Hz) → {} ({} Hz)",
+                self.name, self.rate, output.name, output.rate
+            ),
+        }
+    }
+}
+
+/// Stable key for device-specific recording calibration, kept outside song projects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordingRoute {
+    pub key: String,
+    pub label: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Endpoint;
+    #[test]
+    fn calibration_follows_both_device_ids_and_rates() {
+        let endpoint = |id: &str, rate| Endpoint {
+            id: id.into(),
+            name: "USB".into(),
+            rate,
+            channels: 2,
+        };
+        let mic = endpoint("in", 48000);
+        let out = endpoint("out", 48000);
+        let key = mic.paired_with(&out).key;
+        assert_ne!(key, endpoint("in", 44100).paired_with(&out).key);
+        assert_ne!(key, mic.paired_with(&endpoint("out", 44100)).key);
+        assert_ne!(key, mic.paired_with(&endpoint("other", 48000)).key);
+        assert_ne!(key, endpoint("other", 48000).paired_with(&out).key);
+    }
 }

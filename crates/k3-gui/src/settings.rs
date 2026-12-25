@@ -278,6 +278,8 @@ pub struct RecordingSettings {
     pub monitoring: bool,
     #[serde(default)]
     pub levels: k3_app::RecordingLevels,
+    #[serde(default)]
+    pub device_corrections_ms: std::collections::BTreeMap<String, i32>,
 }
 
 impl Default for RecordingSettings {
@@ -286,6 +288,7 @@ impl Default for RecordingSettings {
             default_effect: VocalEffectPreset::default(),
             monitoring: default_monitoring(),
             levels: k3_app::RecordingLevels::default(),
+            device_corrections_ms: std::collections::BTreeMap::new(),
         }
     }
 }

@@ -172,14 +172,18 @@ fn create_window() -> Result<K3Window, slint::PlatformError> {
     K3Window::new()
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let (settings, settings_writable) = match GuiSettings::load() {
+fn load_settings() -> (GuiSettings, bool) {
+    match GuiSettings::load() {
         Ok(settings) => (settings, true),
         Err(error) => {
             eprintln!("{}", ui_text::settings_load_failed(&error));
             (GuiSettings::default(), false)
         }
-    };
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let (settings, settings_writable) = load_settings();
     let initial_volume = settings.volume;
     let ui = create_window()?;
     configure_window(&ui, &settings)?;
@@ -243,6 +247,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let ui_result = ui.run();
+    ui.invoke_cancel_calibration();
     netease_cancelled.store(true, Ordering::Release);
     let recording_result = recording
         .lock()
@@ -1429,6 +1434,7 @@ fn install_open_project_callback(
 enum TakePlayback {
     FromStart,
     ApplyVocalLevel(u16),
+    ApplyCorrection(i32),
     KeepPosition,
 }
 
@@ -1512,6 +1518,140 @@ fn mark_playback_loading(ui: &K3Window) {
     ui.set_playback_state(PlaybackState::Loading);
 }
 
+fn install_automatic_calibration(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
+    use k3_app::CalibrationError;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&cancelled);
+    ui.on_cancel_calibration(move || stop.store(true, Ordering::Release));
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    ui.on_start_calibration(move || {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_overlay() != Overlay::Calibration
+            || window.get_calibration_state() == CalibrationState::Measuring
+            || window.get_recording_state() != RecordingState::Idle
+            || window.get_playback_state() == PlaybackState::Playing
+            || window.get_loading()
+            || window.get_take_busy()
+        {
+            return;
+        }
+        if !data.lock().is_ok_and(|state| state.settings_writable) {
+            window.set_calibration_state(CalibrationState::ReadOnly);
+            return;
+        }
+        let key = window.get_route_key().to_string();
+        let volume = window.get_volume();
+        let weak = weak.clone();
+        cancelled.store(false, Ordering::Release);
+        let cancelled = Arc::clone(&cancelled);
+        window.set_calibration_state(CalibrationState::Measuring);
+        thread::spawn(move || {
+            let result = k3_app::calibrate_recording_route(&key, volume, &cancelled);
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(window) = weak.upgrade() else { return };
+                if cancelled.load(Ordering::Acquire) || window.get_overlay() != Overlay::Calibration
+                {
+                    window.set_calibration_state(CalibrationState::Ready);
+                    return;
+                }
+                let state = match result {
+                    Ok(measurement) if window.get_route_key().as_str() == key => {
+                        window.set_round_trip_ms(measurement.round_trip_ms);
+                        window.set_clock_ms(measurement.clock_ms);
+                        window.set_correction_ms(measurement.correction_ms);
+                        window.invoke_save_calibration(measurement.correction_ms);
+                        CalibrationState::Success
+                    }
+                    Ok(_) | Err(CalibrationError::RouteChanged) => {
+                        window.invoke_load_calibration();
+                        CalibrationState::Changed
+                    }
+                    Err(CalibrationError::Device) => CalibrationState::Unavailable,
+                    Err(CalibrationError::Unreliable) => CalibrationState::Unreliable,
+                    Err(CalibrationError::Cancelled) => CalibrationState::Ready,
+                };
+                window.set_calibration_state(state);
+            });
+        });
+    });
+}
+
+fn install_calibration_callbacks(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    {
+        let weak = ui.as_weak();
+        let data = Arc::clone(data);
+        ui.on_load_calibration(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let Some(route) = k3_app::default_recording_route() else {
+                window.set_route_key(SharedString::default());
+                window.set_route_label(SharedString::default());
+                window.set_correction_ms(0);
+                return;
+            };
+            let correction = data
+                .lock()
+                .ok()
+                .and_then(|state| {
+                    state
+                        .settings
+                        .recording
+                        .device_corrections_ms
+                        .get(&route.key)
+                        .copied()
+                })
+                .unwrap_or_default();
+            window.set_route_key(route.key.into());
+            window.set_route_label(route.label.into());
+            window.set_correction_ms(correction.clamp(-1000, 1000));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_save_calibration(move |value| {
+            let Some(window) = weak.upgrade() else { return };
+            let key = window.get_route_key().to_string();
+            if key.is_empty() {
+                return;
+            }
+            if let Ok(mut state) = data.lock() {
+                let corrections = &mut state.settings.recording.device_corrections_ms;
+                if value == 0 {
+                    corrections.remove(&key);
+                } else {
+                    corrections.insert(key, value.clamp(-1000, 1000));
+                }
+                if state.settings_writable {
+                    writer.persist(state.settings.clone());
+                }
+            }
+        });
+    }
+    let data = Arc::clone(data);
+    let playback = Arc::clone(playback);
+    let recording = Arc::clone(recording);
+    let weak = ui.as_weak();
+    ui.on_apply_correction(move || {
+        let Some(window) = weak.upgrade() else { return };
+        request_take_open(
+            &weak,
+            &data,
+            &playback,
+            &recording,
+            window.get_selected_take_index(),
+            TakePlayback::ApplyCorrection(window.get_correction_ms()),
+        );
+    });
+}
+
 fn install_level_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -1576,6 +1716,8 @@ fn install_recording_callbacks(
     settings_writer: &SettingsWriterHandle,
 ) {
     install_level_callbacks(ui, data, playback, recording, settings_writer);
+    install_calibration_callbacks(ui, data, playback, recording, settings_writer);
+    install_automatic_calibration(ui, data);
     {
         let weak = ui.as_weak();
         let data = Arc::clone(data);
@@ -1938,9 +2080,10 @@ fn start_gui_recording(
             settings.default_effect,
             settings.monitoring,
             settings.levels,
+            settings.device_corrections_ms.clone(),
         ))
     });
-    let Some((project_root, effect_preset, monitoring, levels)) = selection else {
+    let Some((project_root, effect_preset, monitoring, levels, corrections)) = selection else {
         if let Some(ui) = ui.upgrade() {
             show_error(&ui, "Choose a project before recording");
         }
@@ -1962,7 +2105,13 @@ fn start_gui_recording(
             .and_then(|mut recording| {
                 recording.set_levels(levels);
                 recording
-                    .start(&project_root, monitoring, volume, effect_preset)
+                    .start(
+                        &project_root,
+                        monitoring,
+                        volume,
+                        effect_preset,
+                        &corrections,
+                    )
                     .map_err(|error| error.to_string())
             });
         let started = result.as_ref().ok().cloned();
@@ -2037,10 +2186,15 @@ fn stop_gui_recording(
             .map_err(|_| "recording state is unavailable".to_owned())
             .and_then(|mut recording| recording.stop().map_err(|error| error.to_string()));
         if let Ok(saved) = &result
-            && let Some(warning) = &saved.warning
             && let Ok(log) = DiagnosticLog::initialize()
         {
-            log.record(format!("Recording warning: {warning}"));
+            log.record(format!(
+                "Recording timing: {:?}, applied {} ms",
+                saved.timing, saved.applied_ms
+            ));
+            if let Some(warning) = &saved.warning {
+                log.record(format!("Recording warning: {warning}"));
+            }
         }
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
@@ -2471,6 +2625,51 @@ fn open_project(
     });
 }
 
+fn render_selected_take(
+    data: &Mutex<AppData>,
+    project: &mut k3_core::Project,
+    take_id: &str,
+    action: TakePlayback,
+) -> Result<(), String> {
+    let staged = match action {
+        TakePlayback::ApplyVocalLevel(percent) => {
+            Some(project.with_take_vocal_level(take_id, percent))
+        }
+        TakePlayback::ApplyCorrection(ms) => {
+            if project.latency_compensation_ms() != 0 {
+                return Err(
+                    "Clear the project latency override before applying device timing".into(),
+                );
+            }
+            Some(project.with_take_correction(take_id, ms))
+        }
+        TakePlayback::FromStart | TakePlayback::KeepPosition => None,
+    };
+    let rendered = if let Some(updated) = staged {
+        *project = updated.map_err(|error| error.to_string())?;
+        let effect = project
+            .take(take_id)
+            .ok_or("The selected take is no longer available")?
+            .effect_preset();
+        k3_app::render_and_save_take(project, take_id, effect).map(Some)
+    } else {
+        let effect = data
+            .lock()
+            .map_err(|error| error.to_string())?
+            .settings
+            .recording
+            .default_effect;
+        ensure_take_render(project, take_id, effect)
+    }
+    .map_err(|error| error.to_string())?;
+    if let Some(warning) = rendered.and_then(|rendered| rendered.cleanup_warning)
+        && let Ok(log) = DiagnosticLog::initialize()
+    {
+        log.record(warning);
+    }
+    Ok(())
+}
+
 fn load_project_for_playback(
     data: &Mutex<AppData>,
     playback: &PlaybackService,
@@ -2515,37 +2714,18 @@ fn load_project_for_playback(
         .collect::<Vec<_>>();
     let selected = preferred_take.filter(|id| takes.iter().any(|take| take.id == *id));
     // Never fall back to the latest take for a write requested on another one.
-    if matches!(take_playback, Some(TakePlayback::ApplyVocalLevel(_))) && selected.is_none() {
+    if matches!(
+        take_playback,
+        Some(TakePlayback::ApplyVocalLevel(_) | TakePlayback::ApplyCorrection(_))
+    ) && selected.is_none()
+    {
         return Err("The selected take is no longer available".into());
     }
     let selected = selected.or_else(|| takes.last().map(|take| take.id.clone()));
     if let Some(action) = take_playback
         && let Some(take_id) = selected.as_deref()
     {
-        let rendered = if let TakePlayback::ApplyVocalLevel(percent) = action {
-            project = project
-                .with_take_vocal_level(take_id, percent)
-                .map_err(|error| error.to_string())?;
-            let effect = project
-                .take(take_id)
-                .ok_or("The selected take is no longer available")?
-                .effect_preset();
-            k3_app::render_and_save_take(&mut project, take_id, effect).map(Some)
-        } else {
-            let effect = data
-                .lock()
-                .map_err(|error| error.to_string())?
-                .settings
-                .recording
-                .default_effect;
-            ensure_take_render(&mut project, take_id, effect)
-        }
-        .map_err(|error| error.to_string())?;
-        if let Some(warning) = rendered.and_then(|rendered| rendered.cleanup_warning)
-            && let Ok(log) = DiagnosticLog::initialize()
-        {
-            log.record(warning);
-        }
+        render_selected_take(data, &mut project, take_id, action)?;
     }
     let loaded = match selected.as_deref() {
         Some(take_id) => LoadedProject::from_project_with_lyrics_for_take(&project, take_id)

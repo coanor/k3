@@ -15,8 +15,7 @@ pub(crate) const TAKE_TIMESTAMP_FORMAT: &str = "%Y-%m-%d_%H-%M-%S%.3f%z";
 
 use crate::{
     AudioRecorder, PlaybackCommand, PlaybackSnapshot, PlaybackStatus, RecordingSummary,
-    RecordingTimelineAnchor, SessionPlayback, SessionTrackKind, place_recording_on_timeline,
-    render_recorded_take,
+    SessionPlayback, SessionTrackKind, render_recorded_take,
 };
 
 /// GUI 开始录音后可立即展示的信息。
@@ -29,6 +28,8 @@ pub struct GuiRecordingStarted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuiRecordingResult {
     pub take_id: String,
+    pub timing: k3_core::RecordingTiming,
+    pub applied_ms: i32,
     pub dry_path: PathBuf,
     pub duration: Duration,
     pub device: String,
@@ -75,7 +76,6 @@ struct ActiveRecording {
     playback: SessionPlayback,
     master: f32,
     paths: RecordingPaths,
-    timeline: Vec<RecordingTimelineAnchor>,
     effect_preset: VocalEffectPreset,
 }
 
@@ -108,6 +108,7 @@ impl GuiRecordingController {
         monitoring: bool,
         volume: f32,
         effect_preset: VocalEffectPreset,
+        corrections: &std::collections::BTreeMap<String, i32>,
     ) -> Result<GuiRecordingStarted, Box<dyn Error>> {
         if self.active.is_some() {
             return Err("a recording is already active".into());
@@ -130,12 +131,13 @@ impl GuiRecordingController {
         }
         playback.prepare_recording()?;
 
-        let recorder =
+        let mut recorder =
             AudioRecorder::start(&paths.dry_temporary_path, playback.monitor_player(), false)?;
+        recorder.calibrate(corrections);
         recorder.set_monitor_level(self.levels.monitor);
         recorder.set_monitoring(monitoring);
         let device = recorder.device().to_owned();
-        if let Err(error) = playback.play_from_start() {
+        if let Err(error) = playback.start_recording_playback(&recorder) {
             cleanup_failed_start(recorder, &paths.dry_temporary_path);
             return Err(error);
         }
@@ -150,10 +152,6 @@ impl GuiRecordingController {
             playback,
             master: volume,
             paths,
-            timeline: vec![RecordingTimelineAnchor {
-                capture_frame: 0,
-                song_position: Duration::ZERO,
-            }],
             effect_preset,
         });
         Ok(GuiRecordingStarted { device })
@@ -193,16 +191,16 @@ impl GuiRecordingController {
             command => active.playback.execute(command),
         };
         let resumed = snapshot.status == PlaybackStatus::Playing && !was_playing;
-        if was_playing && snapshot.status == PlaybackStatus::Paused {
-            active.recorder.set_paused(true);
-        } else if resumed {
-            active.recorder.set_paused(false);
-        }
-        if (anchors_timeline || resumed) && snapshot.error.is_none() {
-            active.timeline.push(RecordingTimelineAnchor {
-                capture_frame: active.recorder.captured_frames(),
-                song_position: snapshot.position,
-            });
+        if snapshot.error.is_none() {
+            if was_playing && snapshot.status == PlaybackStatus::Paused {
+                active
+                    .recorder
+                    .mark_transport(active.playback.monitor_player(), None);
+            } else if resumed || (anchors_timeline && snapshot.status == PlaybackStatus::Playing) {
+                active
+                    .recorder
+                    .mark_transport(active.playback.monitor_player(), Some(snapshot.position));
+            }
         }
         snapshot.volume = active.master;
         Some(snapshot)
@@ -255,11 +253,9 @@ fn finish_recording(
         playback: _,
         master: _,
         paths,
-        timeline,
         effect_preset,
     } = active;
-    let summary = recorder.stop()?;
-    place_recording_on_timeline(&paths.dry_temporary_path, &paths.dry_final_path, &timeline)?;
+    let summary = recorder.stop_on_timeline(&paths.dry_final_path)?;
     save_completed_recording(&mut session, paths, summary, effect_preset, vocal_percent)
 }
 
@@ -274,7 +270,7 @@ fn save_completed_recording(
         device,
         duration,
         warning,
-        mut timing,
+        timing,
     } = summary;
     let dry_path = ProjectPath::new(paths.dry_relative_path)?;
     let mut take = Take::new(paths.id.clone(), dry_path)
@@ -288,7 +284,7 @@ fn save_completed_recording(
             session.project().latency_compensation_ms(),
             session.project().key_shift_semitones(),
             &take,
-            &mut timing,
+            &timing,
         )
         .and_then(|()| {
             fs::rename(&paths.mix_temporary_path, &paths.mix_final_path).map_err(Into::into)
@@ -319,6 +315,8 @@ fn save_completed_recording(
     };
     Ok(GuiRecordingResult {
         take_id: paths.id,
+        timing,
+        applied_ms: timing.compensation_ms(session.project().latency_compensation_ms()),
         dry_path: paths.dry_final_path,
         duration,
         device,
@@ -455,7 +453,7 @@ mod tests {
                 timing: k3_core::RecordingTiming {
                     capture_to_play_command_ms: Some(4),
                     play_command_to_output_ms: Some(12),
-                    acoustic_offset_ms: None,
+                    ..Default::default()
                 },
             },
             VocalEffectPreset::Church,
@@ -507,6 +505,17 @@ mod tests {
         );
         let rendered = render_and_save_take(&mut saved, take_id, VocalEffectPreset::Ktv).unwrap();
         assert_eq!(saved.take(take_id).unwrap().compensation_ms(0), 16);
+        let mut calibrated = saved.with_take_correction(take_id, 33).unwrap();
+        assert_eq!(calibrated.take(take_id).unwrap().compensation_ms(0), 49);
+        assert_eq!(saved.take(take_id).unwrap().compensation_ms(0), 16);
+        calibrated = calibrated.with_take_correction(take_id, -18).unwrap();
+        render_and_save_take(&mut calibrated, take_id, VocalEffectPreset::Ktv).unwrap();
+        let reopened = FileProjectRepository.open(root).unwrap();
+        let updated = reopened.take(take_id).unwrap();
+        assert_eq!(updated.compensation_ms(0), -2);
+        assert_eq!(updated.compensation_ms(74), 74);
+        assert_eq!(updated.vocal_level_percent(), Some(85));
+        assert_eq!(updated.effect_preset(), VocalEffectPreset::Ktv);
         let filename = rendered.path.file_name().unwrap().to_str().unwrap();
         assert!(filename.starts_with(&format!("{take_id}-mix-")));
         assert_eq!(rendered.path.extension(), Some(std::ffi::OsStr::new("wav")));

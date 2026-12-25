@@ -21,10 +21,9 @@ use crossterm::{
 use k3_app::updates::{ReleaseStatus, start_release_check};
 use k3_app::{
     AudioRecorder, LyricsChoice, LyricsProgress, LyricsSearch, PlaybackCommand, PlaybackStatus,
-    RecordingPaths, RecordingTimelineAnchor, SessionPlayback, SessionTrackKind,
-    TrackKind as ProjectTrackKind, default_lyrics_query, find_lyrics_again, find_missing_lyrics,
-    lyric_countdown, lyric_window, place_recording_on_timeline, render_and_save_take,
-    render_recorded_take, save_lyrics_choice,
+    RecordingPaths, SessionPlayback, SessionTrackKind, TrackKind as ProjectTrackKind,
+    default_lyrics_query, find_lyrics_again, find_missing_lyrics, lyric_countdown, lyric_window,
+    render_and_save_take, render_recorded_take, save_lyrics_choice,
 };
 use k3_core::{
     FileProjectRepository, KEY_SHIFT_RANGE, LyricsTimeline, Project, ProjectPath,
@@ -342,7 +341,6 @@ struct ActiveRecording {
     mix_final_path: PathBuf,
     backing_path: PathBuf,
     backing_key_shift_semitones: i8,
-    timeline: Vec<RecordingTimelineAnchor>,
 }
 
 struct LyricsPicker {
@@ -776,11 +774,12 @@ impl App {
     }
 
     fn anchor_recording(&mut self, song_position: Duration) {
-        if let Some(active) = &mut self.active_recording {
-            active.timeline.push(RecordingTimelineAnchor {
-                capture_frame: active.recorder.captured_frames(),
-                song_position,
-            });
+        if self.playback.error().is_none()
+            && let Some(active) = &mut self.active_recording
+        {
+            active
+                .recorder
+                .mark_transport(self.playback.monitor_player(), Some(song_position));
         }
     }
 
@@ -1010,7 +1009,7 @@ impl App {
             }
         };
         let device = recorder.device().to_owned();
-        if let Err(error) = self.playback.play_from_start() {
+        if let Err(error) = self.playback.start_recording_playback(&recorder) {
             let _ = recorder.stop();
             let _ = fs::remove_file(&paths.dry_temporary_path);
             self.recording_message = Some(error.to_string());
@@ -1033,10 +1032,6 @@ impl App {
             mix_final_path: paths.mix_final_path,
             backing_path,
             backing_key_shift_semitones,
-            timeline: vec![RecordingTimelineAnchor {
-                capture_frame: 0,
-                song_position: Duration::ZERO,
-            }],
         });
         let monitoring = if self.monitoring_enabled {
             "on · use headphones"
@@ -1054,28 +1049,17 @@ impl App {
             let _ = self.session.abort();
             return false;
         };
-        let mut summary = match active.recorder.stop() {
+        let summary = match active.recorder.stop_on_timeline(&active.dry_final_path) {
             Ok(summary) => summary,
             Err(error) => {
-                let _ = fs::remove_file(&active.dry_temporary_path);
                 let _ = self.session.abort();
-                self.recording_message = Some(error.to_string());
+                self.recording_message = Some(format!(
+                    "cannot finalize recording: {error}; temporary audio path: {}",
+                    active.dry_temporary_path.display()
+                ));
                 return false;
             }
         };
-        if let Err(error) = place_recording_on_timeline(
-            &active.dry_temporary_path,
-            &active.dry_final_path,
-            &active.timeline,
-        ) {
-            let _ = self.session.abort();
-            self.recording_message = Some(format!(
-                "cannot place recording on song timeline: {}; raw audio remains at {}",
-                error,
-                active.dry_temporary_path.display()
-            ));
-            return false;
-        }
         let dry_project_path = match ProjectPath::new(active.dry_relative_path) {
             Ok(path) => path,
             Err(error) => {
@@ -1094,7 +1078,7 @@ impl App {
             self.session.project().latency_compensation_ms(),
             active.backing_key_shift_semitones,
             &take,
-            &mut summary.timing,
+            &summary.timing,
         )
         .and_then(|()| {
             fs::rename(&active.mix_temporary_path, &active.mix_final_path).map_err(Into::into)

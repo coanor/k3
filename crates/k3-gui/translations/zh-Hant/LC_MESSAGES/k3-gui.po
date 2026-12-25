@@ -334,6 +334,60 @@ msgstr "停止"
 msgid "Working…"
 msgstr "處理中…"
 
+msgid "Auto-calibrate"
+msgstr "自動校準"
+
+msgid "Play test sounds"
+msgstr "播放測試音"
+
+msgid "Take off your headphones. Turn off direct monitoring on your interface. Hold one earcup near the microphone and keep the room quiet."
+msgstr "請先取下耳機，關閉錄音介面的直接監聽。將一側耳罩靠近麥克風，保持周圍安靜。"
+
+msgid "K3 plays three short sounds and listens for about four seconds. No audio is saved. A reliable result replaces the correction for this device pair."
+msgstr "K3 會播放三段短音，用麥克風偵測約 4 秒，不儲存音訊。測量可靠時，會自動取代這組裝置的校準值。"
+
+msgid "Round trip"
+msgstr "來回延遲"
+
+msgid "Device timing offset"
+msgstr "裝置已補償"
+
+msgid "Measuring the delay… Keep the earcup still."
+msgstr "正在測量延遲…請保持耳罩位置不動。"
+
+msgid "Correction set for new takes. To update an existing take, close this panel and apply timing to the selected take."
+msgstr "已為新錄音設定校準值。若要更新舊錄音，請關閉此面板並按一下「校準所選錄音」。"
+
+msgid "No consistent return. Move the earcup closer and retry. The previous correction is unchanged."
+msgstr "未偵測到穩定的測試音。請將耳罩靠近麥克風後重試。已保留原校準值。"
+
+msgid "Audio devices changed. Check the device pair and retry."
+msgstr "音訊裝置已變更，請確認目前的裝置後重試。"
+
+msgid "Could not measure device timing. Check audio devices and microphone access, then retry."
+msgstr "無法測量裝置延遲，請檢查音訊裝置和麥克風權限後重試。"
+
+msgid "Settings are read-only. Calibration cannot be saved."
+msgstr "設定為唯讀，無法儲存校準值。"
+
+msgid "Pause playback and make sure K3 volume is above zero."
+msgstr "請暫停播放，並確認 K3 音量大於零。"
+
+msgid "Device timing"
+msgstr "裝置同步"
+
+msgid "Correction (ms)"
+msgstr "校準值（毫秒）"
+
+msgid "Device pair unavailable"
+msgstr "無法辨識目前的輸入與輸出裝置"
+
+msgid "Apply timing to take"
+msgstr "校準所選錄音"
+
+msgid "Positive moves a late voice earlier. Negative moves it later. Saved for new takes on this device pair. Apply timing to replace the correction on the selected take."
+msgstr "人聲偏晚時填正數，偏早時填負數。校準值會自動用於這組裝置的新錄音。按一下「校準所選錄音」可替換舊錄音的校準值。"
+
 msgid "Recording levels"
 msgstr "錄音音量"
 

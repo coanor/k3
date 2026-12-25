@@ -219,7 +219,7 @@ impl VocalMix {
     }
 }
 
-/// Aligns a fresh capture and records the measurement for subsequent remixes.
+/// Aligns a fresh capture using its device timing, independent of the recorded content.
 ///
 /// # Errors
 ///
@@ -231,7 +231,7 @@ pub fn render_recorded_take(
     project_ms: i32,
     key_shift_semitones: i8,
     take: &k3_core::Take,
-    timing: &mut RecordingTiming,
+    timing: &RecordingTiming,
 ) -> Result<(), Box<dyn Error>> {
     render_mix(
         backing_path,
@@ -254,7 +254,7 @@ fn render_mix(
     project_ms: i32,
     key_shift_semitones: i8,
     vocals: VocalMix,
-    timing: Option<&mut RecordingTiming>,
+    timing: Option<&RecordingTiming>,
 ) -> Result<(), Box<dyn Error>> {
     let mut dry_reader = hound::WavReader::open(dry_path)?;
     let dry_spec = dry_reader.spec();
@@ -281,36 +281,22 @@ fn render_mix(
             sample_rate,
         ))
     };
-    let mut backing = open_backing()?;
-    // Reuse the exact pitch-shifted samples in the mix after measuring the intro.
-    let mut intro = Vec::new();
-    let mut offset_ms = project_ms;
-    if let Some(timing) = timing {
-        let limit = frames.min(dry_spec.sample_rate as usize * 12);
-        intro.extend(backing.by_ref().take(limit * 2));
-        timing.acoustic_offset_ms = crate::alignment::acoustic_offset_ms(
-            &dry_samples[..limit * dry_channels],
+    let offset_ms = timing.map_or(project_ms, |clock| clock.compensation_ms(project_ms));
+    // Explicit diagnostic only. A correlation must never change the timeline.
+    if timing.is_some()
+        && std::env::var_os("K3_DIAGNOSE_BLEED").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        let observed = crate::alignment::diagnose_bleed(
+            &dry_samples,
             dry_channels,
-            &intro,
+            open_backing()?,
             dry_spec.sample_rate,
         );
-        if timing.acoustic_offset_ms.is_none() {
-            let reference = intro.iter().copied().chain(backing.by_ref());
-            timing.acoustic_offset_ms = crate::alignment::weak_bleed_offset_ms(
-                &dry_samples,
-                dry_channels,
-                reference,
-                dry_spec.sample_rate,
-            );
-            // Replay the same pitch shift from its initial state after the scan.
-            if frames > limit {
-                intro.clear();
-                backing = open_backing()?;
-            }
-        }
-        offset_ms = timing.compensation_ms(project_ms);
+        eprintln!(
+            "Recording timing: applied {offset_ms} ms, diagnostic bleed offset (ms): {observed:?}"
+        );
     }
-    let mut backing = intro.into_iter().chain(backing);
+    let mut backing = open_backing()?;
     let inputs @ [left_input, right_input] = vocal_inputs(&dry_samples, dry_channels);
     let voice_gain = vocals.gain(&dry_samples, dry_channels, inputs, dry_spec.sample_rate);
     let voice_offset_frames = i64::from(offset_ms) * i64::from(dry_spec.sample_rate) / 1_000;
@@ -442,7 +428,7 @@ mod tests {
                 0,
                 0,
                 &take,
-                &mut k3_core::RecordingTiming::default(),
+                &k3_core::RecordingTiming::default(),
             )
             .unwrap();
             let mut reader = hound::WavReader::open(&mix).unwrap();
@@ -533,7 +519,62 @@ mod tests {
     }
 
     #[test]
-    fn recorded_mix_aligns_delayed_bleed_and_keeps_dry_samples() {
+    fn silence_noise_and_spoken_intro_leave_later_phrases_at_the_same_frame() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let dry = sandbox.path().join("dry.wav");
+        let backing = sandbox.path().join("backing.wav");
+        let mix = sandbox.path().join("mix.wav");
+        let take = k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap());
+        let timing = k3_core::RecordingTiming {
+            capture_to_play_command_ms: Some(-3),
+            play_command_to_output_ms: Some(14),
+            device_correction_ms: Some(31),
+            ..Default::default()
+        };
+        write_wav_at_rate(&backing, 1, 1_000, &vec![0.0; 8000]);
+        for intro in [0.0, 0.0003, 0.08] {
+            let mut mic = vec![0.0; 8000];
+            mic[500..2100].fill(intro);
+            mic[6500] = 0.1;
+            write_wav_at_rate(&dry, 1, 1_000, &mic);
+            let original = fs::read(&dry).unwrap();
+            super::render_recorded_take(&backing, &dry, &mix, 0, 0, &take, &timing).unwrap();
+            let mut reader = hound::WavReader::open(&mix).unwrap();
+            let channel: Vec<f32> = reader.samples().step_by(2).map(Result::unwrap).collect();
+            assert!((channel[458] - intro * 4.0).abs() < 0.00001);
+            assert!((channel[6458] - 0.4).abs() < 0.00001);
+            assert_eq!(fs::read(&dry).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn aligned_dry_audio_stays_on_its_original_frame_in_the_mix() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let dry = sandbox.path().join("dry.wav");
+        let backing = sandbox.path().join("backing.wav");
+        let mix = sandbox.path().join("mix.wav");
+        let take = k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap());
+        let timing = k3_core::RecordingTiming {
+            capture_to_play_command_ms: Some(35),
+            play_command_to_output_ms: Some(10),
+            timeline_aligned: true,
+            ..Default::default()
+        };
+        write_wav_at_rate(&backing, 1, 1_000, &[0.0; 200]);
+        let mut mic = [0.0; 200];
+        mic[100] = 0.1;
+        write_wav_at_rate(&dry, 1, 1_000, &mic);
+        super::render_recorded_take(&backing, &dry, &mix, 0, 0, &take, &timing).unwrap();
+        let mut reader = hound::WavReader::open(&mix).unwrap();
+        let peak = reader
+            .samples::<f32>()
+            .step_by(2)
+            .position(|sample| sample.unwrap().abs() > 0.05);
+        assert_eq!(peak, Some(100));
+    }
+
+    #[test]
+    fn strong_bleed_cannot_move_a_recording_on_the_timeline() {
         let sandbox = tempfile::tempdir().unwrap();
         let dry = sandbox.path().join("dry.wav");
         let backing = sandbox.path().join("backing.wav");
@@ -550,7 +591,7 @@ mod tests {
         write_wav_at_rate(&dry, 1, 2_000, &mic);
         write_wav_at_rate(&backing, 1, 2_000, &beat);
         let original = fs::read(&dry).unwrap();
-        let mut timing = k3_core::RecordingTiming::default();
+        let timing = k3_core::RecordingTiming::default();
         super::render_recorded_take(
             &backing,
             &dry,
@@ -558,21 +599,21 @@ mod tests {
             0,
             0,
             &k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap()),
-            &mut timing,
+            &timing,
         )
         .unwrap();
-        assert_eq!(timing.acoustic_offset_ms, Some(241));
+        assert_eq!(timing.acoustic_offset_ms, None);
         let mut reader = hound::WavReader::open(mix).unwrap();
         let first = reader.samples::<f32>().next().unwrap().unwrap();
         assert!(
-            (first - beat[0] * 4.65).abs() < 0.0001,
+            (first - beat[0] * super::BACKING_GAIN).abs() < 0.0001,
             "misaligned sample: {first}"
         );
         assert_eq!(fs::read(dry).unwrap(), original);
     }
 
     #[test]
-    fn finds_weak_bleed_after_a_quiet_intro() {
+    fn late_bleed_after_a_quiet_intro_cannot_override_device_timing() {
         let sandbox = tempfile::tempdir().unwrap();
         let dry = sandbox.path().join("dry.wav");
         let backing = sandbox.path().join("backing.wav");
@@ -592,10 +633,10 @@ mod tests {
             .collect();
         write_wav_at_rate(&dry, 1, 1_000, &mic);
         write_wav_at_rate(&backing, 1, 1_000, &beat);
-        let mut timing = k3_core::RecordingTiming {
+        let timing = k3_core::RecordingTiming {
             capture_to_play_command_ms: Some(0),
             play_command_to_output_ms: Some(20),
-            acoustic_offset_ms: None,
+            ..Default::default()
         };
         super::render_recorded_take(
             &backing,
@@ -604,12 +645,12 @@ mod tests {
             0,
             0,
             &k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap()),
-            &mut timing,
+            &timing,
         )
         .unwrap();
-        assert_eq!(timing.acoustic_offset_ms, Some(173));
+        assert_eq!(timing.acoustic_offset_ms, None);
         let expected = sandbox.path().join("expected.wav");
-        render_take_mix(&backing, &dry, &expected, 173, 0, VocalEffectPreset::Clean).unwrap();
+        render_take_mix(&backing, &dry, &expected, 20, 0, VocalEffectPreset::Clean).unwrap();
         assert_eq!(fs::read(mix).unwrap(), fs::read(expected).unwrap());
     }
 
@@ -621,10 +662,10 @@ mod tests {
         let mix = sandbox.path().join("mix.wav");
         write_wav_at_rate(&dry, 1, 1_000, &[0.1, 0.0, 0.2]);
         write_wav_at_rate(&backing, 2, 1_000, &[0.0; 6]);
-        let mut timing = k3_core::RecordingTiming {
+        let timing = k3_core::RecordingTiming {
             capture_to_play_command_ms: Some(-12),
             play_command_to_output_ms: Some(10),
-            acoustic_offset_ms: None,
+            ..Default::default()
         };
         super::render_recorded_take(
             &backing,
@@ -633,7 +674,7 @@ mod tests {
             0,
             0,
             &k3_core::Take::new("test", k3_core::ProjectPath::new("dry.wav").unwrap()),
-            &mut timing,
+            &timing,
         )
         .unwrap();
         let mut reader = hound::WavReader::open(mix).unwrap();

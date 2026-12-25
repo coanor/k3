@@ -40,7 +40,24 @@ pub(crate) struct PlaybackStart {
 
 // The first unpaused frame can fall anywhere in the output buffer. Store
 // its predicted presentation time relative to a monotonic process clock.
+#[derive(Clone, Copy)]
+pub(crate) struct StreamEpoch {
+    pub device: cpal::StreamInstant,
+    pub process: Instant,
+}
+
+impl StreamEpoch {
+    pub fn translate(self, time: cpal::StreamInstant) -> Option<Instant> {
+        if let Some(delta) = time.duration_since(&self.device) {
+            self.process.checked_add(delta)
+        } else {
+            self.process.checked_sub(self.device.duration_since(&time)?)
+        }
+    }
+}
+
 struct OutputClock {
+    epoch: OnceLock<StreamEpoch>,
     origin: Instant,
     frame_ns: AtomicU64,
 }
@@ -48,9 +65,31 @@ struct OutputClock {
 impl OutputClock {
     fn new() -> Self {
         Self {
+            epoch: OnceLock::new(),
             origin: Instant::now(),
             frame_ns: AtomicU64::new(u64::MAX),
         }
+    }
+
+    fn presentation_ns(&self, time: cpal::OutputStreamTimestamp) -> Option<u64> {
+        let now = Instant::now();
+        let lead = time.playback.duration_since(&time.callback)?;
+        if lead > Duration::from_secs(1) {
+            return None;
+        }
+        // WASAPI capture and playback timestamps share the performance counter.
+        // Keep a single mapping even when a driver's callback timestamp repeats.
+        let presentation = if cfg!(windows) && time.callback > cpal::StreamInstant::new(0, 0) {
+            self.epoch
+                .get_or_init(|| StreamEpoch {
+                    device: time.callback,
+                    process: now,
+                })
+                .translate(time.playback)?
+        } else {
+            now.checked_add(lead)?
+        };
+        u64::try_from(presentation.checked_duration_since(self.origin)?.as_nanos()).ok()
     }
 
     fn mark_source<S: Source>(
@@ -74,6 +113,7 @@ enum Output {
         _stream: cpal::Stream,
         mixer: Mixer,
         clock: Arc<OutputClock>,
+        endpoint: Option<crate::audio_config::Endpoint>,
     },
     Fallback(MixerDeviceSink),
 }
@@ -137,15 +177,8 @@ impl Output {
             .build_output_stream(
                 config,
                 move |data: &mut [T], info| {
-                    let timestamp = info.timestamp();
-                    let mut presentation_ns = timestamp
-                        .playback
-                        .duration_since(&timestamp.callback)
-                        .filter(|lead| *lead <= Duration::from_secs(1))
-                        .and_then(|lead| {
-                            u64::try_from((cursor.origin.elapsed() + lead).as_nanos()).ok()
-                        })
-                        .unwrap_or(u64::MAX);
+                    let mut presentation_ns =
+                        cursor.presentation_ns(info.timestamp()).unwrap_or(u64::MAX);
                     for frame in data.chunks_mut(channels) {
                         cursor.frame_ns.store(presentation_ns, Ordering::Relaxed);
                         for sample in frame {
@@ -161,6 +194,7 @@ impl Output {
         stream.play().ok()?;
         Some(Self::Timed {
             _stream: stream,
+            endpoint: crate::audio_config::Endpoint::new(device, config),
             mixer,
             clock,
         })
@@ -168,6 +202,69 @@ impl Output {
 }
 
 impl AudioPlayer {
+    /// Presentation cursor of the output buffer being filled. Use the
+    /// command time if a backend provides no usable presentation clock.
+    pub(crate) fn presentation_cursor(&self) -> Option<Instant> {
+        let Output::Timed { clock, .. } = &self.device else {
+            return None;
+        };
+        let ns = clock.frame_ns.load(Ordering::Relaxed);
+        (ns != u64::MAX).then(|| clock.origin + Duration::from_nanos(ns))
+    }
+
+    pub(crate) fn output_ready(&self) -> bool {
+        matches!(self.device, Output::Fallback(_)) || self.presentation_cursor().is_some()
+    }
+
+    pub(crate) fn epoch(&self) -> Option<StreamEpoch> {
+        match &self.device {
+            Output::Timed { clock, .. } => clock.epoch.get().copied(),
+            Output::Fallback(_) => None,
+        }
+    }
+
+    pub(crate) fn endpoint(&self) -> Option<&crate::audio_config::Endpoint> {
+        match &self.device {
+            Output::Timed { endpoint, .. } => endpoint.as_ref(),
+            Output::Fallback(_) => None,
+        }
+    }
+
+    /// Use the same paused player and output clock as a real take. Never
+    /// fall back to an untimed device for a latency measurement.
+    pub(crate) fn calibration(samples: Vec<f32>, rate: u32, volume: f32) -> Option<Self> {
+        let stream_error = Arc::new(Mutex::new(None));
+        let device = Output::open_timed(&stream_error)?;
+        let Output::Timed { clock, .. } = &device else {
+            return None;
+        };
+        let player = Player::connect_new(device.mixer());
+        player.pause();
+        player.set_volume(volume.clamp(0.0, 1.0));
+        let start = Arc::default();
+        let source = rodio::buffer::SamplesBuffer::new(
+            ChannelCount::new(1)?,
+            SampleRate::new(rate)?,
+            samples,
+        );
+        player.append(clock.mark_source(source, Arc::clone(&start)));
+        // Wait for the output clock before snapshotting its epoch for capture.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while clock.frame_ns.load(Ordering::Relaxed) == u64::MAX {
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Some(Self {
+            device,
+            start,
+            player,
+            duration: None,
+            stream_error,
+        })
+    }
+
     /// Opens a media file and starts playback immediately.
     ///
     /// # Errors

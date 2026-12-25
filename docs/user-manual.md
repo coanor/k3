@@ -147,10 +147,37 @@ Open **Settings → Recording levels** to adjust the backing track and software 
 Each recording is saved as a separate take. Stopping early still keeps the accompaniment
 through the end of the song in the mix. Closing K3 while recording stops and saves it before exiting.
 
-K3 estimates the timing offset for each new take using audio device timestamps.
-If the microphone picks up a clear, consistent copy of the backing track, K3 uses that
-measurement instead. K3 saves the offset with the take and applies it when mixing.
-A nonzero project setting from `--latency-ms` overrides automatic alignment.
+K3 starts the microphone while the backing is paused. The first backing frame
+sets the start of the dry track, even when the song begins with silence. K3 uses
+the device timestamps and frame counts to trim pre-roll and fill missing frames
+with silence. When device timing is unavailable, K3 estimates timing from playback
+commands and incoming packets. Speech, noise and missed verses never shift the song.
+Earlier takes keep their saved timing.
+
+Calibration is optional. Use it if your device has a consistent delay that its
+timestamps do not account for.
+
+To measure your device delay, open **Settings → Recording levels → Auto-calibrate**.
+Pause playback, take off your headphones and turn off direct monitoring on the interface.
+Hold one earcup near the microphone, then choose **Play test sounds**. Keep it still
+for about four seconds. The microphone audio stays in memory and is discarded.
+You can cancel at any time. Restore direct monitoring afterwards if you use it.
+
+K3 checks three test sounds against the microphone signal. If at least two return
+consistently, it subtracts the offset already reported by the device clock and saves
+the remaining correction for new desktop recordings. An unreliable result leaves
+the previous value in place. The correction is specific to the input and output
+devices, sample rates and channel counts. Repeat the test after changing driver buffers.
+
+You can also edit **Correction (ms)** manually. Positive moves late vocals earlier,
+negative moves early vocals later, and zero removes the extra correction.
+To update a previous recording, select it and choose **Apply timing to take**.
+This replaces its previous correction and rebuilds its mix.
+A nonzero project override from `--latency-ms` takes priority.
+
+For troubleshooting, launching K3 from a terminal with `K3_DIAGNOSE_BLEED=1` enables an
+optional correlation report on standard error when a new recording is mixed. It does
+not change the saved timing.
 
 Change **Effect** to rebuild the selected recording's mix; the original microphone recording
 is preserved. Wait for processing to finish before switching takes or recording again.
