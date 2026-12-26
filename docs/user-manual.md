@@ -281,6 +281,8 @@ In **Separate song**, enable the experimental NetEase source. Use **QR login** w
 NetEase phone app, or **Import Chrome login**. Search or open **Liked songs**, select songs,
 then click **Queue selected songs**. Only download songs your account is allowed to access.
 
+Scroll over the song list to browse it, or use **Previous** and **Next** or the **Page Up** and **Page Down** keys. Songs stay selected as you browse.
+
 A yellow check means queued; green means the audio has downloaded. **DOWNLOADED** does not
 mean separation has finished. Prepared songs appear in the project list. You can continue
 adding songs while downloads and separation run. Log in again if the session expires.

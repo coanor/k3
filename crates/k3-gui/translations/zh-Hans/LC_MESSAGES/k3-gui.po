@@ -910,3 +910,9 @@ msgstr "无损品质 · FLAC 24-bit · 约 13–23 MB/分钟"
 
 msgid "Original · WAV 32-bit float · ~35–46 MB/min"
 msgstr "原始品质 · WAV 32-bit float · 约 35–46 MB/分钟"
+
+msgid "Previous"
+msgstr "上一页"
+
+msgid "Next"
+msgstr "下一页"
