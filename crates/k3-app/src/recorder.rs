@@ -3,40 +3,188 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use k3_core::RecordingTiming;
 use rodio::cpal::{
     self, FromSample, I24, Sample, SampleFormat, SizedSample, U24,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 
-use crate::{AudioPlayer, MonitorControl, MonitorTap, audio_config};
+use crate::{
+    AudioPlayer, MonitorControl, MonitorTap,
+    audio_config::{self, Endpoint, RecordingRoute},
+    rodio_player::{PlaybackStart, StreamEpoch},
+};
+
+#[cfg(windows)]
+mod asio;
+#[cfg(windows)]
+pub(crate) use asio::try_start as try_duplex;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::try_start as try_duplex;
+mod calibration;
+#[cfg(any(windows, target_os = "linux", test))]
+mod duplex_clock;
+mod timeline;
+pub use calibration::{Calibration, CalibrationError, calibrate_recording_route};
+use timeline::{CaptureLog, Change, Stamp};
 
 const WRITER_QUEUE_DEPTH: usize = 64;
 
 enum WriterMessage {
-    Samples(Vec<f32>),
+    Samples(Vec<f32>, Stamp),
     Finish,
 }
 
+// Estimate frame zero from several packets, never from microphone amplitudes.
+// The callback is the sole writer. Stop reads these only after closing the stream.
+const CLOCK_PACKETS: usize = 9;
+#[derive(Default)]
+struct CaptureTimes {
+    estimates: [OnceLock<Instant>; CLOCK_PACKETS],
+    packets: AtomicU64,
+    stop: OnceLock<Instant>,
+    drained: AtomicBool,
+}
+
+impl CaptureTimes {
+    fn median(&self) -> Option<Instant> {
+        let mut times: Vec<_> = self
+            .estimates
+            .iter()
+            .filter_map(OnceLock::get)
+            .copied()
+            .collect();
+        times.sort_unstable();
+        times.get(times.len() / 2).copied()
+    }
+}
+
+// Keep packets captured before a pause even when delivered after the command.
+// The timeline trims any packet straddling the actual pause boundary.
+struct PauseGate {
+    origin: Instant,
+    cutoff_ns: AtomicU64,
+}
+
+impl Default for PauseGate {
+    fn default() -> Self {
+        Self {
+            origin: Instant::now(),
+            cutoff_ns: AtomicU64::new(u64::MAX),
+        }
+    }
+}
+
+impl PauseGate {
+    fn elapsed_ns(&self, time: Instant) -> u64 {
+        u64::try_from(time.saturating_duration_since(self.origin).as_nanos())
+            .unwrap_or(u64::MAX - 1)
+    }
+
+    fn set(&self, at: Option<Instant>) {
+        self.cutoff_ns.store(
+            at.map_or(u64::MAX, |time| self.elapsed_ns(time)),
+            Ordering::Release,
+        );
+    }
+
+    fn skips(&self, time: Instant) -> bool {
+        let cutoff = self.cutoff_ns.load(Ordering::Acquire);
+        cutoff != u64::MAX && self.elapsed_ns(time) >= cutoff
+    }
+}
+
 struct CaptureState {
+    epoch: Option<StreamEpoch>,
+    first_capture: Arc<CaptureTimes>,
     sender: SyncSender<WriterMessage>,
     overrun: Arc<AtomicBool>,
     captured_samples: Arc<AtomicU64>,
-    paused: Arc<AtomicBool>,
+    pause: Arc<PauseGate>,
     stream_error: Arc<Mutex<Option<String>>>,
 }
 
 pub struct RecordingSummary {
+    pub timing: RecordingTiming,
     pub device: String,
     pub duration: Duration,
     pub warning: Option<String>,
+}
+
+fn packet_origin(
+    epoch: Option<StreamEpoch>,
+    now: Instant,
+    timestamp: cpal::InputStreamTimestamp,
+    frames: u64,
+    rate: u32,
+) -> Option<Instant> {
+    if let Some(anchor) = epoch {
+        let capture = anchor.translate(timestamp.capture)?;
+        let age = now.checked_duration_since(capture)?;
+        if age > Duration::from_secs(1) {
+            return None;
+        }
+        return capture.checked_sub(frame_duration(frames, rate));
+    }
+    capture_time(now, timestamp, frames, rate)
+}
+
+// CPAL stream clocks can have different origins. Translate each timestamp
+// relative to its own callback before comparing them on the process clock.
+fn capture_time(
+    now: Instant,
+    timestamp: cpal::InputStreamTimestamp,
+    previous_frames: u64,
+    rate: u32,
+) -> Option<Instant> {
+    let age = timestamp.callback.duration_since(&timestamp.capture)?;
+    if age > Duration::from_secs(1) {
+        return None;
+    }
+    now.checked_sub(age)?
+        .checked_sub(frame_duration(previous_frames, rate))
+}
+
+fn frame_duration(frames: u64, rate: u32) -> Duration {
+    let rate = u64::from(rate);
+    Duration::from_secs(frames / rate)
+        + Duration::from_nanos((frames % rate) * 1_000_000_000 / rate)
+}
+
+fn recording_timing(capture: Option<Instant>, start: Option<&PlaybackStart>) -> RecordingTiming {
+    let command = start.and_then(|start| start.command.get()).copied();
+    let output = start.and_then(|start| start.output.get()).copied();
+    let signed_ms = |(from, to): (Instant, Instant)| {
+        let rounded = |span: Duration| i32::try_from((span.as_micros() + 500) / 1000).ok();
+        let forward = rounded(to.saturating_duration_since(from))?;
+        let backward = rounded(from.saturating_duration_since(to))?;
+        Some(forward - backward)
+    };
+    // Round the end-to-end interval once, even when the command falls between frames.
+    let before = capture.zip(command).and_then(signed_ms);
+    let total = capture.zip(output).and_then(signed_ms);
+    RecordingTiming {
+        capture_to_play_command_ms: before,
+        play_command_to_output_ms: total
+            .zip(before)
+            .and_then(|(ms, pre)| ms.checked_sub(pre))
+            .or_else(|| command.zip(output).and_then(signed_ms)),
+        device_correction_ms: Some(0),
+        timeline_aligned: false,
+        asio: None,
+        jack: None,
+        acoustic_offset_ms: None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,13 +266,34 @@ fn duration_to_frames(duration: Duration, sample_rate: u32) -> Result<usize, Box
     Ok(usize::try_from(frames)?)
 }
 
+enum InputStream {
+    Cpal {
+        _stream: cpal::Stream,
+    },
+    #[cfg(windows)]
+    Asio {
+        _stream: asio::Stream,
+        timing: k3_core::AsioTiming,
+    },
+    #[cfg(target_os = "linux")]
+    Jack {
+        _stream: linux::Stream,
+        timing: k3_core::DuplexTiming,
+    },
+}
+
 /// 从默认输入设备采集音频，并在专用线程中写入 float WAV。
 ///
 /// 音频设备回调不会执行文件系统 I/O。
 pub struct AudioRecorder {
-    stream: cpal::Stream,
+    first_capture: Arc<CaptureTimes>,
+    playback_start: Option<Arc<PlaybackStart>>,
+    route: Option<RecordingRoute>,
+    correction_ms: i32,
+    stream: InputStream,
     sender: SyncSender<WriterMessage>,
-    writer: JoinHandle<Result<u64, String>>,
+    writer: JoinHandle<Result<CaptureLog, String>>,
+    changes: Vec<Change>,
     overrun: Arc<AtomicBool>,
     stream_error: Arc<Mutex<Option<String>>>,
     device: String,
@@ -133,10 +302,73 @@ pub struct AudioRecorder {
     destination: PathBuf,
     monitor_control: Option<MonitorControl>,
     captured_samples: Arc<AtomicU64>,
-    paused: Arc<AtomicBool>,
+    pause: Arc<PauseGate>,
+}
+
+/// Inspects the default endpoints without opening audio streams.
+#[must_use]
+pub fn default_recording_route() -> Option<RecordingRoute> {
+    let host = cpal::default_host();
+    let input = host.default_input_device()?;
+    let output = host.default_output_device()?;
+    let mic = Endpoint::new(&input, &input_config(&input).ok()?.config())?;
+    let config = output.default_output_config().ok()?;
+    let endpoint = Endpoint::new(&output, &config.config())?;
+    let endpoint = if config.sample_format() == SampleFormat::F32 {
+        endpoint.render_clock(None)
+    } else {
+        endpoint
+    };
+    Some(mic.paired_with(&endpoint))
+}
+
+fn open_monitor(
+    player: Option<&AudioPlayer>,
+    config: &cpal::StreamConfig,
+    enabled: bool,
+) -> (Option<MonitorTap>, Option<MonitorControl>) {
+    let Some(player) = player else {
+        return (None, None);
+    };
+    let (tap, control) = player.live_monitor(
+        config.channels,
+        config.sample_rate,
+        enabled,
+        audio_config::monitor_prefill_ms(),
+    );
+    (Some(tap), Some(control))
+}
+
+fn spool_capture(
+    mut writer: hound::WavWriter<std::io::BufWriter<fs::File>>,
+    receiver: &mpsc::Receiver<WriterMessage>,
+    channels: u16,
+) -> Result<CaptureLog, String> {
+    let mut log = CaptureLog::default();
+    while let Ok(WriterMessage::Samples(samples, stamp)) = receiver.recv() {
+        let frames = samples.len() / usize::from(channels);
+        for sample in samples {
+            writer
+                .write_sample(sample)
+                .map_err(|error| error.to_string())?;
+        }
+        log.push(stamp, frames as u64);
+    }
+    writer.finalize().map_err(|error| error.to_string())?;
+    Ok(log)
 }
 
 impl AudioRecorder {
+    pub(crate) fn calibrate(&mut self, corrections: &std::collections::BTreeMap<String, i32>) {
+        self.correction_ms = self
+            .route
+            .as_ref()
+            .and_then(|route| corrections.get(&route.key))
+            .copied()
+            .unwrap_or(0)
+            .clamp(-1000, 1000);
+    }
+
     /// 启动默认麦克风采集，可选地把实时监听接入已有播放器。
     ///
     /// # Errors
@@ -152,19 +384,43 @@ impl AudioRecorder {
             .default_input_device()
             .ok_or("no default audio input device is available")?;
         let device_name = device.description()?.to_string();
-        let default_config = device.default_input_config()?;
-        let supported_ranges: Vec<cpal::SupportedStreamConfigRange> = device
-            .supported_input_configs()
-            .map(Iterator::collect)
-            .unwrap_or_default();
-        let supported = select_input_config(default_config, &supported_ranges);
+        let supported = input_config(&device)?;
         let sample_format = supported.sample_format();
         let supported_buffer_size = *supported.buffer_size();
         let mut config: cpal::StreamConfig = supported.into();
         config.buffer_size = audio_config::input_buffer_size(&supported_buffer_size);
+        let route = Endpoint::new(&device, &config)
+            .zip(monitor_player.and_then(AudioPlayer::endpoint))
+            .map(|(mic, output)| mic.paired_with(output));
+        Self::open_capture(
+            destination,
+            monitor_player,
+            monitor_enabled,
+            &config,
+            format!(
+                "{device_name} ({} Hz, {} ch, {sample_format})",
+                config.sample_rate, config.channels
+            ),
+            route,
+            |state, monitor| {
+                let stream = build_stream(&device, &config, sample_format, state, monitor)?;
+                stream.play()?;
+                Ok(InputStream::Cpal { _stream: stream })
+            },
+        )
+    }
+
+    fn open_capture(
+        destination: &Path,
+        monitor_player: Option<&AudioPlayer>,
+        monitor_enabled: bool,
+        config: &cpal::StreamConfig,
+        device: String,
+        route: Option<RecordingRoute>,
+        start: impl FnOnce(CaptureState, Option<MonitorTap>) -> Result<InputStream, Box<dyn Error>>,
+    ) -> Result<Self, Box<dyn Error>> {
         let channels = config.channels;
         let sample_rate = config.sample_rate;
-
         let spec = hound::WavSpec {
             channels,
             sample_rate,
@@ -173,48 +429,22 @@ impl AudioRecorder {
         };
         let writer = hound::WavWriter::create(destination, spec)?;
         let (sender, receiver) = mpsc::sync_channel(WRITER_QUEUE_DEPTH);
-        let writer_thread = thread::spawn(move || {
-            let mut writer = writer;
-            let mut samples_written = 0_u64;
-            while let Ok(message) = receiver.recv() {
-                match message {
-                    WriterMessage::Samples(samples) => {
-                        for sample in samples {
-                            writer
-                                .write_sample(sample)
-                                .map_err(|error| error.to_string())?;
-                            samples_written += 1;
-                        }
-                    }
-                    WriterMessage::Finish => break,
-                }
-            }
-            writer.finalize().map_err(|error| error.to_string())?;
-            Ok(samples_written)
-        });
+        let writer_thread = thread::spawn(move || spool_capture(writer, &receiver, channels));
 
         let overrun = Arc::new(AtomicBool::new(false));
         let captured_samples = Arc::new(AtomicU64::new(0));
-        let paused = Arc::new(AtomicBool::new(false));
+        let pause = Arc::new(PauseGate::default());
         let stream_error = Arc::new(Mutex::new(None));
-        let (monitor_tap, monitor_control) = monitor_player.map_or((None, None), |player| {
-            let (tap, control) = player.live_monitor(
-                channels,
-                sample_rate,
-                monitor_enabled,
-                audio_config::monitor_prefill_ms(),
-            );
-            (Some(tap), Some(control))
-        });
-        let stream = match build_stream(
-            &device,
-            &config,
-            sample_format,
+        let (monitor_tap, monitor_control) = open_monitor(monitor_player, config, monitor_enabled);
+        let first_capture = Arc::new(CaptureTimes::default());
+        let stream = match start(
             CaptureState {
+                epoch: monitor_player.and_then(AudioPlayer::epoch),
+                first_capture: Arc::clone(&first_capture),
                 sender: sender.clone(),
                 overrun: Arc::clone(&overrun),
                 captured_samples: Arc::clone(&captured_samples),
-                paused: Arc::clone(&paused),
+                pause: Arc::clone(&pause),
                 stream_error: Arc::clone(&stream_error),
             },
             monitor_tap,
@@ -227,26 +457,24 @@ impl AudioRecorder {
                 return Err(error);
             }
         };
-        if let Err(error) = stream.play() {
-            let _ = sender.send(WriterMessage::Finish);
-            let _ = writer_thread.join();
-            let _ = fs::remove_file(destination);
-            return Err(error.into());
-        }
-
         Ok(Self {
+            first_capture,
+            route,
+            correction_ms: 0,
+            playback_start: monitor_player.map(|player| Arc::clone(&player.start)),
             stream,
             sender,
             writer: writer_thread,
+            changes: Vec::new(),
             overrun,
             stream_error,
-            device: device_name,
+            device,
             sample_rate,
             channels,
             destination: destination.to_path_buf(),
             monitor_control,
             captured_samples,
-            paused,
+            pause,
         })
     }
 
@@ -255,15 +483,44 @@ impl AudioRecorder {
         &self.device
     }
 
+    pub fn set_monitor_level(&self, percent: u16) {
+        if let Some(control) = &self.monitor_control {
+            control.set_level(percent);
+        }
+    }
+
     pub fn set_monitoring(&self, enabled: bool) {
         if let Some(control) = &self.monitor_control {
             control.set_enabled(enabled);
         }
     }
 
+    /// Prime both streams while the backing is paused. An open but silent
+    /// microphone is ready as soon as packets arrive, regardless of amplitude.
+    pub(crate) fn prime(&self, player: &AudioPlayer) {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            if player.output_ready() && self.first_capture.packets.load(Ordering::Acquire) >= 3 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Record pause, resume and seek boundaries on the same clock as frame zero.
+    pub fn mark_transport(&mut self, player: Option<&AudioPlayer>, position: Option<Duration>) {
+        let now = Instant::now();
+        let at = player
+            .and_then(AudioPlayer::presentation_cursor)
+            .filter(|time| *time >= now && *time <= now + Duration::from_secs(1))
+            .unwrap_or(now);
+        self.changes.push(Change { at, position });
+        self.pause.set(position.is_none().then_some(at));
+    }
+
     /// 暂停或继续把麦克风样本写入当前 take；实时监听不受影响。
     pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Release);
+        self.pause.set(paused.then(Instant::now));
     }
 
     #[must_use]
@@ -277,43 +534,88 @@ impl AudioRecorder {
     ///
     /// 未采集到样本或写入器失败时返回错误。
     pub fn stop(self) -> Result<RecordingSummary, Box<dyn Error>> {
+        self.finish(None)
+    }
+
+    /// Finalize a synchronized dry recording on the backing timeline.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if playback never started, or the WAV cannot be saved.
+    pub fn stop_on_timeline(self, destination: &Path) -> Result<RecordingSummary, Box<dyn Error>> {
+        self.finish(Some(destination))
+    }
+
+    fn finish(self, destination: Option<&Path>) -> Result<RecordingSummary, Box<dyn Error>> {
+        let stop = Instant::now();
+        // Give the stream a chance to deliver the last in-flight capture packet.
+        // The output is cropped at the original stop time, never at callback arrival.
+        if destination.is_some() {
+            let _ = self.first_capture.stop.set(stop);
+            while stop.elapsed() < Duration::from_millis(500)
+                && !self.first_capture.drained.load(Ordering::Acquire)
+            {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let (asio, jack) = match &self.stream {
+            InputStream::Cpal { .. } => (None, None),
+            #[cfg(windows)]
+            InputStream::Asio { timing, .. } => (Some(*timing), None),
+            #[cfg(target_os = "linux")]
+            InputStream::Jack { timing, .. } => (None, Some(*timing)),
+        };
         drop(self.stream);
         if let Some(control) = &self.monitor_control {
             control.close();
         }
         self.sender.send(WriterMessage::Finish)?;
         drop(self.sender);
-        let samples = self
+        let log = self
             .writer
             .join()
             .map_err(|_| "recording writer thread panicked")?
             .map_err(|error| format!("cannot finalize recording: {error}"))?;
-        if samples == 0 {
+        if log.frames == 0 && destination.is_none() {
             let _ = fs::remove_file(&self.destination);
             return Err("microphone produced no audio samples".into());
         }
 
-        let frames = samples / u64::from(self.channels);
-        let sample_rate = u64::from(self.sample_rate);
-        let duration = Duration::from_secs(frames / sample_rate)
-            + Duration::from_nanos((frames % sample_rate) * 1_000_000_000 / sample_rate);
+        let mut duration = frame_duration(log.frames, self.sample_rate);
         let stream_error = self
             .stream_error
             .lock()
             .map_err(|_| "recording error state is poisoned")?
             .take();
-        let warning = match (
+        let mut warning = match (
             self.overrun.load(Ordering::Relaxed),
             stream_error.as_deref(),
         ) {
             (true, Some(error)) => Some(format!("audio buffers were dropped; {error}")),
-            (true, None) => {
-                Some("audio buffers were dropped because disk writing fell behind".into())
-            }
+            (true, None) => Some("audio buffers were dropped during recording".into()),
             (false, Some(error)) => Some(error.to_owned()),
             (false, None) => None,
         };
+        let mut timing =
+            recording_timing(self.first_capture.median(), self.playback_start.as_deref());
+        timing.asio = asio;
+        timing.jack = jack;
+        timing.device_correction_ms = Some(self.correction_ms);
+        if let Some(path) = destination {
+            let zero = self
+                .playback_start
+                .as_deref()
+                .and_then(|s| timeline::start_time(s, asio.is_some() || jack.is_some()))
+                .ok_or("recording has no playback start time")?;
+            duration = timeline::place(&self.destination, path, &log, zero, &self.changes, stop)?;
+            timing.timeline_aligned = true;
+            if log.frames == 0 && warning.is_none() {
+                warning =
+                    Some("No microphone packets received; the dry track contains silence".into());
+            }
+        }
         Ok(RecordingSummary {
+            timing,
             device: self.device,
             duration,
             warning,
@@ -360,31 +662,23 @@ where
     T: Sample + SizedSample + Copy,
     f32: FromSample<T>,
 {
-    let CaptureState {
-        sender,
-        overrun,
-        captured_samples,
-        paused,
-        stream_error: error_state,
-    } = state;
+    let epoch = state.epoch;
+    let rate = config.sample_rate;
+    let error_state = Arc::clone(&state.stream_error);
+    let mut submit = packet_sink(state, u64::from(config.channels), rate);
     Ok(device.build_input_stream(
         config,
-        move |data: &[T], _| {
+        move |data: &[T], info| {
+            if data.is_empty() {
+                return;
+            }
+            let arrival = Instant::now();
+            let capture = packet_origin(epoch, arrival, info.timestamp(), 0, rate);
             let samples: Vec<f32> = data.iter().copied().map(f32::from_sample).collect();
             if let Some(monitor) = &mut monitor {
                 monitor.send(&samples);
             }
-            if paused.load(Ordering::Acquire) {
-                return;
-            }
-            let sample_count = u64::try_from(samples.len()).unwrap_or(u64::MAX);
-            match sender.try_send(WriterMessage::Samples(samples)) {
-                Ok(()) => {
-                    captured_samples.fetch_add(sample_count, Ordering::Relaxed);
-                }
-                Err(TrySendError::Full(_)) => overrun.store(true, Ordering::Relaxed),
-                Err(TrySendError::Disconnected(_)) => {}
-            }
+            submit(samples, capture, arrival, 0);
         },
         move |error| {
             if let Ok(mut state) = error_state.lock() {
@@ -395,39 +689,269 @@ where
     )?)
 }
 
+// Keep pause boundaries, dropped packets and stop draining identical for
+// both device backends. Only the timestamp source differs.
+fn packet_sink(
+    state: CaptureState,
+    channels: u64,
+    rate: u32,
+) -> impl FnMut(Vec<f32>, Option<Instant>, Instant, u64) {
+    let CaptureState {
+        first_capture,
+        sender,
+        overrun,
+        captured_samples,
+        pause,
+        ..
+    } = state;
+    let mut collected = 0;
+    let mut lost_frames = 0;
+    let mut resumed = false;
+    move |samples, capture, arrival, skipped| {
+        if skipped != 0 {
+            lost_frames += skipped;
+            collected = CLOCK_PACKETS;
+            overrun.store(true, Ordering::Relaxed);
+        }
+        let stamp = Stamp {
+            capture,
+            arrival,
+            lost_frames,
+            resumed,
+        };
+        if pause.skips(capture.unwrap_or(arrival)) {
+            if first_capture.stop.get().is_some() {
+                first_capture.drained.store(true, Ordering::Release);
+            }
+            collected = CLOCK_PACKETS;
+            resumed = true;
+            lost_frames = 0;
+            return;
+        }
+        let sample_count = u64::try_from(samples.len()).unwrap_or(u64::MAX);
+        match sender.try_send(WriterMessage::Samples(samples, stamp)) {
+            Ok(()) => {
+                resumed = false;
+                lost_frames = 0;
+                if collected < CLOCK_PACKETS
+                    && let Some(time) = capture.and_then(|at| {
+                        at.checked_sub(frame_duration(
+                            captured_samples.load(Ordering::Relaxed) / channels,
+                            rate,
+                        ))
+                    })
+                {
+                    let _ = first_capture.estimates[collected].set(time);
+                    collected += 1;
+                }
+                captured_samples.fetch_add(sample_count, Ordering::Relaxed);
+                first_capture.packets.fetch_add(1, Ordering::Release);
+                if let Some(stop) = first_capture.stop.get() {
+                    let end = capture.map_or(arrival, |at| {
+                        at + frame_duration(sample_count / channels, rate)
+                    });
+                    if end >= *stop {
+                        first_capture.drained.store(true, Ordering::Release);
+                    }
+                }
+            }
+            Err(TrySendError::Full(_)) => {
+                collected = CLOCK_PACKETS;
+                lost_frames += sample_count / channels;
+                overrun.store(true, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+}
+
+fn input_config(
+    device: &cpal::Device,
+) -> Result<cpal::SupportedStreamConfig, cpal::DefaultStreamConfigError> {
+    let default_config = device.default_input_config()?;
+    // The device mix format already carries the full precision of our f32 WAVs.
+    if default_config.sample_format().is_float() {
+        return Ok(default_config);
+    }
+    let supported_ranges: Vec<cpal::SupportedStreamConfigRange> = device
+        .supported_input_configs()
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    Ok(select_input_config(default_config, &supported_ranges))
+}
+
 fn select_input_config(
     default: cpal::SupportedStreamConfig,
     supported: &[cpal::SupportedStreamConfigRange],
 ) -> cpal::SupportedStreamConfig {
-    for sample_rate in [44_100, 48_000] {
-        if let Some(config) = supported
-            .iter()
-            .filter_map(|range| range.try_with_sample_rate(sample_rate))
-            .min_by_key(|config| {
-                let channel_rank = match config.channels() {
-                    1 => 0,
-                    2 => 1,
-                    channels => channels,
-                };
-                let format_rank = match config.sample_format() {
-                    SampleFormat::I16 => 0,
-                    SampleFormat::F32 => 1,
-                    SampleFormat::I32 => 2,
-                    _ => 3,
-                };
-                (channel_rank, format_rank)
-            })
-        {
-            return config;
-        }
-    }
-    default
+    // Keep the endpoint's clock and input layout. A lower rate or a mono
+    // alternative can introduce resampling or lose a physical mic input.
+    let precision = |format: SampleFormat| {
+        (
+            format == SampleFormat::F32,
+            format.is_float(),
+            format.bits_per_sample().min(32),
+        )
+    };
+    supported
+        .iter()
+        .filter(|range| range.channels() == default.channels())
+        .filter(|range| precision(range.sample_format()) > precision(default.sample_format()))
+        .filter_map(|range| range.try_with_sample_rate(default.sample_rate()))
+        .max_by_key(|config| precision(config.sample_format()))
+        .unwrap_or(default)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RecordingTimelineAnchor, place_recording_on_timeline};
-    use std::time::Duration;
+    use super::{
+        PlaybackStart, RecordingTimelineAnchor, capture_time, place_recording_on_timeline,
+        recording_timing,
+    };
+    use rodio::cpal::{InputStreamTimestamp, StreamInstant};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn capture_keeps_the_device_rate_and_channels_at_high_precision() {
+        use rodio::cpal::{
+            SampleFormat, SupportedBufferSize, SupportedStreamConfig, SupportedStreamConfigRange,
+        };
+
+        let default =
+            SupportedStreamConfig::new(2, 48_000, SupportedBufferSize::Unknown, SampleFormat::F32);
+        let range = |channels, rate, format| {
+            SupportedStreamConfigRange::new(
+                channels,
+                rate,
+                rate,
+                SupportedBufferSize::Unknown,
+                format,
+            )
+        };
+        let supported = [
+            range(2, 44_100, SampleFormat::I16),
+            range(1, 48_000, SampleFormat::I16),
+            range(2, 48_000, SampleFormat::I16),
+            range(2, 48_000, SampleFormat::F32),
+        ];
+        let selected = super::select_input_config(default, &supported);
+        assert_eq!(selected.sample_rate(), 48_000);
+        assert_eq!(selected.channels(), 2);
+        assert_eq!(selected.sample_format(), SampleFormat::F32);
+
+        let low =
+            SupportedStreamConfig::new(2, 96_000, SupportedBufferSize::Unknown, SampleFormat::I16);
+        let high = [range(2, 96_000, SampleFormat::I24)];
+        let upgraded = super::select_input_config(low.clone(), &high);
+        assert_eq!(upgraded.sample_format(), SampleFormat::I24);
+        let fallback = super::select_input_config(low, &supported);
+        assert_eq!(fallback.sample_rate(), 96_000);
+        assert_eq!(fallback.sample_format(), SampleFormat::I16);
+    }
+
+    #[test]
+    fn derives_signed_offset_from_each_recordings_first_frames() {
+        let now = Instant::now();
+        let callback = StreamInstant::new(10, 0);
+        let capture = capture_time(
+            now,
+            InputStreamTimestamp {
+                callback,
+                capture: callback.sub(Duration::from_millis(30)).unwrap(),
+            },
+            0,
+            48_000,
+        );
+        let start = PlaybackStart::default();
+        start
+            .command
+            .set(now.checked_sub(Duration::from_millis(20)).unwrap())
+            .unwrap();
+        start.output.set(now + Duration::from_millis(5)).unwrap();
+        let timing = recording_timing(capture, Some(&start));
+        assert_eq!(timing.capture_to_play_command_ms, Some(10));
+        assert_eq!(timing.play_command_to_output_ms, Some(25));
+        assert_eq!(timing.compensation_ms(0), 35);
+        let late = recording_timing(Some(now + Duration::from_millis(15)), Some(&start));
+        assert_eq!(late.compensation_ms(0), -10);
+        assert_eq!(recording_timing(None, Some(&start)).compensation_ms(0), 0);
+        assert_eq!(recording_timing(capture, None).compensation_ms(0), 0);
+        assert!(
+            capture_time(
+                now,
+                InputStreamTimestamp {
+                    callback,
+                    capture: StreamInstant::new(0, 0),
+                },
+                0,
+                48_000,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn pause_gate_retains_in_flight_packets_until_the_output_boundary() {
+        let gate = super::PauseGate::default();
+        let boundary = gate.origin + Duration::from_millis(20);
+        gate.set(Some(boundary));
+        assert!(!gate.skips(gate.origin + Duration::from_millis(19)));
+        assert!(gate.skips(boundary));
+        gate.set(None);
+        assert!(!gate.skips(boundary + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn shared_clock_ignores_stale_callback_times_and_rejects_startup_outliers() {
+        let now = Instant::now();
+        let epoch = super::StreamEpoch {
+            device: StreamInstant::new(10, 0),
+            process: now,
+        };
+        let times = super::CaptureTimes::default();
+        assert_eq!(times.median(), None);
+        for (slot, frame) in [45, 10, 20, 30, 40].into_iter().enumerate() {
+            let packet = InputStreamTimestamp {
+                callback: StreamInstant::new(0, 0),
+                capture: epoch.device.add(Duration::from_millis(frame)).unwrap(),
+            };
+            let origin = super::packet_origin(
+                Some(epoch),
+                now + Duration::from_millis(100),
+                packet,
+                u64::try_from(slot).unwrap() * 480,
+                48000,
+            )
+            .unwrap();
+            times.estimates[slot].set(origin).unwrap();
+        }
+        assert_eq!(times.median(), Some(now));
+        let start = PlaybackStart::default();
+        start
+            .command
+            .set(now + Duration::from_micros(6600))
+            .unwrap();
+        start
+            .output
+            .set(now + Duration::from_micros(16200))
+            .unwrap();
+        assert_eq!(
+            recording_timing(times.median(), Some(&start)).compensation_ms(0),
+            16
+        );
+    }
+
+    #[test]
+    fn later_capture_timestamp_includes_already_written_frames() {
+        let now = Instant::now();
+        let callback = StreamInstant::new(10, 0);
+        let valid = InputStreamTimestamp {
+            callback,
+            capture: callback.sub(Duration::from_millis(8)).unwrap(),
+        };
+        let start = capture_time(now, valid, 882, 44_100).unwrap();
+        assert_eq!(now.duration_since(start), Duration::from_millis(28));
+    }
 
     #[test]
     fn later_segment_overwrites_revisited_song_position() {

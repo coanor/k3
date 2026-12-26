@@ -84,6 +84,12 @@ Linux requires system audio/graphics libraries. On Ubuntu 24.04:
 sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri
 ```
 
+For the Linux duplex preview, install the audio adapters separately on a
+PipeWire desktop. `pipewire-jack` provides JACK recording and `pipewire-alsa`
+routes ALSA playback through PipeWire. ALSA-only setups can skip these packages.
+See [Linux audio setup](user-manual.md#linux-audio) for Arch Linux and Ubuntu
+24.04 commands and how to check the active input.
+
 ### Local release verification
 
 ```bash

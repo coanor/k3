@@ -1,15 +1,16 @@
-import { AboutSlint, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, Switch } from "std-widgets.slint";
+import { AboutSlint, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
 import { Strings } from "strings.slint";
 import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProgressCard, Tokens, TrackPill, TransportIconButton } from "controls.slint";
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum ViewMode { setup, rehearsal }
-export enum Overlay { none, about, settings, confirm-root-change, lyrics-search, confirm-take-delete }
+export enum Overlay { none, about, settings, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
 export enum TrackSelection { original, accompaniment, vocals, take }
 export enum ProjectState { ready, repair-needed, separating }
+export enum CalibrationState { ready, measuring, success, unreliable, changed, unavailable, read-only }
 export enum RecordingState { idle, starting, recording, stopping }
 export enum LyricsPanelState { idle, preparing, searching, results, saving }
 export enum SeparationState { idle, running, success, error }
@@ -40,6 +41,42 @@ export struct NeteaseSongItem {
     selected: bool,
     queued: bool,
     downloaded: bool,
+}
+
+component LevelRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> maximum;
+    in-out property <int> percent;
+    in property <bool> enabled: true;
+    callback update(bool);
+    height: 36px;
+    spacing: 12px;
+    Text {
+        width: 144px;
+        text: root.label;
+        color: root.enabled ? Tokens.ink : Tokens.faint;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    Slider {
+        horizontal-stretch: 1;
+        minimum: 0;
+        maximum: root.maximum;
+        step: 1;
+        value: root.percent;
+        accessible-label: root.label;
+        enabled: root.enabled;
+        changed(value) => { root.percent = round(value); root.update(false); }
+        released(value) => { root.percent = round(value); root.update(true); }
+    }
+    Text {
+        width: 46px;
+        text: root.percent + "%";
+        color: root.enabled ? Tokens.cue : Tokens.faint;
+        font-size: 13px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
 }
 
 export component K3Window inherits Window {
@@ -111,6 +148,12 @@ export component K3Window inherits Window {
     in property <bool> take-busy: false;
     in property <string> take-effect-message;
     in-out property <bool> monitoring: true;
+    in property <bool> show-pipewire;
+    in-out property <int> pipewire-mode;
+    callback select-pipewire-mode(int);
+    in-out property <int> backing-level: 100;
+    in-out property <int> vocal-level: 100;
+    in-out property <int> monitor-level: 100;
     in property <string> recording-message;
     in property <string> delete-take-name;
     property <length> take-menu-x;
@@ -184,6 +227,20 @@ export component K3Window inherits Window {
     callback cancel-delete-take;
     callback confirm-delete-take;
     callback set-monitoring(bool);
+    callback update-levels(bool);
+    callback apply-vocal-level();
+    in-out property <string> route-key;
+    in-out property <string> route-label;
+    in-out property <int> correction-ms;
+    in-out property <CalibrationState> calibration-state: CalibrationState.ready;
+    in-out property <int> round-trip-ms;
+    in-out property <int> clock-ms;
+    property <bool> measuring: root.calibration-state == CalibrationState.measuring;
+    callback start-calibration();
+    callback cancel-calibration();
+    callback load-calibration();
+    callback save-calibration(int);
+    callback apply-correction();
     callback begin-lyrics-search;
     callback close-lyrics-search;
     callback search-online-lyrics(string);
@@ -261,7 +318,19 @@ export component K3Window inherits Window {
         shortcuts.focus();
     }
 
+    function leave-calibration() {
+        if (root.measuring) {
+            root.cancel-calibration();
+        } else {
+            root.overlay = Overlay.levels;
+        }
+    }
+
     public function close-top-layer() -> bool {
+        if (root.overlay == Overlay.calibration) {
+            root.leave-calibration();
+            return true;
+        }
         if (take-actions-popup.is-open) {
             take-actions-popup.close();
             shortcuts.focus();
@@ -1517,6 +1586,209 @@ export component K3Window inherits Window {
         }
     }
 
+    if root.overlay == Overlay.calibration: Rectangle {
+        background: #15162bee;
+        Rectangle {
+            width: 540px;
+            height: 390px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Tokens.panel;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text { text: Strings.auto-calibrate; color: Tokens.ink; font-size: 22px; font-weight: 650; }
+                Text {
+                    text: root.route-label == "" ? Strings.route-unavailable : root.route-label;
+                    color: Tokens.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                Rectangle { height: 1px; background: Tokens.line; }
+                Text { text: Strings.calibration-setup; wrap: word-wrap; color: Tokens.ink; font-size: 14px; }
+                Text { text: Strings.calibration-privacy; wrap: word-wrap; color: Tokens.muted; font-size: 12px; }
+                Rectangle { vertical-stretch: 1; }
+                if root.calibration-state == CalibrationState.success: HorizontalLayout {
+                    height: 52px;
+                    for entry in [
+                        {label: Strings.round-trip, ms: root.round-trip-ms},
+                        {label: Strings.clock-offset, ms: root.clock-ms},
+                        {label: Strings.timing-correction, ms: root.correction-ms}
+                    ]: VerticalLayout {
+                        Text { text: entry.label; font-size: 12px; color: Tokens.muted; }
+                        Text { text: entry.ms + " ms"; font-size: 18px; color: Tokens.cue; }
+                    }
+                }
+                Text {
+                    text: root.measuring ? Strings.calibration-running
+                        : root.calibration-state == CalibrationState.success ? Strings.calibration-success
+                        : root.calibration-state == CalibrationState.unreliable ? Strings.calibration-weak
+                        : root.calibration-state == CalibrationState.changed ? Strings.calibration-changed
+                        : root.calibration-state == CalibrationState.unavailable ? Strings.calibration-device
+                        : root.calibration-state == CalibrationState.read-only ? Strings.calibration-read-only
+                        : root.playing || root.volume <= 0 ? Strings.calibration-pause : "";
+                    font-size: 13px;
+                    color: Tokens.cue;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    ActionButton {
+                        width: 132px;
+                        label: root.measuring ? Strings.cancel : Strings.close;
+                        clicked => { root.leave-calibration(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.playing && !root.measuring: ActionButton {
+                        width: 160px;
+                        label: Strings.pause;
+                        clicked => { root.playback-command(PlaybackAction.toggle); }
+                    }
+                    if !root.playing: ActionButton {
+                        width: 180px;
+                        primary: true;
+                        label: Strings.start-calibration;
+                        enabled: root.route-key != "" && root.volume > 0 && !root.measuring && !root.recording-active && !root.take-busy && !root.loading;
+                        clicked => { root.start-calibration(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.overlay == Overlay.levels: Rectangle {
+        background: #15162bee;
+        Rectangle {
+            width: 560px;
+            height: 576px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Tokens.panel;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 34px;
+                    Text {
+                        text: Strings.recording-levels;
+                        color: Tokens.ink;
+                        font-size: 22px;
+                        font-weight: 650;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: 34px;
+                        accessible-name: Strings.close;
+                        icon: @image-url("../assets/close.svg");
+                        clicked => { root.overlay = Overlay.settings; }
+                    }
+                }
+                SectionLabel { text: Strings.monitor-mix; }
+                LevelRow {
+                    label: Strings.backing-level;
+                    maximum: 100;
+                    percent <=> root.backing-level;
+                    update(save) => { root.update-levels(save); }
+                }
+                LevelRow {
+                    label: Strings.monitor-level;
+                    maximum: 400;
+                    percent <=> root.monitor-level;
+                    enabled: root.monitoring;
+                    update(save) => { root.update-levels(save); }
+                }
+                Text { text: Strings.monitor-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Tokens.line; }
+                HorizontalLayout {
+                    height: 32px;
+                    SectionLabel { text: Strings.device-timing; }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: 190px;
+                        height: 32px;
+                        label: Strings.auto-calibrate;
+                        enabled: !root.recording-active && !root.take-busy && !root.loading && !root.measuring;
+                        clicked => {
+                            root.load-calibration();
+                            root.calibration-state = CalibrationState.ready;
+                            root.overlay = Overlay.calibration;
+                        }
+                    }
+                }
+                Text {
+                    text: root.route-label == "" ? Strings.route-unavailable : root.route-label;
+                    color: Tokens.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Text {
+                        text: Strings.timing-correction;
+                        color: Tokens.ink;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    SpinBox {
+                        width: 128px;
+                        minimum: -1000;
+                        maximum: 1000;
+                        value <=> root.correction-ms;
+                        accessible-label: Strings.timing-correction;
+                        enabled: root.route-key != "" && !root.recording-active;
+                        edited(value) => { root.save-calibration(value); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: 190px;
+                        label: Strings.apply-timing;
+                        enabled: root.route-key != "" && root.take-options.length > 0 && !root.recording-active && !root.take-busy && !root.loading && !root.current-project-separating;
+                        clicked => { root.overlay = Overlay.none; root.apply-correction(); shortcuts.focus(); }
+                    }
+                }
+                Text { text: Strings.timing-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                Rectangle { height: 1px; background: Tokens.line; }
+                SectionLabel { text: Strings.saved-mix; }
+                LevelRow {
+                    label: Strings.vocal-level;
+                    maximum: 200;
+                    percent <=> root.vocal-level;
+                    update(save) => { root.update-levels(save); }
+                }
+                Text { text: Strings.vocal-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Text {
+                        text: root.take-options.length > 0 ? root.take-options[root.selected-take-index] : "";
+                        color: Tokens.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    ActionButton {
+                        width: 190px;
+                        primary: true;
+                        label: Strings.apply-vocal-level;
+                        enabled: root.take-options.length > 0 && !root.recording-active && !root.take-busy && !root.loading && !root.current-project-separating;
+                        clicked => { root.overlay = Overlay.none; root.apply-vocal-level(); shortcuts.focus(); }
+                    }
+                }
+            }
+        }
+    }
+
     if root.overlay == Overlay.settings: Rectangle {
         background: #15162bee;
         Rectangle {
@@ -1531,7 +1803,7 @@ export component K3Window inherits Window {
 
             VerticalLayout {
                 padding: 24px;
-                spacing: 15px;
+                spacing: root.show-pipewire ? 10px : 15px;
                 HorizontalLayout {
                     height: 34px;
                     Text {
@@ -1591,11 +1863,34 @@ export component K3Window inherits Window {
                         changed(value) => { root.set-volume(value); }
                         released(value) => { root.save-volume(value); }
                     }
+                    ActionButton {
+                        width: 122px;
+                        label: Strings.recording-levels;
+                        clicked => { root.load-calibration(); root.overlay = Overlay.levels; }
+                    }
                     monitoring-switch := Switch {
                         text: Strings.microphone-monitoring;
                         checked <=> root.monitoring;
                         enabled: root.recording-state == RecordingState.idle || root.recording-state == RecordingState.recording;
                         toggled => { root.set-monitoring(monitoring-switch.checked); }
+                    }
+                }
+                if root.show-pipewire: HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Text {
+                        text: Strings.pipewire-buffer;
+                        color: Tokens.ink;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    buffer-mode := ComboBox {
+                        width: 240px;
+                        model: [Strings.pipewire-low, Strings.pipewire-stable];
+                        current-index <=> root.pipewire-mode;
+                        accessible-label: Strings.pipewire-buffer;
+                        selected => { root.select-pipewire-mode(buffer-mode.current-index); }
                     }
                 }
                 SectionLabel { text: Strings.settings-default-profile; }

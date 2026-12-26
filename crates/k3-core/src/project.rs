@@ -287,6 +287,64 @@ impl VocalEffectPreset {
     }
 }
 
+/// Driver values used to place the original duplex input on the backing timeline.
+/// These are diagnostic values only. Mixing must not apply them a second time.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DuplexTiming {
+    pub sample_rate: u32,
+    pub buffer_frames: u32,
+    pub input_latency_frames: u64,
+    pub output_latency_frames: u64,
+}
+
+pub type AsioTiming = DuplexTiming;
+
+/// Signed offsets on the recording timeline, in milliseconds.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RecordingTiming {
+    pub capture_to_play_command_ms: Option<i32>,
+    pub play_command_to_output_ms: Option<i32>,
+    /// Used only to preserve the alignment of previously saved takes.
+    pub acoustic_offset_ms: Option<i32>,
+    /// Additional signed correction for this recording's device pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_correction_ms: Option<i32>,
+    /// Frame zero of the dry WAV is already aligned to the backing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_aligned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asio: Option<AsioTiming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jack: Option<DuplexTiming>,
+}
+
+impl RecordingTiming {
+    /// An explicit project correction takes precedence over the measured total.
+    #[must_use]
+    pub fn compensation_ms(self, project_ms: i32) -> i32 {
+        if project_ms != 0 {
+            return project_ms;
+        }
+        if self.timeline_aligned {
+            return self.device_correction_ms.unwrap_or(0).clamp(-1000, 1000);
+        }
+        if self.device_correction_ms.is_none()
+            && let Some(legacy) = self
+                .acoustic_offset_ms
+                .filter(|ms| (-1000..=1000).contains(ms))
+        {
+            return legacy;
+        }
+        let measured = self
+            .capture_to_play_command_ms
+            .zip(self.play_command_to_output_ms)
+            .and_then(|(capture, output)| capture.checked_add(output))
+            .filter(|ms| (-1000..=1000).contains(ms))
+            .unwrap_or(0);
+        measured + self.device_correction_ms.unwrap_or(0).clamp(-1000, 1000)
+    }
+}
+
 /// One immutable dry vocal recording plus mutable render choices.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Take {
@@ -298,6 +356,13 @@ pub struct Take {
     effect_preset: VocalEffectPreset,
     #[serde(default)]
     rendered_key_semitones: i8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording_timing: Option<RecordingTiming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rendered_latency_ms: Option<i32>,
+    // Absent on legacy takes, which used a fixed vocal gain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vocal_level_percent: Option<u16>,
 }
 
 impl Take {
@@ -309,6 +374,9 @@ impl Take {
             mix_audio: None,
             effect_preset: VocalEffectPreset::Clean,
             rendered_key_semitones: 0,
+            recording_timing: None,
+            rendered_latency_ms: None,
+            vocal_level_percent: None,
         }
     }
 
@@ -329,6 +397,40 @@ impl Take {
     pub fn with_effect_preset(mut self, effect_preset: VocalEffectPreset) -> Self {
         self.effect_preset = effect_preset;
         self
+    }
+
+    #[must_use]
+    pub fn with_vocal_level(mut self, percent: u16) -> Self {
+        self.vocal_level_percent = Some(percent.min(200));
+        self
+    }
+
+    #[must_use]
+    pub fn vocal_level_percent(&self) -> Option<u16> {
+        self.vocal_level_percent
+    }
+
+    #[must_use]
+    pub fn with_recording_timing(mut self, timing: RecordingTiming, project_ms: i32) -> Self {
+        self.recording_timing = Some(timing);
+        self.rendered_latency_ms = self
+            .mix_audio
+            .as_ref()
+            .map(|_| timing.compensation_ms(project_ms));
+        self
+    }
+
+    #[must_use]
+    pub fn compensation_ms(&self, project_ms: i32) -> i32 {
+        self.recording_timing
+            .unwrap_or_default()
+            .compensation_ms(project_ms)
+    }
+
+    #[must_use]
+    pub fn latency_changed(&self, project_ms: i32) -> bool {
+        self.rendered_latency_ms
+            .is_some_and(|ms| ms != self.compensation_ms(project_ms))
     }
 
     #[must_use]
@@ -489,6 +591,40 @@ impl Project {
         Ok(())
     }
 
+    /// Stages a level change on a copy for a subsequent atomic mix commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the requested take is missing.
+    pub fn with_take_vocal_level(&self, take_id: &str, percent: u16) -> Result<Self, ProjectError> {
+        let mut updated = self.clone();
+        let take = updated
+            .takes
+            .iter_mut()
+            .find(|take| take.id == take_id)
+            .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
+        take.vocal_level_percent = Some(percent.min(200));
+        Ok(updated)
+    }
+
+    /// Stages a replacement correction, leaving the original capture timestamps intact.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selected take is missing.
+    pub fn with_take_correction(&self, take_id: &str, ms: i32) -> Result<Self, ProjectError> {
+        let mut updated = self.clone();
+        let take = updated
+            .takes
+            .iter_mut()
+            .find(|take| take.id == take_id)
+            .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
+        let timing = take.recording_timing.get_or_insert_default();
+        timing.device_correction_ms = Some(ms.clamp(-1000, 1000));
+        timing.acoustic_offset_ms = None;
+        Ok(updated)
+    }
+
     /// Records a successfully rendered mix and the preset used to create it.
     ///
     /// # Errors
@@ -509,6 +645,7 @@ impl Project {
         take.effect_preset = preset;
         take.mix_audio = Some(mix_audio);
         take.rendered_key_semitones = rendered_key_semitones;
+        take.rendered_latency_ms = Some(take.compensation_ms(self.latency_compensation_ms));
         Ok(())
     }
 

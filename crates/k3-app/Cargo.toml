@@ -14,9 +14,17 @@ rodio = "0.22.2"
 rtrb = "0.3.4"
 serde.workspace = true
 serde_json.workspace = true
+symphonia-core = "0.5.5"
 thiserror.workspace = true
 ureq = { version = "3.4.0", features = ["json"] }
 uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+jack = "0.14.0"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.26.0"
+maolan-asio = "0.0.1"
 
 [dev-dependencies]
 tempfile.workspace = true

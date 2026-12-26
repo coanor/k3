@@ -4,7 +4,7 @@ use crate::{
 
 /// Production playback adapter backed by Rodio and the operating system's default output device.
 pub struct RodioBackend {
-    player: Option<AudioPlayer>,
+    pub(crate) player: Option<AudioPlayer>,
     volume: f32,
 }
 

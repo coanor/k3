@@ -10,10 +10,15 @@ use k3_core::{
 use thiserror::Error;
 use uuid::Uuid;
 
+mod alignment;
 mod audio_config;
 mod effects;
 mod lyrics_download;
 mod mix;
+#[cfg(target_os = "linux")]
+mod pipewire;
+#[cfg(target_os = "linux")]
+pub use pipewire::prepare_pipewire;
 mod playback;
 mod recorder;
 mod recording;
@@ -22,21 +27,24 @@ mod rodio_player;
 mod session_playback;
 pub mod updates;
 
+pub use audio_config::RecordingRoute;
 pub use lyrics_download::{
     LyricsChoice, LyricsProgress, LyricsSaved, LyricsSearch, default_lyrics_query,
     default_project_lyrics_query, find_lyrics_again, find_missing_lyrics, find_project_lyrics,
     save_lyrics_choice, save_project_lyrics,
 };
-pub use mix::{ensure_take_render, render_and_save_take, render_take_mix};
+pub use mix::{ensure_take_render, render_and_save_take, render_recorded_take, render_take_mix};
 pub use playback::{
     AudioCommand, AudioSnapshot, PlaybackBackend, PlaybackCommand, PlaybackEngine, PlaybackService,
     PlaybackServiceError, PlaybackSnapshot, PlaybackStatus,
 };
 pub use recorder::{
-    AudioRecorder, RecordingSummary, RecordingTimelineAnchor, place_recording_on_timeline,
+    AudioRecorder, Calibration, CalibrationError, RecordingSummary, RecordingTimelineAnchor,
+    calibrate_recording_route, default_recording_route, place_recording_on_timeline,
 };
 pub use recording::{
-    GuiRecordingController, GuiRecordingResult, GuiRecordingStarted, RecordingPaths,
+    GuiRecordingController, GuiRecordingResult, GuiRecordingStarted, RecordingLevels,
+    RecordingPaths,
 };
 pub use rodio_backend::RodioBackend;
 pub use rodio_player::{AudioPlayer, MonitorControl, MonitorTap};

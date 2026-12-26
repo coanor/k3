@@ -84,7 +84,72 @@ impl PlaybackEngine<RodioBackend> {
         Ok(())
     }
 
+    /// Start input for a prepared track. A duplex device owns its own backing
+    /// mixer, so retain the original paused player until startup succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when capture or the temporary WAV cannot be opened.
+    pub fn begin_capture(
+        &mut self,
+        destination: &Path,
+        monitoring: bool,
+    ) -> Result<crate::AudioRecorder, Box<dyn Error>> {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(kind) = self.snapshot.track
+            && let Some(path) = self
+                .project
+                .as_ref()
+                .and_then(|p| p.track(kind))
+                .and_then(|t| t.path.as_deref())
+        {
+            let shift = if kind == TrackKind::Take {
+                0
+            } else {
+                self.snapshot.key_shift_semitones
+            };
+            if let Some((player, recorder)) = crate::recorder::try_duplex(
+                destination,
+                path,
+                shift,
+                self.snapshot.volume,
+                monitoring,
+            ) {
+                self.backend.player = Some(player);
+                return Ok(recorder);
+            }
+        }
+        crate::AudioRecorder::start(destination, self.monitor_player(), monitoring)
+    }
+
+    /// Restore ordinary playback after the recorder releases its duplex stream.
+    pub fn end_capture(&mut self) {
+        if self
+            .backend
+            .player()
+            .is_some_and(crate::AudioPlayer::is_duplex)
+        {
+            self.backend.player = None;
+            if let Some(track) = self.snapshot.track {
+                let _ = self.load_track(track, self.snapshot.position, false);
+            }
+        }
+    }
+
     /// Starts a source prepared by [`Self::prepare_recording`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when playback is unavailable.
+    pub fn start_recording_playback(
+        &mut self,
+        recorder: &crate::AudioRecorder,
+    ) -> Result<(), Box<dyn Error>> {
+        recorder.prime(self.monitor_player().ok_or("playback is unavailable")?);
+        self.play_from_start()
+    }
+
+    /// Starts the prepared backing without waiting for an input stream.
     ///
     /// # Errors
     ///

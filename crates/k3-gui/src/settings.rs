@@ -276,6 +276,12 @@ pub struct RecordingSettings {
     pub default_effect: VocalEffectPreset,
     #[serde(default = "default_monitoring")]
     pub monitoring: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pipewire_stable: bool,
+    #[serde(default)]
+    pub levels: k3_app::RecordingLevels,
+    #[serde(default)]
+    pub device_corrections_ms: std::collections::BTreeMap<String, i32>,
 }
 
 impl Default for RecordingSettings {
@@ -283,6 +289,9 @@ impl Default for RecordingSettings {
         Self {
             default_effect: VocalEffectPreset::default(),
             monitoring: default_monitoring(),
+            pipewire_stable: false,
+            levels: k3_app::RecordingLevels::default(),
+            device_corrections_ms: std::collections::BTreeMap::new(),
         }
     }
 }

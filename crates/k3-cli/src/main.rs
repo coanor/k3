@@ -101,6 +101,12 @@ enum Command {
     },
     /// Open the terminal interface. Press q to exit.
     Tui {
+        #[cfg(target_os = "linux")]
+        #[arg(
+            long,
+            help = "Request a 256-frame PipeWire buffer to reduce dropouts (default 128)"
+        )]
+        stable_audio: bool,
         /// Open one project directly (legacy single-project mode).
         #[arg(long, required_unless_present = "config", conflicts_with = "config")]
         project: Option<PathBuf>,
@@ -232,6 +238,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             apply_take_effect(&project, &take, preset.into())?;
         }
         Command::Tui {
+            #[cfg(target_os = "linux")]
+            stable_audio,
             project,
             config,
             latency_ms,
@@ -239,6 +247,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             no_lyrics_download,
             netease_lyrics,
         } => {
+            #[cfg(target_os = "linux")]
+            k3_app::prepare_pipewire(|| stable_audio);
             if let Some(config) = config {
                 if latency_ms.is_some() || key.is_some() {
                     return Err("--latency-ms and --key require --project mode".into());

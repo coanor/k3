@@ -334,6 +334,96 @@ msgstr "停止"
 msgid "Working…"
 msgstr "处理中…"
 
+msgid "Auto-calibrate"
+msgstr "自动校准"
+
+msgid "Play test sounds"
+msgstr "播放测试音"
+
+msgid "Take off your headphones. Turn off direct monitoring on your interface. Hold one earcup near the microphone and keep the room quiet."
+msgstr "请先摘下耳机，关闭声卡的直通监听。将一侧耳罩靠近麦克风，保持周围安静。"
+
+msgid "K3 plays three short sounds and listens for about four seconds. No audio is saved. A reliable result replaces the correction for this device pair."
+msgstr "K3 会播放三段短音，用麦克风检测约 4 秒，不保存音频。测量可靠时，会自动替换这组设备的校准值。"
+
+msgid "Round trip"
+msgstr "往返延迟"
+
+msgid "Device timing offset"
+msgstr "设备已补偿"
+
+msgid "Measuring the delay… Keep the earcup still."
+msgstr "正在测量延迟…请保持耳罩位置不动。"
+
+msgid "Correction set for new takes. To update an existing take, close this panel and apply timing to the selected take."
+msgstr "已为新录音设置校准值。要更新已有录音，请关闭此面板并点击“校准所选录音”。"
+
+msgid "No consistent return. Move the earcup closer and retry. The previous correction is unchanged."
+msgstr "未检测到稳定的测试音。请将耳罩靠近麦克风后重试。已保留原校准值。"
+
+msgid "Audio devices changed. Check the device pair and retry."
+msgstr "音频设备已更换，请确认当前设备后重试。"
+
+msgid "Could not measure device timing. Check audio devices and microphone access, then retry."
+msgstr "无法测量设备延迟，请检查音频设备和麦克风权限后重试。"
+
+msgid "Settings are read-only. Calibration cannot be saved."
+msgstr "设置为只读，无法保存校准值。"
+
+msgid "Pause playback and make sure K3 volume is above zero."
+msgstr "请暂停播放，并确保 K3 音量大于零。"
+
+msgid "Device timing"
+msgstr "设备同步"
+
+msgid "Correction (ms)"
+msgstr "校准值（毫秒）"
+
+msgid "Device pair unavailable"
+msgstr "无法识别当前输入输出设备"
+
+msgid "Apply timing to take"
+msgstr "校准所选录音"
+
+msgid "Positive moves a late voice earlier. Negative moves it later. Saved for new takes on this device pair. Apply timing to replace the correction on the selected take."
+msgstr "人声偏晚时填正数，偏早时填负数。校准值自动用于这组设备的新录音。点击“校准所选录音”可替换旧录音的校准值。"
+
+msgid "Recording levels"
+msgstr "录音音量"
+
+msgid "While recording"
+msgstr "录制时监听"
+
+msgid "Backing track"
+msgstr "伴奏音量"
+
+msgid "Software monitor"
+msgstr "软件耳返"
+
+msgid "These levels only affect what you hear. For direct monitoring, turn off microphone monitoring in Settings and use your audio interface."
+msgstr "这两项只影响录制时听到的声音。使用声卡直通时，请在设置里关闭麦克风耳返，并在声卡上调节直通音量。"
+
+msgid "Saved mix"
+msgstr "保存的混音"
+
+msgid "Vocal level"
+msgstr "人声音量"
+
+msgid "100% uses automatic gain for each new take. Apply to update the selected mix and keep the original dry recording."
+msgstr "100% 使用每次录音自动计算的增益。新录音自动生效。手动应用可更新所选录音的混音，原始干声会保留。"
+
+msgid "Apply to selected take"
+msgstr "应用到所选录音"
+
+msgid "PipeWire buffer (restart K3)"
+msgstr "PipeWire 缓冲区（重启 K3 生效）"
+
+msgid "Low latency · 128 frames"
+msgstr "低延迟 · 128 帧"
+
+msgid "Stable · 256 frames"
+msgstr "稳定 · 256 帧"
+
 msgid "Microphone monitoring"
 msgstr "麦克风耳返"
 

@@ -25,6 +25,15 @@ Windows ARM64 和 Intel macOS 的精简 CLI 安装需预留 **512 MiB**。
 sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri
 ```
 
+**使用 PipeWire 的 Arch Linux** 用户如需试用[双向录音](docs/user-manual.zh-Hans.md#linux-audio)，
+可在已运行 PipeWire 的桌面上安装以下两个适配包。
+
+```bash
+sudo pacman -S --needed pipewire-jack pipewire-alsa
+```
+
+下方安装命令对应的 v0.1.7 正式版使用 ALSA，尚未包含 JACK 录音功能。
+
 ### 一行安装：v0.1.7
 
 复制对应系统的一行命令即可开始安装，无需登录 GitHub 或手动下载平台组件。
@@ -139,6 +148,9 @@ GUI 加歌、播放和录音的操作见[简体中文用户指南](docs/user-man
 仓库通过 `rust-toolchain.toml` 固定 Rust 1.99.0，以及对应的 Clippy 和 rustfmt；
 本地与 GitHub Actions 使用同一版本。使用 rustup 时，在仓库中运行下列命令会自动
 选择并安装该工具链。升级编译器时应同时更新此文件并通过全部门禁。
+
+在 Linux 上构建需要 ALSA 和 Fontconfig 开发文件以及 `pkg-config`。
+x86-64 和 ARM64 的 GNU/Linux 版本在录音时动态加载 `libjack.so.0`，无需安装 JACK 开发包。
 
 ```bash
 rustup show active-toolchain

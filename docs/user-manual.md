@@ -44,6 +44,51 @@ sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x1
 When installation finishes, open **`k3-gui.exe`** on Windows or **`k3-gui`** on Linux
 from your chosen installation folder. Keep the whole folder together.
 
+<a id="linux-audio"></a>
+
+### Linux audio setup
+
+The duplex preview can play the backing and capture the microphone through
+one JACK client. The v0.1.7 release linked above uses ALSA only. You can
+keep using ALSA without installing JACK. If you already run a JACK server,
+K3 can use it directly.
+
+On a **PipeWire** desktop, `pipewire-jack` provides the JACK client library
+and `pipewire-alsa` routes ordinary ALSA playback and fallback recording
+through PipeWire. Close K3 before installing the adapters.
+
+**Arch Linux** users can install both packages and then start K3 normally.
+
+```bash
+sudo pacman -S --needed pipewire-jack pipewire-alsa
+```
+
+On **Ubuntu 24.04**, install both packages and run the second command from
+the K3 directory. The [pw-jack launcher](https://docs.pipewire.org/page_man_pw-jack_1.html)
+selects PipeWire's JACK library for this process.
+
+```bash
+sudo apt install pipewire-jack pipewire-alsa
+pw-jack ./k3-gui
+```
+
+K3 requests **Low latency · 128 frames** by default. If the audio crackles or
+cuts out, choose **Settings → PipeWire buffer → Stable · 256 frames**, then
+restart K3. The GUI remembers the selection. In the terminal, add
+`--stable-audio` to `k3 tui` for one session.
+
+The two requests use `128/48000` and `256/48000`. PipeWire chooses the actual
+rate and buffer size. Check the active driver in `pw-top` while recording.
+If you already set `PIPEWIRE_LATENCY`, `PIPEWIRE_QUANTUM` or `PIPEWIRE_RATE`,
+K3 leaves those settings in control. Remove any previous latency prefix from
+your launch command to try the GUI setting.
+
+With WirePlumber, run `wpctl status` to check the microphone and stereo output.
+Start a recording and look for **JACK** and the expected input name in the
+recording status. If the wrong input appears, stop and check the device order.
+To compare with ALSA, close K3 and run `K3_AUDIO_BACKEND=alsa ./k3-gui`
+from the K3 directory. This setting lasts for one launch.
+
 ### Upgrade an existing installation
 
 Close K3, then paste one command to upgrade an **online installation** to the latest
@@ -132,16 +177,74 @@ unchanged until you save a result. You can cancel without replacing them.
 
 ## 5. Record yourself
 
-1. Connect headphones and a microphone. Select your input/output devices in your operating system;
-   K3 uses the default devices.
+1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
 2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
 5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
 6. Select it in the **Take** dropdown and choose the **Take** track to listen.
 
+Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
+
+**Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
+
 Each recording is saved as a separate take. Stopping early still keeps the accompaniment
 through the end of the song in the mix. Closing K3 while recording stops and saves it before exiting.
+
+K3 starts the microphone while the backing is paused. The first backing frame
+sets the start of the dry track, even when the song begins with silence. K3 uses
+the device timestamps and frame counts to trim pre-roll and fill missing frames
+with silence. When device timing is unavailable, K3 estimates timing from playback
+commands and incoming packets. Speech, noise and missed verses never shift the song.
+Earlier takes keep their saved timing.
+
+In the [Linux duplex preview](#linux-audio), K3 tries the first physical
+input and output devices listed by JACK. It uses one or two microphone
+channels, skips playback monitors and requires stereo output. If the JACK
+stream cannot start, K3 falls back to ALSA.
+
+For each JACK take, K3 reads the sample rate, buffer size and port latencies.
+It aligns the dry track to the backing on the shared clock. A manual project
+offset still applies. Saved ALSA calibration only affects ALSA recordings.
+
+On Windows, K3 tries **Focusrite USB ASIO** when both default audio devices
+use Focusrite USB and the driver exposes two inputs and two outputs. Look
+for the driver name in the recording status. The backing and microphone share
+one stream. K3 uses the driver's current input and output latencies to align
+the dry track. Auto-calibration measures the Windows shared audio path, and
+its saved correction is ignored for ASIO takes. An explicit project offset
+still applies.
+
+If ASIO is unavailable, K3 uses the playback device's position and the number of frames
+already submitted to estimate when the backing reaches the output. If the
+device clock is unavailable at startup, K3 falls back to the previous playback
+method. Each method has its own calibration, so a correction saved with the
+previous method does not shift a new recording using the device clock.
+
+Calibration is optional. Use it if your device has a consistent delay that its
+timestamps do not account for.
+
+To measure your device delay, open **Settings → Recording levels → Auto-calibrate**.
+Pause playback, take off your headphones and turn off direct monitoring on the interface.
+Hold one earcup near the microphone, then choose **Play test sounds**. Keep it still
+for about four seconds. The microphone audio stays in memory and is discarded.
+You can cancel at any time. Restore direct monitoring afterwards if you use it.
+
+K3 checks three test sounds against the microphone signal. If at least two return
+consistently, it subtracts the offset already reported by the device clock and saves
+the remaining correction for new desktop recordings. An unreliable result leaves
+the previous value in place. The correction is specific to the input and output
+devices, sample rates and channel counts. Repeat the test after changing driver buffers.
+
+You can also edit **Correction (ms)** manually. Positive moves late vocals earlier,
+negative moves early vocals later, and zero removes the extra correction.
+To update a previous recording, select it and choose **Apply timing to take**.
+This replaces its previous correction and rebuilds its mix.
+A nonzero project override from `--latency-ms` takes priority.
+
+For troubleshooting, launching K3 from a terminal with `K3_DIAGNOSE_BLEED=1` enables an
+optional correlation report on standard error when a new recording is mixed. It does
+not change the saved timing.
 
 Change **Effect** to rebuild the selected recording's mix; the original microphone recording
 is preserved. Wait for processing to finish before switching takes or recording again.
