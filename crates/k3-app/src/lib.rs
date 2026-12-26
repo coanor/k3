@@ -25,6 +25,7 @@ mod recording;
 mod rodio_backend;
 mod rodio_player;
 mod session_playback;
+mod take_audio;
 pub mod updates;
 
 pub use audio_config::RecordingRoute;
@@ -49,6 +50,7 @@ pub use recording::{
 pub use rodio_backend::RodioBackend;
 pub use rodio_player::{AudioPlayer, MonitorControl, MonitorTap};
 pub use session_playback::{SessionPlayback, SessionTrackKind};
+pub use take_audio::RecordingFormat;
 
 /// The synchronized lyric rows a frontend should present around the playback position.
 #[derive(Clone, Debug, PartialEq, Eq)]

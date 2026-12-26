@@ -24,8 +24,8 @@ use crate::{
 use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
     PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectRevision,
-    ProjectSummary, RodioBackend, TrackKind, default_project_lyrics_query, ensure_take_render,
-    find_project_lyrics, lyric_countdown, save_project_lyrics,
+    ProjectSummary, RecordingFormat, RodioBackend, TrackKind, default_project_lyrics_query,
+    ensure_take_render, find_project_lyrics, lyric_countdown, save_project_lyrics,
 };
 use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -303,6 +303,14 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
     ui.set_volume(settings.volume);
     ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
+    let format = RECORDING_FORMATS
+        .iter()
+        .position(|format| *format == settings.recording.format);
+    ui.set_recording_format(
+        format
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or_default(),
+    );
     ui.set_show_pipewire(cfg!(target_os = "linux"));
     ui.set_pipewire_mode(i32::from(settings.recording.pipewire_stable));
     let levels = settings.recording.levels;
@@ -364,6 +372,12 @@ fn install_window_events(
     });
 }
 
+const RECORDING_FORMATS: [RecordingFormat; 3] = [
+    RecordingFormat::Compact,
+    RecordingFormat::Lossless,
+    RecordingFormat::Original,
+];
+
 fn install_preference_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -374,6 +388,21 @@ fn install_preference_callbacks(
         i18n::message(source.as_str(), language).into()
     });
     updates_gui::install(ui);
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_recording_format(move |index| {
+            if let Ok(index) = usize::try_from(index)
+                && let Some(&format) = RECORDING_FORMATS.get(index)
+                && let Ok(mut data) = data.lock()
+            {
+                data.settings.recording.format = format;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
     #[cfg(target_os = "linux")]
     {
         let data = Arc::clone(data);
@@ -1447,6 +1476,7 @@ fn install_open_project_callback(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TakePlayback {
+    SavedPaused,
     FromStart,
     ApplyVocalLevel(u16),
     ApplyCorrection(i32),
@@ -1785,7 +1815,12 @@ fn install_recording_callbacks(
             if start {
                 start_gui_recording(ui.clone(), &data, &playback, Arc::clone(&recording));
             } else {
-                stop_gui_recording(ui.clone(), Arc::clone(&data), Arc::clone(&recording));
+                stop_gui_recording(
+                    ui.clone(),
+                    Arc::clone(&data),
+                    Arc::clone(&playback),
+                    Arc::clone(&recording),
+                );
             }
         });
     }
@@ -2093,12 +2128,14 @@ fn start_gui_recording(
         Some((
             project.path.clone(),
             settings.default_effect,
+            settings.format,
             settings.monitoring,
             settings.levels,
             settings.device_corrections_ms.clone(),
         ))
     });
-    let Some((project_root, effect_preset, monitoring, levels, corrections)) = selection else {
+    let Some((project_root, effect_preset, format, monitoring, levels, corrections)) = selection
+    else {
         if let Some(ui) = ui.upgrade() {
             show_error(&ui, "Choose a project before recording");
         }
@@ -2118,6 +2155,7 @@ fn start_gui_recording(
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
             .and_then(|mut recording| {
+                recording.set_format(format);
                 recording.set_levels(levels);
                 recording
                     .start(
@@ -2189,6 +2227,7 @@ fn pump_recording_snapshots(ui: &slint::Weak<K3Window>, recording: &Mutex<GuiRec
 fn stop_gui_recording(
     ui: slint::Weak<K3Window>,
     data: Arc<Mutex<AppData>>,
+    playback: Arc<PlaybackService>,
     recording: Arc<Mutex<GuiRecordingController>>,
 ) {
     if let Some(ui) = ui.upgrade() {
@@ -2218,9 +2257,6 @@ fn stop_gui_recording(
             ui.set_recording_state(RecordingState::Idle);
             match result {
                 Ok(saved) => {
-                    if let Ok(mut state) = data.lock() {
-                        state.selected_take_id = None;
-                    }
                     let warning = saved
                         .warning
                         .map_or_else(String::new, |warning| format!(" · Warning: {warning}"));
@@ -2234,9 +2270,16 @@ fn stop_gui_recording(
                         .into(),
                     );
                     clear_general_error(&ui);
-                    let project_id = ui.get_current_project_id();
-                    if !project_id.is_empty() {
-                        ui.invoke_open_project(project_id);
+                    if let Ok(id) = Uuid::parse_str(ui.get_current_project_id().as_str()) {
+                        request_project_open(
+                            &ui.as_weak(),
+                            &data,
+                            &playback,
+                            &recording,
+                            id,
+                            Some(saved.take_id),
+                            Some(TakePlayback::SavedPaused),
+                        );
                     }
                 }
                 Err(error) => {
@@ -2658,6 +2701,7 @@ fn render_selected_take(
             }
             Some(project.with_take_correction(take_id, ms))
         }
+        TakePlayback::SavedPaused => return Ok(()),
         TakePlayback::FromStart | TakePlayback::KeepPosition => None,
     };
     let rendered = if let Some(updated) = staged {
@@ -2693,7 +2737,9 @@ fn load_project_for_playback(
     take_playback: Option<TakePlayback>,
 ) -> Result<(PlaybackCommand, Vec<TakeChoice>, Option<String>), String> {
     // Capture transport before releasing the old audio for take rendering.
-    let resume = if take_playback == Some(TakePlayback::KeepPosition) {
+    let resume = if take_playback == Some(TakePlayback::SavedPaused) {
+        Some((Duration::ZERO, false))
+    } else if take_playback == Some(TakePlayback::KeepPosition) {
         let current = playback
             .execute(PlaybackCommand::Refresh)
             .map_err(|error| error.to_string())?;
@@ -2702,7 +2748,7 @@ fn load_project_for_playback(
         None
     };
     // 同步经过播放队列，保证此前的调号命令已经保存，再读取实际工程。
-    if take_playback.is_some() {
+    if take_playback.is_some() && take_playback != Some(TakePlayback::SavedPaused) {
         let switched = playback
             .execute(PlaybackCommand::SwitchTrack(TrackKind::Accompaniment))
             .map_err(|error| error.to_string())?;
@@ -2731,7 +2777,11 @@ fn load_project_for_playback(
     // Never fall back to the latest take for a write requested on another one.
     if matches!(
         take_playback,
-        Some(TakePlayback::ApplyVocalLevel(_) | TakePlayback::ApplyCorrection(_))
+        Some(
+            TakePlayback::SavedPaused
+                | TakePlayback::ApplyVocalLevel(_)
+                | TakePlayback::ApplyCorrection(_)
+        )
     ) && selected.is_none()
     {
         return Err("The selected take is no longer available".into());

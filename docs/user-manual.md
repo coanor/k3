@@ -182,14 +182,27 @@ unchanged until you save a result. You can cancel without replacing them.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
 5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
-6. Select it in the **Take** dropdown and choose the **Take** track to listen.
+6. K3 selects the new **Take** and pauses at 00:00. Press **Space** to listen.
 
 Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
 
 **Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
 
-Each recording is saved as a separate take. Stopping early still keeps the accompaniment
-through the end of the song in the mix. Closing K3 while recording stops and saves it before exiting.
+Each recording is a separate take. When you stop early, the backing ends at the recorded length.
+Delayed vocals and reverb can ring out. Closing K3 stops and saves the recording before exit.
+
+**Settings → Recording format** applies to new takes across projects. Existing takes keep their
+formats when you change effects, timing, key or vocal level.
+
+| Format | Dry microphone track | Stereo mix |
+| --- | --- | --- |
+| Compact (default) | 24-bit FLAC | Opus, 192 kbps |
+| Lossless | 24-bit FLAC | 24-bit FLAC |
+| Original | 32-bit float WAV | 32-bit float WAV |
+
+The estimates in Settings cover both files at 48 kHz. Size varies with the audio, channel count
+and sample rate. K3 uses temporary WAV files while saving. If encoding fails, K3 keeps the
+affected audio as WAV and shows a warning.
 
 K3 starts the microphone while the backing is paused. The first backing frame
 sets the start of the dry track, even when the song begins with silence. K3 uses
@@ -251,11 +264,9 @@ is preserved. Wait for processing to finish before switching takes or recording 
 
 ## 6. Share or delete a recording
 
-To share a recording, open your projects folder in the file manager, then open the song's
-`takes` folder. Find WAV files with **`mix`** in the name (`take-…-mix.wav` or `mix-….wav`),
-preview the recording you want, and copy it elsewhere to send it.
-**`take-…-dry.wav`** contains only your original microphone recording. Keep the project files
-in place so K3 can continue using them.
+To share a recording, open the song's `takes` folder. Preview the file with **`mix`** in its name
+(`.opus`, `.flac` or `.wav`) and copy it elsewhere to send it. Files marked **`dry`** contain only
+the microphone recording. Keep both files in the project for playback and remixing.
 
 To delete a take, select it in **Take**, open **⋯**, and choose **Delete selected take…**.
 The confirmation defaults to **Keep take**; Enter or Esc keeps it. Click **Delete take** to

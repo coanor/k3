@@ -148,6 +148,8 @@ export component K3Window inherits Window {
     in property <bool> take-busy: false;
     in property <string> take-effect-message;
     in-out property <bool> monitoring: true;
+    in-out property <int> recording-format;
+    callback select-recording-format(int);
     in property <bool> show-pipewire;
     in-out property <int> pipewire-mode;
     callback select-pipewire-mode(int);
@@ -1803,7 +1805,7 @@ export component K3Window inherits Window {
 
             VerticalLayout {
                 padding: 24px;
-                spacing: root.show-pipewire ? 10px : 15px;
+                spacing: root.show-pipewire ? 7px : 10px;
                 HorizontalLayout {
                     height: 34px;
                     Text {
@@ -1873,6 +1875,24 @@ export component K3Window inherits Window {
                         checked <=> root.monitoring;
                         enabled: root.recording-state == RecordingState.idle || root.recording-state == RecordingState.recording;
                         toggled => { root.set-monitoring(monitoring-switch.checked); }
+                    }
+                }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 10px;
+                    Text {
+                        text: Strings.recording-format;
+                        color: Tokens.ink;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    format-choice := ComboBox {
+                        horizontal-stretch: 1;
+                        model: [Strings.format-compact, Strings.format-lossless, Strings.format-original];
+                        current-index <=> root.recording-format;
+                        accessible-label: Strings.recording-format;
+                        enabled: !root.recording-active;
+                        selected => { root.select-recording-format(format-choice.current-index); }
                     }
                 }
                 if root.show-pipewire: HorizontalLayout {

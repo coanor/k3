@@ -14,6 +14,7 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
         volume: 0.72,
         recording: RecordingSettings {
             default_effect: VocalEffectPreset::Church,
+            format: k3_app::RecordingFormat::Lossless,
             monitoring: false,
             pipewire_stable: true,
             device_corrections_ms: [("input-output".into(), 47)].into(),
@@ -55,6 +56,7 @@ fn existing_gui_settings_default_to_clean_recordings_with_monitoring() {
         settings.recording.levels,
         k3_app::RecordingLevels::default()
     );
+    assert_eq!(settings.recording.format, k3_app::RecordingFormat::Compact);
     assert!(settings.recording.monitoring);
     assert!(!settings.recording.pipewire_stable);
     assert!(GuiSettings::default().recording.monitoring);

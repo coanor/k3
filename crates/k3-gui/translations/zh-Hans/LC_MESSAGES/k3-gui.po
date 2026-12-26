@@ -898,3 +898,15 @@ msgstr "仅 GPU"
 
 msgid "CPU disables GPU acceleration. GPU requires a compatible device and never falls back to CPU. Changes apply to new jobs."
 msgstr "CPU 模式关闭 GPU 加速；GPU 模式要求兼容设备，不会回退到 CPU。更改对新任务生效。"
+
+msgid "Recording format"
+msgstr "录音格式"
+
+msgid "Compact · FLAC + Opus · ~5–9 MB/min"
+msgstr "节省空间 · FLAC + Opus · 约 5–9 MB/分钟"
+
+msgid "Lossless · FLAC 24-bit · ~13–23 MB/min"
+msgstr "无损品质 · FLAC 24-bit · 约 13–23 MB/分钟"
+
+msgid "Original · WAV 32-bit float · ~35–46 MB/min"
+msgstr "原始品质 · WAV 32-bit float · 约 35–46 MB/分钟"

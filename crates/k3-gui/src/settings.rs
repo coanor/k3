@@ -274,6 +274,8 @@ impl GuiLanguage {
 pub struct RecordingSettings {
     #[serde(default)]
     pub default_effect: VocalEffectPreset,
+    #[serde(default)]
+    pub format: k3_app::RecordingFormat,
     #[serde(default = "default_monitoring")]
     pub monitoring: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -288,6 +290,7 @@ impl Default for RecordingSettings {
     fn default() -> Self {
         Self {
             default_effect: VocalEffectPreset::default(),
+            format: k3_app::RecordingFormat::default(),
             monitoring: default_monitoring(),
             pipewire_stable: false,
             levels: k3_app::RecordingLevels::default(),

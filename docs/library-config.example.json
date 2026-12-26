@@ -23,7 +23,8 @@
     "preserve_backing_vocals": true
   },
   "recording": {
-    "default_effect": "clean"
+    "default_effect": "clean",
+    "format": "compact"
   },
   "lyrics": {
     "auto_download": true,
