@@ -769,10 +769,11 @@ fn lyric_countdown_dots_are_rendered_above_the_upcoming_line() {
             at_seconds: 5.0,
         },
     ])));
-    ui.set_active_lyric(1);
+    ui.set_active_lyric(0);
     ui.show().expect("test UI should show");
     let without_countdown = render_pixels(&window, None);
 
+    ui.set_lyric_countdown_index(1);
     ui.set_lyric_countdown_dots(3);
     window.request_redraw();
     let with_countdown = render_pixels(&window, Some(&without_countdown));

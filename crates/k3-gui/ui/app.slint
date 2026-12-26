@@ -176,9 +176,8 @@ export component K3Window inherits Window {
     in property <bool> accompaniment-available: false;
     in property <bool> vocals-available: false;
     in property <bool> take-available: false;
-    in-out property <int> lyric-lead-seconds;
-    callback save-lyric-lead(int);
     in property <int> active-lyric: -1;
+    in property <int> lyric-countdown-index: -1;
     in property <int> lyric-countdown-dots: 0;
     in-out property <RecordingState> recording-state: RecordingState.idle;
     in-out property <int> effect-index: 0;
@@ -1020,11 +1019,12 @@ export component K3Window inherits Window {
                                 width: lyrics-list.visible-width;
                                 alignment: start;
                                 for lyric[index] in root.lyrics: lyric-row := Rectangle {
-                                    property <bool> current: index == root.active-lyric;
-                                    property <bool> played: index < root.active-lyric;
-                                    property <bool> countdown: self.current && root.lyric-countdown-dots > 0;
+                                    property <int> cue-index: max(0, root.active-lyric);
+                                    property <bool> current: index == self.cue-index;
+                                    property <bool> played: index < self.cue-index;
+                                    property <bool> countdown: index == root.lyric-countdown-index && root.lyric-countdown-dots > 0;
 
-                                    property <bool> following-current: root.follow-lyrics && self.current && lyrics-list.visible-height > 0px;
+                                    property <bool> following-current: root.follow-lyrics && index == root.active-lyric && lyrics-list.visible-height > 0px;
                                     property <length> follow-offset: {
                                         if (!self.following-current) { return 0px; }
                                         let anchor = max(0px, (lyrics-list.visible-height - self.height - lyrics-list.minimum-row-height) / 2);
@@ -1094,9 +1094,9 @@ export component K3Window inherits Window {
                                     }
                                     Text {
                                         x: 18px;
-                                        y: lyric-row.current ? 8px : 0px;
+                                        y: lyric-row.countdown ? 8px : 0px;
                                         width: lyric-measure.width;
-                                        height: parent.height - (lyric-row.current ? 8px : 0px);
+                                        height: parent.height - (lyric-row.countdown ? 8px : 0px);
                                         text: lyric.text;
                                         color: lyric-row.current ? Tokens.lyric-current : lyric-row.played ? Tokens.lyric-played : Tokens.lyric-upcoming;
                                         font-size: lyric-row.current ? lyric-measure.font-size : 16px;
@@ -2226,29 +2226,13 @@ export component K3Window inherits Window {
                     accessible-label: Strings.separation-device;
                     selected => { root.select-separation-device(settings-device.current-index); }
                 }
-                HorizontalLayout {
-                    spacing: 16px;
-                    SectionLabel { text: Strings.settings-language; horizontal-stretch: 1; }
-                    SectionLabel { text: Strings.lyric-lead; width: 210px; }
-                }
-                HorizontalLayout {
-                    spacing: 16px;
+                SectionLabel { text: Strings.settings-language; }
+                settings-language := ComboBox {
                     height: 36px;
-                    settings-language := ComboBox {
-                        horizontal-stretch: 1;
-                        model: ["简体中文", "English", "繁體中文"];
-                        current-index <=> root.language-index;
-                        accessible-label: Strings.settings-language;
-                        selected => { root.select-language(settings-language.current-index); }
-                    }
-                    SpinBox {
-                        width: 210px;
-                        minimum: 0;
-                        maximum: 30;
-                        value <=> root.lyric-lead-seconds;
-                        accessible-label: Strings.lyric-lead;
-                        edited(seconds) => { root.save-lyric-lead(seconds); }
-                    }
+                    model: ["简体中文", "English", "繁體中文"];
+                    current-index <=> root.language-index;
+                    accessible-label: Strings.settings-language;
+                    selected => { root.select-language(settings-language.current-index); }
                 }
                 Rectangle { vertical-stretch: 1; }
                 Text {

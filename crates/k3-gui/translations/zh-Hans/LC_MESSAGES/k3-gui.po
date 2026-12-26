@@ -1006,6 +1006,3 @@ msgstr "重新分离…"
 
 msgid "Replace the separated tracks using the saved source audio and current settings. Lyrics and takes are kept."
 msgstr "用项目原曲重新分离并替换分轨，保留歌词和录音。"
-
-msgid "LYRIC PREVIEW (SECONDS)"
-msgstr "歌词提前高亮（秒）"

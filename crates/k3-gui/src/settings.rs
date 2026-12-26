@@ -88,8 +88,6 @@ pub struct GuiSettings {
     pub projects_root: Option<PathBuf>,
     #[serde(default)]
     pub project_order: k3_app::ProjectOrder,
-    #[serde(default = "default_lyric_lead_seconds")]
-    pub lyric_lead_seconds: u8,
     pub volume: f32,
     #[serde(default)]
     pub recording: RecordingSettings,
@@ -105,17 +103,12 @@ pub struct GuiSettings {
     pub last_project_id: Option<String>,
 }
 
-const fn default_lyric_lead_seconds() -> u8 {
-    6
-}
-
 impl Default for GuiSettings {
     fn default() -> Self {
         Self {
             schema_version: SETTINGS_SCHEMA_VERSION,
             projects_root: None,
             project_order: k3_app::ProjectOrder::default(),
-            lyric_lead_seconds: default_lyric_lead_seconds(),
             volume: 1.0,
             recording: RecordingSettings::default(),
             separation_profile: GuiSeparationProfile::default(),

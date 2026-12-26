@@ -190,12 +190,6 @@ For synchronized lyrics, click **Find lyrics**, search by song title or artist, 
 result, then click **Use this version**. Search needs internet access. Existing lyrics stay
 unchanged until you save a result. You can cancel without replacing them.
 
-In **Settings → Lyric preview (seconds)**, choose how early to highlight the next line.
-The default is 6 seconds. Dots count down over the last 3 seconds of the preview.
-Shorter previews start with the remaining time. Lines less than a second apart
-switch at their timestamps without a countdown. Set the preview to 0 to highlight
-each line only when it starts.
-
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.

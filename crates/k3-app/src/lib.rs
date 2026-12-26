@@ -96,62 +96,28 @@ pub fn lyric_window(
     }
 }
 
-/// The row to emphasize and the number of dots above it (zero outside the countdown).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LyricCue {
-    pub index: usize,
-    pub countdown_seconds: u8,
-}
-
-/// Preview the next words independently of the actual LRC and seek timestamps.
-/// Only the next line is eligible, even when several starts fall within the lead.
-#[must_use]
-pub fn lyric_cue(
-    timeline: &LyricsTimeline,
-    position: Duration,
-    lead: Duration,
-) -> Option<LyricCue> {
-    let lines = timeline.lines();
-    let split = lines.partition_point(|line| line.at <= position);
-    // Blank markers can clear a line, but never start or interrupt a countdown.
-    let previous = lines[..split]
-        .iter()
-        .rposition(|line| !line.text.trim().is_empty());
-    let next = lines[split..]
-        .iter()
-        .position(|line| !line.text.trim().is_empty())
-        .map(|offset| split + offset);
-    if let Some(index) = next {
-        let remaining = lines[index].at.saturating_sub(position);
-        let interval_start = previous.map_or(Duration::ZERO, |i| lines[i].at);
-        let rapid = lines[index].at.saturating_sub(interval_start) < Duration::from_secs(1);
-        if remaining <= lead && !rapid {
-            let countdown_seconds = if remaining <= Duration::from_secs(3) {
-                u8::try_from(remaining.as_nanos().div_ceil(1_000_000_000)).ok()?
-            } else {
-                0
-            };
-            return Some(LyricCue {
-                index,
-                countdown_seconds,
-            });
-        }
-    }
-    previous.filter(|i| i + 1 == split).map(|index| LyricCue {
-        index,
-        countdown_seconds: 0,
-    })
-}
-
 /// Returns a visual countdown during the final three seconds before the next lyric.
 ///
 /// Intervals shorter than one second are ignored so rapid lyrics do not flicker continuously.
 #[must_use]
 pub fn lyric_countdown(timeline: &LyricsTimeline, position: Duration) -> Option<LyricCountdown> {
-    let cue = lyric_cue(timeline, position, Duration::from_secs(3))?;
-    (cue.countdown_seconds > 0).then_some(LyricCountdown {
-        index: cue.index,
-        seconds: cue.countdown_seconds,
+    let next = timeline.lines().partition_point(|line| line.at <= position);
+    let next_line = timeline.lines().get(next)?;
+    let interval_start = next
+        .checked_sub(1)
+        .map_or(Duration::ZERO, |index| timeline.lines()[index].at);
+    if next_line.at.saturating_sub(interval_start) < Duration::from_secs(1) {
+        return None;
+    }
+
+    let remaining = next_line.at.saturating_sub(position);
+    if remaining.is_zero() || remaining > Duration::from_secs(3) {
+        return None;
+    }
+    let seconds = remaining.as_nanos().div_ceil(1_000_000_000);
+    Some(LyricCountdown {
+        index: next,
+        seconds: u8::try_from(seconds).ok()?,
     })
 }
 
