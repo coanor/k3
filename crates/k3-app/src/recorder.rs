@@ -24,9 +24,15 @@ use crate::{
 };
 
 #[cfg(windows)]
-pub(crate) mod asio;
+mod asio;
+#[cfg(windows)]
+pub(crate) use asio::try_start as try_duplex;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::try_start as try_duplex;
 mod calibration;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod duplex_clock;
 mod timeline;
 pub use calibration::{Calibration, CalibrationError, calibrate_recording_route};
@@ -176,6 +182,7 @@ fn recording_timing(capture: Option<Instant>, start: Option<&PlaybackStart>) -> 
         device_correction_ms: Some(0),
         timeline_aligned: false,
         asio: None,
+        jack: None,
         acoustic_offset_ms: None,
     }
 }
@@ -267,6 +274,11 @@ enum InputStream {
     Asio {
         _stream: asio::Stream,
         timing: k3_core::AsioTiming,
+    },
+    #[cfg(target_os = "linux")]
+    Jack {
+        _stream: linux::Stream,
+        timing: k3_core::DuplexTiming,
     },
 }
 
@@ -546,10 +558,12 @@ impl AudioRecorder {
                 thread::sleep(Duration::from_millis(1));
             }
         }
-        let asio = match &self.stream {
-            InputStream::Cpal { .. } => None,
+        let (asio, jack) = match &self.stream {
+            InputStream::Cpal { .. } => (None, None),
             #[cfg(windows)]
-            InputStream::Asio { timing, .. } => Some(*timing),
+            InputStream::Asio { timing, .. } => (Some(*timing), None),
+            #[cfg(target_os = "linux")]
+            InputStream::Jack { timing, .. } => (None, Some(*timing)),
         };
         drop(self.stream);
         if let Some(control) = &self.monitor_control {
@@ -578,21 +592,20 @@ impl AudioRecorder {
             stream_error.as_deref(),
         ) {
             (true, Some(error)) => Some(format!("audio buffers were dropped; {error}")),
-            (true, None) => {
-                Some("audio buffers were dropped because disk writing fell behind".into())
-            }
+            (true, None) => Some("audio buffers were dropped during recording".into()),
             (false, Some(error)) => Some(error.to_owned()),
             (false, None) => None,
         };
         let mut timing =
             recording_timing(self.first_capture.median(), self.playback_start.as_deref());
         timing.asio = asio;
+        timing.jack = jack;
         timing.device_correction_ms = Some(self.correction_ms);
         if let Some(path) = destination {
             let zero = self
                 .playback_start
                 .as_deref()
-                .and_then(timeline::start_time)
+                .and_then(|s| timeline::start_time(s, asio.is_some() || jack.is_some()))
                 .ok_or("recording has no playback start time")?;
             duration = timeline::place(&self.destination, path, &log, zero, &self.changes, stop)?;
             timing.timeline_aligned = true;

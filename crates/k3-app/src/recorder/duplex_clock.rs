@@ -1,4 +1,4 @@
-//! The input and output halves of a single ASIO buffer switch have a common
+//! The input and output halves of a single duplex callback have a common
 //! frame index. Callback scheduling jitter must not change their separation.
 use super::frame_duration;
 use std::time::Instant;
@@ -9,7 +9,7 @@ pub(super) struct DuplexClock {
     output: u64,
     origin: Option<Instant>,
     next: u64,
-    previous: Option<u64>,
+    previous: Option<(u64, u64)>,
 }
 
 impl DuplexClock {
@@ -31,9 +31,11 @@ impl DuplexClock {
         frames: u64,
     ) -> (Instant, Instant, u64) {
         let origin = *self.origin.get_or_insert(now);
-        let missed = position.zip(self.previous).map_or(0, |(at, last)| {
-            at.saturating_sub(last).saturating_sub(frames)
-        });
+        let missed = position
+            .zip(self.previous)
+            .map_or(0, |(at, (last, previous_frames))| {
+                at.saturating_sub(last).saturating_sub(previous_frames)
+            });
         // A reset or a nonsensical driver counter must not create an
         // unbounded recording. The stream owner handles reset notifications.
         let missed = if missed <= u64::from(self.rate) {
@@ -41,7 +43,7 @@ impl DuplexClock {
         } else {
             0
         };
-        self.previous = position;
+        self.previous = position.map(|at| (at, frames));
         let current = self.next + missed;
         self.next = current + frames;
         let at = origin + frame_duration(current, self.rate);
@@ -83,6 +85,17 @@ mod tests {
         assert_eq!(b.duration_since(a), Duration::from_millis(12));
         let (c, _, _) = clock.switch(now, None, 192);
         assert_eq!(c.duration_since(b), Duration::from_millis(4));
+    }
+
+    #[test]
+    fn a_new_graph_quantum_does_not_look_like_dropped_audio() {
+        let mut clock = DuplexClock::new(48_000, 80, 240);
+        let now = Instant::now();
+        let (first, _, _) = clock.switch(now, Some(0), 512);
+        let (second, _, missed) = clock.switch(now, Some(512), 128);
+        assert_eq!(missed, 0);
+        assert_eq!(second.duration_since(first), frame_duration(512, 48_000));
+        assert_eq!(clock.switch(now, Some(640), 256).2, 0);
     }
 
     #[test]

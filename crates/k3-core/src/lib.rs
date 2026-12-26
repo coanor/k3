@@ -7,7 +7,7 @@ mod separation;
 
 pub use lyrics::{LyricsLine, LyricsTimeline};
 pub use project::{
-    AsioTiming, BackingVocalModelProvenance, CheckpointSha256, CreateProject,
+    AsioTiming, BackingVocalModelProvenance, CheckpointSha256, CreateProject, DuplexTiming,
     FileProjectRepository, KEY_SHIFT_RANGE, ModelProvenance, Project, ProjectError,
     ProjectMutation, ProjectPath, ProjectRepository, ProjectRevision, RecordingTiming,
     SeparationManifest, SeparationProfile, SeparationState, Take, TakeDeletion, VocalEffectPreset,

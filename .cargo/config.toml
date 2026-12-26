@@ -1,0 +1,8 @@
+# jack-sys 0.7 uses pre-generated bindings and loads libjack.so.0 at runtime.
+# Its build script still requests a link-time JACK library through pkg-config.
+# Cargo's links override keeps JACK optional on both supported Linux targets.
+[target.x86_64-unknown-linux-gnu.jack]
+rustc-link-lib = []
+
+[target.aarch64-unknown-linux-gnu.jack]
+rustc-link-lib = []

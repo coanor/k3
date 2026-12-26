@@ -44,6 +44,40 @@ sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x1
 When installation finishes, open **`k3-gui.exe`** on Windows or **`k3-gui`** on Linux
 from your chosen installation folder. Keep the whole folder together.
 
+<a id="linux-audio"></a>
+
+### Linux audio setup
+
+The duplex preview can play the backing and capture the microphone through
+one JACK client. The v0.1.7 release linked above uses ALSA only. You can
+keep using ALSA without installing JACK. If you already run a JACK server,
+K3 can use it directly.
+
+On a **PipeWire** desktop, `pipewire-jack` provides the JACK client library
+and `pipewire-alsa` routes ordinary ALSA playback and fallback recording
+through PipeWire. Close K3 before installing the adapters.
+
+**Arch Linux** users can install both packages and then start K3 normally.
+
+```bash
+sudo pacman -S --needed pipewire-jack pipewire-alsa
+```
+
+On **Ubuntu 24.04**, install both packages and run the second command from
+the K3 directory. The [pw-jack launcher](https://docs.pipewire.org/page_man_pw-jack_1.html)
+selects PipeWire's JACK library for this process.
+
+```bash
+sudo apt install pipewire-jack pipewire-alsa
+pw-jack ./k3-gui
+```
+
+With WirePlumber, run `wpctl status` to check the microphone and stereo output.
+Start a recording and look for **JACK** and the expected input name in the
+recording status. If the wrong input appears, stop and check the device order.
+To compare with ALSA, close K3 and run `K3_AUDIO_BACKEND=alsa ./k3-gui`
+from the K3 directory. This setting lasts for one launch.
+
 ### Upgrade an existing installation
 
 Close K3, then paste one command to upgrade an **online installation** to the latest
@@ -132,8 +166,7 @@ unchanged until you save a result. You can cancel without replacing them.
 
 ## 5. Record yourself
 
-1. Connect headphones and a microphone. Select your input/output devices in your operating system;
-   K3 uses the default devices.
+1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
 2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
@@ -153,6 +186,15 @@ the device timestamps and frame counts to trim pre-roll and fill missing frames
 with silence. When device timing is unavailable, K3 estimates timing from playback
 commands and incoming packets. Speech, noise and missed verses never shift the song.
 Earlier takes keep their saved timing.
+
+In the [Linux duplex preview](#linux-audio), K3 tries the first physical
+input and output devices listed by JACK. It uses one or two microphone
+channels, skips playback monitors and requires stereo output. If the JACK
+stream cannot start, K3 falls back to ALSA.
+
+For each JACK take, K3 reads the sample rate, buffer size and port latencies.
+It aligns the dry track to the backing on the shared clock. A manual project
+offset still applies. Saved ALSA calibration only affects ALSA recordings.
 
 On Windows, K3 tries **Focusrite USB ASIO** when both default audio devices
 use Focusrite USB and the driver exposes two inputs and two outputs. Look

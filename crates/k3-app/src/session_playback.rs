@@ -95,7 +95,7 @@ impl PlaybackEngine<RodioBackend> {
         destination: &Path,
         monitoring: bool,
     ) -> Result<crate::AudioRecorder, Box<dyn Error>> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(kind) = self.snapshot.track
             && let Some(path) = self
                 .project
@@ -108,7 +108,7 @@ impl PlaybackEngine<RodioBackend> {
             } else {
                 self.snapshot.key_shift_semitones
             };
-            if let Some((player, recorder)) = crate::recorder::asio::try_start(
+            if let Some((player, recorder)) = crate::recorder::try_duplex(
                 destination,
                 path,
                 shift,

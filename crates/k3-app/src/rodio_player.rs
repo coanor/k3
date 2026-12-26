@@ -68,7 +68,7 @@ pub(crate) struct OutputClock {
 }
 
 impl OutputClock {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn set_frame(&self, at: Instant) {
         let ns =
             u64::try_from(at.saturating_duration_since(self.origin).as_nanos()).unwrap_or(u64::MAX);
@@ -121,9 +121,9 @@ impl OutputClock {
 }
 
 enum RenderStream {
-    // The recorder owns the ASIO stream so it closes immediately on stop.
-    #[cfg(windows)]
-    Asio,
+    // The recorder owns the duplex stream so it closes immediately on stop.
+    #[cfg(any(windows, target_os = "linux"))]
+    Duplex,
     Cpal {
         _stream: cpal::Stream,
     },
@@ -251,14 +251,14 @@ impl Output {
 }
 
 impl AudioPlayer {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn duplex(rate: u32) -> Option<(Self, rodio::mixer::MixerSource, Arc<OutputClock>)> {
         let (mixer, samples) = mixer(ChannelCount::new(2)?, SampleRate::new(rate)?);
         let player = Player::connect_new(&mixer);
         player.pause();
         let clock = Arc::new(OutputClock::new());
         let device = Output::Timed {
-            _stream: RenderStream::Asio,
+            _stream: RenderStream::Duplex,
             mixer,
             clock: Arc::clone(&clock),
             endpoint: None,
@@ -287,13 +287,13 @@ impl AudioPlayer {
             .append(clock.mark_source(silence, Arc::clone(&self.start)));
     }
 
-    #[cfg_attr(not(windows), allow(clippy::unused_self))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(clippy::unused_self))]
     pub(crate) fn is_duplex(&self) -> bool {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if matches!(
             self.device,
             Output::Timed {
-                _stream: RenderStream::Asio,
+                _stream: RenderStream::Duplex,
                 ..
             }
         ) {

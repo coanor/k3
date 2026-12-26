@@ -30,6 +30,15 @@ On Ubuntu 24.04, install the runtime libraries first:
 sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri
 ```
 
+**Arch Linux with PipeWire.** For the [duplex recording preview](docs/user-manual.md#linux-audio),
+install the JACK and ALSA adapters on a desktop already running PipeWire.
+
+```bash
+sudo pacman -S --needed pipewire-jack pipewire-alsa
+```
+
+The v0.1.7 release below uses ALSA and does not include the JACK recording feature.
+
 ### One-line installation: v0.1.7
 
 Copy the one-line command for your system to start installation. You do not need to sign in
@@ -167,6 +176,10 @@ The repository pins Rust 1.99.0 and its matching Clippy and rustfmt in `rust-too
 Local development and GitHub Actions use the same version. With rustup, running these
 commands in the repository automatically selects and installs the toolchain. When upgrading
 the compiler, update that file and pass all checks.
+
+On Linux, install the ALSA and Fontconfig development files and `pkg-config`.
+The x86-64 and ARM64 GNU/Linux builds load `libjack.so.0` at recording time, so
+the JACK development package is optional.
 
 ```bash
 rustup show active-toolchain

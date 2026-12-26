@@ -287,15 +287,17 @@ impl VocalEffectPreset {
     }
 }
 
-/// Driver values used to place the original ASIO input on the backing timeline.
+/// Driver values used to place the original duplex input on the backing timeline.
 /// These are diagnostic values only. Mixing must not apply them a second time.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct AsioTiming {
+pub struct DuplexTiming {
     pub sample_rate: u32,
     pub buffer_frames: u32,
     pub input_latency_frames: u64,
     pub output_latency_frames: u64,
 }
+
+pub type AsioTiming = DuplexTiming;
 
 /// Signed offsets on the recording timeline, in milliseconds.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -312,6 +314,8 @@ pub struct RecordingTiming {
     pub timeline_aligned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asio: Option<AsioTiming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jack: Option<DuplexTiming>,
 }
 
 impl RecordingTiming {

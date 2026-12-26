@@ -41,9 +41,13 @@ Linux GUI 还需要 Wayland/X11 会话、支持 OpenGL ES 2.0 的驱动和键盘
 Ubuntu 24.04 可用以下命令补齐系统库（分离所需 Python 依赖和模型已在包内）：
 
 ```bash
-sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libgl1-mesa-dri
+sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri
 ./k3-gui
 ```
+
+离线包不含系统音频服务。若要在使用 PipeWire 的桌面上试用 Linux 双向录音，
+请在断网前准备好 `pipewire-jack` 和 `pipewire-alsa`。仅用 ALSA 录音时可跳过这一步。
+安装命令与验证方法见 [Linux 音频设置](user-manual.zh-Hans.md#linux-audio)。
 
 Windows 解压后双击 `k3-gui.exe` 启动 GUI。
 

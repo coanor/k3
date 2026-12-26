@@ -51,14 +51,16 @@ pub(super) struct Change {
     pub position: Option<Duration>,
 }
 
-pub(super) fn start_time(start: &PlaybackStart) -> Option<Instant> {
+pub(super) fn start_time(start: &PlaybackStart, duplex: bool) -> Option<Instant> {
     let command = start.command.get().copied()?;
+    // A duplex callback dates both input and output by graph frame number.
+    // Clamping an early frame to wall time would shift just the backing.
     Some(
         start
             .output
             .get()
             .copied()
-            .filter(|at| *at >= command)
+            .filter(|at| duplex || *at >= command)
             .unwrap_or(command),
     )
 }
@@ -281,11 +283,21 @@ mod tests {
     fn first_presented_frame_is_zero_even_when_the_song_starts_silent() {
         let start = PlaybackStart::default();
         let now = Instant::now();
-        assert!(start_time(&start).is_none());
+        assert!(start_time(&start, false).is_none());
         start.command.set(now).unwrap();
-        assert_eq!(start_time(&start), Some(now));
+        assert_eq!(start_time(&start, false), Some(now));
         start.output.set(now + ms(35)).unwrap();
-        assert_eq!(start_time(&start), Some(now + ms(35)));
+        assert_eq!(start_time(&start, false), Some(now + ms(35)));
+    }
+
+    #[test]
+    fn duplex_keeps_the_shared_frame_even_if_the_host_command_arrives_later() {
+        let start = PlaybackStart::default();
+        let now = Instant::now();
+        start.command.set(now + ms(4)).unwrap();
+        start.output.set(now).unwrap();
+        assert_eq!(start_time(&start, true), Some(now));
+        assert_eq!(start_time(&start, false), Some(now + ms(4)));
     }
 
     // Each packet is ten stereo frames. The right channel is empty, and

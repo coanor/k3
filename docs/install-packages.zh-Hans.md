@@ -144,6 +144,11 @@ Linux 还需要系统图形/音频库。Ubuntu 24.04 示例：
 sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri
 ```
 
+在使用 PipeWire 的桌面上试用 Linux 双向录音时，需另行准备音频适配包。
+`pipewire-jack` 提供 JACK 录音接口，`pipewire-alsa` 将 ALSA 播放接入 PipeWire。
+仅用 ALSA 时可跳过这两个包。Arch Linux 和 Ubuntu 24.04 的安装命令与输入设备检查方法见
+[Linux 音频设置](user-manual.zh-Hans.md#linux-audio)。
+
 无 X11 键盘库时安装器会提示；Wayland 和 CLI 可继续使用。播放/录音需要可用的音频设备，
 GUI 需要图形会话。M1/M2/M3/M4 及后续 ARM64 Apple Silicon 共用 macOS ARM64 程序。
 

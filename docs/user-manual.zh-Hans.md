@@ -42,6 +42,35 @@ sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x1
 安装完成后，在所选安装目录打开 Windows 的 **`k3-gui.exe`** 或 Linux 的 **`k3-gui`**。
 请保留整个安装目录，不要只移动其中的程序。
 
+<a id="linux-audio"></a>
+
+### Linux 音频设置
+
+双向录音预览版可以通过同一个 JACK 客户端播放伴奏和采集麦克风。上方链接的 v0.1.7 正式版
+仅使用 ALSA。如果继续用 ALSA 录音，无需安装 JACK。已有运行中的 JACK 服务时，K3 可直接连接。
+
+在使用 **PipeWire** 的桌面上，`pipewire-jack` 提供 JACK 客户端库，
+`pipewire-alsa` 让 PipeWire 接管 ALSA 的播放和录音。安装前请关闭 K3。
+
+**Arch Linux** 用户可安装以下两个包，然后照常启动 K3。
+
+```bash
+sudo pacman -S --needed pipewire-jack pipewire-alsa
+```
+
+在 **Ubuntu 24.04** 上安装这两个包后，请在 K3 安装目录下运行第二条命令。
+[pw-jack 启动器](https://docs.pipewire.org/page_man_pw-jack_1.html) 会为本次运行选择 PipeWire 的 JACK 库。
+
+```bash
+sudo apt install pipewire-jack pipewire-alsa
+pw-jack ./k3-gui
+```
+
+如果使用 WirePlumber，可运行 `wpctl status` 查看麦克风和立体声输出设备。
+开始录音后，确认录音状态中显示 **JACK** 和预期的输入设备名。若设备不对，请停止录音并检查设备顺序。
+要对比 ALSA 的效果，请关闭 K3，在安装目录下运行 `K3_AUDIO_BACKEND=alsa ./k3-gui`。
+此设置仅对本次启动生效。
+
 ### 升级已有安装
 
 关闭 K3，再粘贴下面的一行命令，将**在线安装版**升级到最新正式版。
@@ -118,7 +147,7 @@ curl --proto '=https' --proto-redir '=https' -fsSL https://github.com/coanor/k3/
 
 ## 5. 录制自己的演唱
 
-1. 接好耳机和麦克风，在操作系统中选好默认输入、输出设备；K3 使用系统默认设备。
+1. 接好耳机和麦克风，在系统音频设置中选好输入和输出设备。
 2. 打开已有伴奏的歌曲，在**效果（Effect）**中先选 Clean。
 3. 点击圆形**录音（Record）**按钮，伴奏会从头播放，同时录下麦克风声音。
 4. 录音时默认开启麦克风耳返。可在设置中使用 **麦克风耳返** 开关或按 **M** 修改并保存偏好。
@@ -135,6 +164,13 @@ curl --proto '=https' --proto-redir '=https' -fsSL https://github.com/coanor/k3/
 K3 先启动麦克风，再以伴奏播放的第一帧作为干声起点，即使前奏是静音也一样。
 K3 根据设备时间戳和采样帧数裁掉预录部分，在缺帧处补静音。设备未提供可用时间戳时，
 K3 会根据播放指令和音频包到达时间估算。独白、杂音或漏唱都不会改变时间轴。旧录音保留原来的对齐结果。
+
+[Linux 双向录音预览版](#linux-audio) 会尝试使用 JACK 列出的第一组物理输入和输出设备。
+K3 采集一到两个麦克风声道，跳过播放监听端口，输出需要两个声道。
+如果 JACK 音频流无法启动，K3 会回退到 ALSA。
+
+每次使用 JACK 录音时，K3 会读取采样率、缓冲区大小和端口延迟，按同一时钟对齐干声与伴奏。
+手动设置的项目偏移仍然生效。已保存的 ALSA 校准值仅用于 ALSA 录音。
 
 在 Windows 上，如果默认输入和输出都使用 Focusrite USB，且驱动提供两个输入和两个输出，
 K3 会优先尝试 **Focusrite USB ASIO**。录音状态中会显示实际使用的驱动名称。
