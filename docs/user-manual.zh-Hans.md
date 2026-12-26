@@ -13,18 +13,18 @@ GUI 支持 **Windows x64** 和 **Linux x64/ARM64**。
 macOS 和 Windows ARM64 目前仅提供 CLI/TUI，这些平台请参阅
 [项目 README](https://github.com/coanor/k3)。
 
-安装 [v0.1.7 正式版](https://github.com/coanor/k3/releases/tag/v0.1.7)：
+安装 [v0.1.8 正式版](https://github.com/coanor/k3/releases/tag/v0.1.8)：
 
 Windows：打开 PowerShell，粘贴并运行：
 
 ```powershell
-irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.7/get.ps1 | iex
+irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.8/get.ps1 | iex
 ```
 
 Linux：打开终端，粘贴并运行：
 
 ```bash
-curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.7/install.sh | bash -s -- --version v0.1.7
+curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.8/install.sh | bash -s -- --version v0.1.8
 ```
 
 选择**至少有 12 GiB 剩余空间（CUDA 需 24 GiB）**的磁盘，输入一个新目录或空目录，再输入 `y` 确认。
@@ -46,8 +46,8 @@ sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x1
 
 ### Linux 音频设置
 
-双向录音预览版可以通过同一个 JACK 客户端播放伴奏和采集麦克风。上方链接的 v0.1.7 正式版
-仅使用 ALSA。如果继续用 ALSA 录音，无需安装 JACK。已有运行中的 JACK 服务时，K3 可直接连接。
+K3 可以通过同一个 JACK 客户端播放伴奏和采集麦克风。
+如果继续用 ALSA 录音，无需安装 JACK。已有运行中的 JACK 服务时，K3 可直接连接。
 
 在使用 **PipeWire** 的桌面上，`pipewire-jack` 提供 JACK 客户端库，
 `pipewire-alsa` 让 PipeWire 接管 ALSA 的播放和录音。安装前请关闭 K3。
@@ -198,7 +198,7 @@ K3 先启动麦克风，再以伴奏播放的第一帧作为干声起点，即�
 K3 根据设备时间戳和采样帧数裁掉预录部分，在缺帧处补静音。设备未提供可用时间戳时，
 K3 会根据播放指令和音频包到达时间估算。独白、杂音或漏唱都不会改变时间轴。旧录音保留原来的对齐结果。
 
-[Linux 双向录音预览版](#linux-audio) 会尝试使用 JACK 列出的第一组物理输入和输出设备。
+[Linux 双向录音](#linux-audio) 会尝试使用 JACK 列出的第一组物理输入和输出设备。
 K3 采集一到两个麦克风声道，跳过播放监听端口，输出需要两个声道。
 如果 JACK 音频流无法启动，K3 会回退到 ALSA。
 

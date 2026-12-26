@@ -15,7 +15,7 @@ Python 或 uv。安装器会让你选择磁盘和目录，确认后下载当前�
 **2–10 GiB**，保留的依赖缓存还需额外空间；
 Windows ARM64 和 Intel macOS 的精简 CLI 安装需预留 **512 MiB**。
 
-**当前正式版本：[v0.1.7](https://github.com/coanor/k3/releases/tag/v0.1.7)。
+**当前正式版本：[v0.1.8](https://github.com/coanor/k3/releases/tag/v0.1.8)。
 请选择下面对应系统的一行在线安装命令。**
 
 系统要求：Linux 需 glibc ≥ 2.39（如 Ubuntu 24.04），macOS 需 14 或更高，Windows x64
@@ -25,30 +25,28 @@ Windows ARM64 和 Intel macOS 的精简 CLI 安装需预留 **512 MiB**。
 sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri
 ```
 
-**使用 PipeWire 的 Arch Linux** 用户如需试用[双向录音](docs/user-manual.zh-Hans.md#linux-audio)，
+**使用 PipeWire 的 Arch Linux** 用户如需使用[双向录音](docs/user-manual.zh-Hans.md#linux-audio)，
 可在已运行 PipeWire 的桌面上安装以下两个适配包。
 
 ```bash
 sudo pacman -S --needed pipewire-jack pipewire-alsa
 ```
 
-下方安装命令对应的 v0.1.7 正式版使用 ALSA，尚未包含 JACK 录音功能。
-
-### 一行安装：v0.1.7
+### 一行安装：v0.1.8
 
 复制对应系统的一行命令即可开始安装，无需登录 GitHub 或手动下载平台组件。
-下面的命令明确选择正式版 `v0.1.7`。
+下面的命令明确选择正式版 `v0.1.8`。
 
 Linux/macOS：
 
 ```bash
-curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.7/install.sh | bash -s -- --version v0.1.7
+curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.8/install.sh | bash -s -- --version v0.1.8
 ```
 
 Windows PowerShell：
 
 ```powershell
-irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.7/get.ps1 | iex
+irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.8/get.ps1 | iex
 ```
 
 脚本从终端读取选盘和确认输入。Windows 启动脚本自动校验安装入口的 SHA-256 并处理 UTF-8 编码；
@@ -62,7 +60,7 @@ irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.7/get.
 Linux/macOS：
 
 ```bash
-release_url='https://github.com/coanor/k3/releases/download/v0.1.7'
+release_url='https://github.com/coanor/k3/releases/download/v0.1.8'
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh" -o install.sh &&
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh.sha256" -o install.sh.sha256 &&
 if command -v sha256sum >/dev/null; then
@@ -70,7 +68,7 @@ if command -v sha256sum >/dev/null; then
 else
     shasum -a 256 --check install.sh.sha256
 fi &&
-bash ./install.sh --version v0.1.7
+bash ./install.sh --version v0.1.8
 ```
 
 Windows PowerShell：
@@ -78,14 +76,14 @@ Windows PowerShell：
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.7'
+    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.8'
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1" -OutFile .\install.ps1
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1.sha256" -OutFile .\install.ps1.sha256
     $expected = ((Get-Content .\install.ps1.sha256 -Raw).Trim() -split '\s+')[0]
     if ((Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
         throw 'Installer script SHA-256 verification failed'
     }
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.7
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.8
 }
 ```
 
@@ -108,7 +106,7 @@ Windows PowerShell：
 <details>
 <summary>可选：从 Actions 组件安装</summary>
 
-1. 登录 GitHub，打开[v0.1.7 发行版构建](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.7)，
+1. 登录 GitHub，打开[v0.1.8 发行版构建](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.8)，
    在页面底部 Artifacts 下载 **`online-support`** 和上表中与你的系统对应的一组组件。
    构建产物保留 14 天；若已过期，请从 [Actions](https://github.com/coanor/k3/actions/workflows/dist.yml)
    选择较新的成功六平台构建，并从同一次构建下载两组文件。

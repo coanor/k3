@@ -13,18 +13,18 @@ The GUI is available on **Windows x64** and **Linux x64/ARM64**.
 macOS and Windows ARM64 currently provide CLI/TUI only; see the
 [project README](https://github.com/coanor/k3) for those platforms.
 
-Install [v0.1.7](https://github.com/coanor/k3/releases/tag/v0.1.7):
+Install [v0.1.8](https://github.com/coanor/k3/releases/tag/v0.1.8):
 
 Windows — open PowerShell and paste:
 
 ```powershell
-irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.7/get.ps1 | iex
+irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.8/get.ps1 | iex
 ```
 
 Linux — open a terminal and paste:
 
 ```bash
-curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.7/install.sh | bash -s -- --version v0.1.7
+curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.8/install.sh | bash -s -- --version v0.1.8
 ```
 
 For a new installation, choose a disk with **at least 12 GiB free (24 GiB for CUDA)**, enter a new or empty installation folder,
@@ -48,10 +48,9 @@ from your chosen installation folder. Keep the whole folder together.
 
 ### Linux audio setup
 
-The duplex preview can play the backing and capture the microphone through
-one JACK client. The v0.1.7 release linked above uses ALSA only. You can
-keep using ALSA without installing JACK. If you already run a JACK server,
-K3 can use it directly.
+K3 can play the backing and capture the microphone through one JACK client.
+If you already run a JACK server, K3 can use it directly. You can also keep
+using ALSA without installing JACK.
 
 On a **PipeWire** desktop, `pipewire-jack` provides the JACK client library
 and `pipewire-alsa` routes ordinary ALSA playback and fallback recording
@@ -234,7 +233,7 @@ with silence. When device timing is unavailable, K3 estimates timing from playba
 commands and incoming packets. Speech, noise and missed verses never shift the song.
 Earlier takes keep their saved timing.
 
-In the [Linux duplex preview](#linux-audio), K3 tries the first physical
+For [duplex recording on Linux](#linux-audio), K3 tries the first physical
 input and output devices listed by JACK. It uses one or two microphone
 channels, skips playback monitors and requires stereo output. If the JACK
 stream cannot start, K3 falls back to ALSA.
