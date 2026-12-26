@@ -190,6 +190,12 @@ For synchronized lyrics, click **Find lyrics**, search by song title or artist, 
 result, then click **Use this version**. Search needs internet access. Existing lyrics stay
 unchanged until you save a result. You can cancel without replacing them.
 
+**Word timing only** is on by default each time you open **Find lyrics**. Turn it off
+to include line-timed versions (LRC) below word-timed results (YRC).
+A YRC line fills in as you sing, following the timing of
+each character or word. LRC keeps the whole line highlighted. Both formats keep
+the three-second countdown. Saving a YRC version keeps the original LRC file.
+
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.

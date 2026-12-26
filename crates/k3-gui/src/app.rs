@@ -511,15 +511,47 @@ fn install_callbacks(
     install_separation_callbacks(ui, data, playback, settings_writer);
 }
 
+// Reflow only the active line on a resize. Measured advances come from the
+// same Slint font as the two layers of each word.
+fn wrap_words(words: &ModelRc<TimedWord>, available: f32) -> ModelRc<ModelRc<TimedWord>> {
+    use slint::Model;
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut width = 0.0;
+    for word in words.iter() {
+        if !row.is_empty() && width + word.advance > available {
+            rows.push(ModelRc::new(VecModel::from(std::mem::take(&mut row))));
+            width = 0.0;
+        }
+        width += word.advance;
+        row.push(word);
+    }
+    if !row.is_empty() {
+        rows.push(ModelRc::new(VecModel::from(row)));
+    }
+    ModelRc::new(VecModel::from(rows))
+}
+
 fn install_lyrics_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
     recording: &Arc<Mutex<GuiRecordingController>>,
 ) {
+    ui.on_wrap_words(|words, available| wrap_words(&words, available));
     install_begin_lyrics_callback(ui, data, recording);
     install_close_lyrics_callback(ui, data);
     install_search_lyrics_callback(ui, data, recording);
     install_save_lyrics_callback(ui, data, recording);
+    let data = Arc::clone(data);
+    let ui = ui.as_weak();
+    ui.unwrap().on_filter_lyrics(move || {
+        if let Some(ui) = ui.upgrade()
+            && let Ok(data) = data.lock()
+            && ui.get_lyrics_panel_state() == LyricsPanelState::Results
+        {
+            show_lyrics_choices(&ui, &data.lyrics_choices);
+        }
+    });
 }
 
 fn install_begin_lyrics_callback(
@@ -548,6 +580,7 @@ fn install_begin_lyrics_callback(
             .upgrade()
             .map_or_else(String::new, |ui| ui.get_song_title().to_string());
         if let Some(ui) = ui.upgrade() {
+            ui.set_word_timed_only(true);
             ui.set_lyrics_query(fallback.clone().into());
             ui.set_lyrics_candidates(ModelRc::new(VecModel::default()));
             ui.set_selected_lyrics_candidate(-1);
@@ -662,20 +695,9 @@ fn apply_lyrics_search_result(
     }
     match result {
         Ok(LyricsSearch::Candidates(choices)) => {
-            let items = choices
-                .iter()
-                .map(|choice| LyricsCandidateItem {
-                    label: choice.label().into(),
-                    origin: choice.origin_label().into(),
-                    preview: choice.preview_lines(3).join("\n").into(),
-                })
-                .collect::<Vec<_>>();
-            let count = items.len();
             data.lyrics_choices = choices;
-            ui.set_lyrics_candidates(ModelRc::new(VecModel::from(items)));
-            ui.set_selected_lyrics_candidate(0);
             ui.set_lyrics_panel_state(LyricsPanelState::Results);
-            ui.set_lyrics_panel_message(format!("Found {count} synced lyric versions").into());
+            show_lyrics_choices(&ui, &data.lyrics_choices);
         }
         Ok(LyricsSearch::NotFound) => {
             ui.set_lyrics_panel_state(LyricsPanelState::Idle);
@@ -690,6 +712,25 @@ fn apply_lyrics_search_result(
             ui.set_lyrics_panel_message(format!("Lyrics search failed: {error}").into());
         }
     }
+}
+
+fn show_lyrics_choices(ui: &K3Window, choices: &[LyricsChoice]) {
+    let items = choices
+        .iter()
+        .enumerate()
+        .filter(|(_, choice)| !ui.get_word_timed_only() || choice.has_word_timing())
+        .map(|(index, choice)| LyricsCandidateItem {
+            choice_index: i32::try_from(index).unwrap_or(-1),
+            word_timed: choice.has_word_timing(),
+            label: choice.track_label().into(),
+            origin: choice.origin_label().into(),
+            preview: choice.preview_lines(3).join("\n").into(),
+        })
+        .collect::<Vec<_>>();
+    let count = items.len();
+    ui.set_lyrics_candidates(ModelRc::new(VecModel::from(items)));
+    ui.set_selected_lyrics_candidate(if count == 0 { -1 } else { 0 });
+    ui.set_lyrics_panel_message(format!("Found {count} synced lyric versions").into());
 }
 
 fn install_save_lyrics_callback(
@@ -3145,6 +3186,7 @@ fn apply_project_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
     ui.set_follow_lyrics(false);
     ui.set_lyrics(ModelRc::new(VecModel::from(lyrics)));
     ui.set_active_lyric(-1);
+    set_active_words(ui, snapshot, 0);
     ui.set_lyric_countdown_index(-1);
     ui.set_lyric_countdown_dots(0);
     ui.set_lyric_scroll_y(0.0);
@@ -3200,7 +3242,38 @@ fn apply_transport_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
             .unwrap_or(-1),
     );
     ui.set_lyric_countdown_dots(countdown.map_or(0, |countdown| i32::from(countdown.seconds)));
-    ui.set_active_lyric(active);
+    if active != ui.get_active_lyric() {
+        set_active_words(ui, snapshot, usize::try_from(active).unwrap_or_default());
+        ui.set_active_lyric(active);
+    }
+}
+
+// Before playback reaches the first line, the GUI already displays that line
+// at singing size. Keep its words unfilled during the initial countdown.
+fn set_active_words(ui: &K3Window, snapshot: &PlaybackSnapshot, index: usize) {
+    let Some(line) = snapshot
+        .lyrics
+        .as_ref()
+        .and_then(|lyrics| lyrics.lines().get(index))
+        .filter(|line| !line.words.is_empty())
+    else {
+        ui.set_active_words(ModelRc::default());
+        return;
+    };
+    let words = line
+        .words
+        .iter()
+        .map(|word| {
+            let text = SharedString::from(word.text.as_str());
+            TimedWord {
+                advance: ui.invoke_measure_word(text.clone()),
+                text,
+                start: word.at.as_secs_f32(),
+                length: word.duration.as_secs_f32(),
+            }
+        })
+        .collect::<Vec<_>>();
+    ui.set_active_words(ModelRc::new(VecModel::from(words)));
 }
 
 fn track_available(snapshot: &PlaybackSnapshot, kind: TrackKind) -> bool {

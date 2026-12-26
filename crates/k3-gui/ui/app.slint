@@ -56,7 +56,16 @@ export struct LyricItem {
     at-seconds: float,
 }
 
+export struct TimedWord {
+    text: string,
+    start: float,
+    length: float,
+    advance: length,
+}
+
 export struct LyricsCandidateItem {
+    choice-index: int,
+    word-timed: bool,
     label: string,
     origin: string,
     preview: string,
@@ -131,6 +140,22 @@ export component K3Window inherits Window {
     in-out property <bool> project-descending: false;
     in property <[LyricItem]> lyrics;
     in property <[LyricsCandidateItem]> lyrics-candidates;
+    in-out property <bool> word-timed-only;
+    callback filter-lyrics();
+    in property <[TimedWord]> active-words;
+    pure callback wrap-words([TimedWord], length) -> [[TimedWord]];
+
+    word-measure := Text {
+        visible: false;
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+    }
+
+    public function measure-word(value: string) -> length {
+        word-measure.text = value;
+        return word-measure.preferred-width;
+    }
     in-out property <string> projects-root;
     in-out property <string> search-query;
     in-out property <ViewMode> view-mode: ViewMode.setup;
@@ -1022,6 +1047,8 @@ export component K3Window inherits Window {
                                     property <int> cue-index: max(0, root.active-lyric);
                                     property <bool> current: index == self.cue-index;
                                     property <bool> played: index < self.cue-index;
+                                    property <bool> timed: self.current && root.active-words.length > 0;
+                                    property <[[TimedWord]]> word-rows: self.timed ? root.wrap-words(root.active-words, lyric-measure.width) : [];
                                     property <bool> countdown: index == root.lyric-countdown-index && root.lyric-countdown-dots > 0;
 
                                     property <bool> following-current: root.follow-lyrics && index == root.active-lyric && lyrics-list.visible-height > 0px;
@@ -1038,7 +1065,7 @@ export component K3Window inherits Window {
                                     init => { self.follow-current-lyric(); }
                                     changed following-current => { self.follow-current-lyric(); }
                                     changed follow-offset => { self.follow-current-lyric(); }
-                                    height: max(lyrics-list.minimum-row-height, lyric-measure.preferred-height + 18px);
+                                    height: max(lyrics-list.minimum-row-height, lyric-measure.preferred-height + 18px, self.word-rows.length * word-measure.preferred-height + 18px);
                                     background: transparent;
 
                                     Rectangle {
@@ -1087,12 +1114,13 @@ export component K3Window inherits Window {
                                         width: max(0px, parent.width - 36px);
                                         visible: false;
                                         text: lyric.text;
-                                        font-size: 28px;
-                                        font-weight: 700;
-                                        letter-spacing: 0.4px;
+                                        font-size: word-measure.font-size;
+                                        font-weight: word-measure.font-weight;
+                                        letter-spacing: word-measure.letter-spacing;
                                         wrap: word-wrap;
                                     }
                                     Text {
+                                        visible: !lyric-row.timed;
                                         x: 18px;
                                         y: lyric-row.countdown ? 8px : 0px;
                                         width: lyric-measure.width;
@@ -1106,6 +1134,40 @@ export component K3Window inherits Window {
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                         wrap: word-wrap;
+                                    }
+                                    if lyric-row.timed: VerticalLayout {
+                                        x: 18px;
+                                        y: lyric-row.countdown ? 8px : 0px;
+                                        width: lyric-measure.width;
+                                        height: parent.height - self.y;
+                                        alignment: center;
+                                        for row-words in lyric-row.word-rows: HorizontalLayout {
+                                            alignment: center;
+                                            for word in row-words: word-box := Rectangle {
+                                                width: word.advance;
+                                                height: base-word.preferred-height;
+                                                base-word := Text {
+                                                    text: word.text;
+                                                    color: Tokens.lyric-upcoming;
+                                                    font-size: lyric-measure.font-size;
+                                                    font-weight: lyric-measure.font-weight;
+                                                    letter-spacing: lyric-measure.letter-spacing;
+                                                }
+                                                Rectangle {
+                                                    clip: true;
+                                                    width: word-box.width * clamp((root.position-seconds - word.start) / max(0.001, word.length), 0, 1);
+                                                    animate width { duration: root.playback-state == PlaybackState.playing ? 65ms : 0ms; easing: linear; }
+                                                    Text {
+                                                        width: word-box.width;
+                                                        text: word.text;
+                                                        color: Tokens.lyric-current;
+                                                        font-size: base-word.font-size;
+                                                        font-weight: base-word.font-weight;
+                                                        letter-spacing: base-word.letter-spacing;
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                     TouchArea {
                                         clicked => {
@@ -2383,6 +2445,12 @@ export component K3Window inherits Window {
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
+                    word-filter := Switch {
+                        text: Strings.word-timed-only;
+                        checked <=> root.word-timed-only;
+                        enabled: root.lyrics-panel-state != LyricsPanelState.saving;
+                        toggled => { root.filter-lyrics(); }
+                    }
                     if root.lyrics-panel-message != "": ActionButton {
                         width: 64px;
                         height: 30px;
@@ -2400,7 +2468,7 @@ export component K3Window inherits Window {
                     border-color: Tokens.line;
 
                     if root.lyrics-candidates.length == 0: Text {
-                        text: root.lyrics-panel-state == LyricsPanelState.preparing ? Strings.preparing-lyrics : root.lyrics-panel-state == LyricsPanelState.searching ? Strings.searching-lyrics : Strings.no-lyrics-results;
+                        text: root.lyrics-panel-state == LyricsPanelState.preparing ? Strings.preparing-lyrics : root.lyrics-panel-state == LyricsPanelState.searching ? Strings.searching-lyrics : root.word-timed-only && root.lyrics-panel-state == LyricsPanelState.results ? Strings.no-word-timed : Strings.no-lyrics-results;
                         color: Tokens.faint;
                         font-size: 14px;
                         horizontal-alignment: center;
@@ -2425,7 +2493,7 @@ export component K3Window inherits Window {
                                     overflow: elide;
                                 }
                                 Text {
-                                    text: candidate.origin;
+                                    text: (candidate.word-timed ? Strings.word-timed : Strings.line-timed) + " · " + candidate.origin;
                                     color: Tokens.cue;
                                     font-size: 10px;
                                     overflow: elide;
@@ -2461,7 +2529,7 @@ export component K3Window inherits Window {
                         label: root.lyrics-panel-state == LyricsPanelState.saving ? Strings.saving : Strings.use-selected-lyrics;
                         primary: true;
                         enabled: root.selected-lyrics-candidate >= 0 && root.lyrics-panel-state == LyricsPanelState.results;
-                        clicked => { root.save-lyrics-candidate(root.selected-lyrics-candidate); }
+                        clicked => { root.save-lyrics-candidate(root.lyrics-candidates[root.selected-lyrics-candidate].choice-index); }
                     }
                 }
             }

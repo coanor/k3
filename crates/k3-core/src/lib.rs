@@ -5,7 +5,7 @@ mod project;
 mod recording;
 mod separation;
 
-pub use lyrics::{LyricsLine, LyricsTimeline};
+pub use lyrics::{LyricWord, LyricsLine, LyricsTimeline};
 pub use project::{
     AsioTiming, BackingVocalModelProvenance, CheckpointSha256, CreateProject, DuplexTiming,
     FileProjectRepository, KEY_SHIFT_RANGE, ModelProvenance, Project, ProjectError,

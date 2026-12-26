@@ -1006,3 +1006,15 @@ msgstr "重新分離…"
 
 msgid "Replace the separated tracks using the saved source audio and current settings. Lyrics and takes are kept."
 msgstr "用專案原曲重新分離並替換分軌，保留歌詞和錄音。"
+
+msgid "Word timing only"
+msgstr "僅顯示逐字歌詞"
+
+msgid "Word timing (YRC)"
+msgstr "逐字歌詞 (YRC)"
+
+msgid "Line timing (LRC)"
+msgstr "逐行歌詞 (LRC)"
+
+msgid "No word-timed lyrics found. Turn off the filter to see line-timed versions."
+msgstr "找不到逐字歌詞。關閉篩選可查看逐行版本。"
