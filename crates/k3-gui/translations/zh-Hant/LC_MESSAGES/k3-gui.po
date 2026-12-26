@@ -415,6 +415,15 @@ msgstr "100% 使用每次錄音自動計算的增益。新錄音自動生效。�
 msgid "Apply to selected take"
 msgstr "套用至所選錄音"
 
+msgid "PipeWire buffer (restart K3)"
+msgstr "PipeWire 緩衝區（重新啟動 K3 後生效）"
+
+msgid "Low latency · 128 frames"
+msgstr "低延遲 · 128 幀"
+
+msgid "Stable · 256 frames"
+msgstr "穩定 · 256 幀"
+
 msgid "Microphone monitoring"
 msgstr "麥克風耳返"
 

@@ -72,6 +72,17 @@ sudo apt install pipewire-jack pipewire-alsa
 pw-jack ./k3-gui
 ```
 
+K3 requests **Low latency · 128 frames** by default. If the audio crackles or
+cuts out, choose **Settings → PipeWire buffer → Stable · 256 frames**, then
+restart K3. The GUI remembers the selection. In the terminal, add
+`--stable-audio` to `k3 tui` for one session.
+
+The two requests use `128/48000` and `256/48000`. PipeWire chooses the actual
+rate and buffer size. Check the active driver in `pw-top` while recording.
+If you already set `PIPEWIRE_LATENCY`, `PIPEWIRE_QUANTUM` or `PIPEWIRE_RATE`,
+K3 leaves those settings in control. Remove any previous latency prefix from
+your launch command to try the GUI setting.
+
 With WirePlumber, run `wpctl status` to check the microphone and stereo output.
 Start a recording and look for **JACK** and the expected input name in the
 recording status. If the wrong input appears, stop and check the device order.

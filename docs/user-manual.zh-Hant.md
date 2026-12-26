@@ -66,6 +66,14 @@ sudo apt install pipewire-jack pipewire-alsa
 pw-jack ./k3-gui
 ```
 
+K3 預設要求**低延遲 · 128 幀**。若出現爆音或斷音，請在**設定 → PipeWire 緩衝區**中
+選擇**穩定 · 256 幀**，然後重新啟動 K3。圖形版會記住選擇。使用終端版時，
+在 `k3 tui` 指令中加入 `--stable-audio` 即可為本次執行啟用穩定模式。
+
+兩種模式分別要求 `128/48000` 和 `256/48000`。實際取樣率和緩衝區大小由 PipeWire 決定，
+可在錄音時執行 `pw-top` 查看驅動節點。若已設定 `PIPEWIRE_LATENCY`、`PIPEWIRE_QUANTUM`
+或 `PIPEWIRE_RATE`，K3 會優先使用這些環境變數。若要試用圖形版設定，請先移除啟動指令中原有的延遲參數。
+
 若使用 WirePlumber，可執行 `wpctl status` 查看麥克風和立體聲輸出裝置。
 開始錄音後，確認錄音狀態中顯示 **JACK** 和預期的輸入裝置名稱。若裝置不對，請停止錄音並檢查裝置順序。
 若要比較 ALSA 的效果，請關閉 K3，在安裝目錄下執行 `K3_AUDIO_BACKEND=alsa ./k3-gui`。

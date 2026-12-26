@@ -303,6 +303,8 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
     ui.set_volume(settings.volume);
     ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
+    ui.set_show_pipewire(cfg!(target_os = "linux"));
+    ui.set_pipewire_mode(i32::from(settings.recording.pipewire_stable));
     let levels = settings.recording.levels;
     ui.set_backing_level(i32::from(levels.backing.min(100)));
     ui.set_vocal_level(i32::from(levels.vocal.min(200)));
@@ -372,6 +374,19 @@ fn install_preference_callbacks(
         i18n::message(source.as_str(), language).into()
     });
     updates_gui::install(ui);
+    #[cfg(target_os = "linux")]
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_pipewire_mode(move |index| {
+            if let Ok(mut data) = data.lock() {
+                data.settings.recording.pipewire_stable = index == 1;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         let data = Arc::clone(data);

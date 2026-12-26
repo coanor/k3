@@ -15,6 +15,10 @@ mod audio_config;
 mod effects;
 mod lyrics_download;
 mod mix;
+#[cfg(target_os = "linux")]
+mod pipewire;
+#[cfg(target_os = "linux")]
+pub use pipewire::prepare_pipewire;
 mod playback;
 mod recorder;
 mod recording;

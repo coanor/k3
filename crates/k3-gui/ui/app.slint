@@ -148,6 +148,9 @@ export component K3Window inherits Window {
     in property <bool> take-busy: false;
     in property <string> take-effect-message;
     in-out property <bool> monitoring: true;
+    in property <bool> show-pipewire;
+    in-out property <int> pipewire-mode;
+    callback select-pipewire-mode(int);
     in-out property <int> backing-level: 100;
     in-out property <int> vocal-level: 100;
     in-out property <int> monitor-level: 100;
@@ -1800,7 +1803,7 @@ export component K3Window inherits Window {
 
             VerticalLayout {
                 padding: 24px;
-                spacing: 15px;
+                spacing: root.show-pipewire ? 10px : 15px;
                 HorizontalLayout {
                     height: 34px;
                     Text {
@@ -1870,6 +1873,24 @@ export component K3Window inherits Window {
                         checked <=> root.monitoring;
                         enabled: root.recording-state == RecordingState.idle || root.recording-state == RecordingState.recording;
                         toggled => { root.set-monitoring(monitoring-switch.checked); }
+                    }
+                }
+                if root.show-pipewire: HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Text {
+                        text: Strings.pipewire-buffer;
+                        color: Tokens.ink;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    buffer-mode := ComboBox {
+                        width: 240px;
+                        model: [Strings.pipewire-low, Strings.pipewire-stable];
+                        current-index <=> root.pipewire-mode;
+                        accessible-label: Strings.pipewire-buffer;
+                        selected => { root.select-pipewire-mode(buffer-mode.current-index); }
                     }
                 }
                 SectionLabel { text: Strings.settings-default-profile; }
