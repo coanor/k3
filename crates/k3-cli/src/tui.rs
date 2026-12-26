@@ -20,14 +20,14 @@ use crossterm::{
 };
 use k3_app::updates::{ReleaseStatus, start_release_check};
 use k3_app::{
-    AudioRecorder, LyricsChoice, LyricsProgress, LyricsSearch, PlaybackCommand, PlaybackStatus,
-    RecordingPaths, SessionPlayback, SessionTrackKind, TrackKind as ProjectTrackKind,
-    default_lyrics_query, find_lyrics_again, find_missing_lyrics, lyric_countdown, lyric_window,
-    render_and_save_take, render_recorded_take, save_lyrics_choice,
+    AudioRecorder, LoadedProject, LyricsChoice, LyricsProgress, LyricsSearch, PlaybackCommand,
+    PlaybackStatus, RecordingPaths, SessionPlayback, SessionTrackKind,
+    TrackKind as ProjectTrackKind, default_lyrics_query, find_lyrics_again, find_missing_lyrics,
+    lyric_countdown, lyric_window, render_and_save_take, save_lyrics_choice,
 };
 use k3_core::{
-    FileProjectRepository, KEY_SHIFT_RANGE, LyricsTimeline, Project, ProjectPath,
-    ProjectRepository, RecordingSession, RecordingState, Take, VocalEffectPreset,
+    FileProjectRepository, KEY_SHIFT_RANGE, LyricsTimeline, Project, ProjectRepository,
+    RecordingSession, RecordingState, VocalEffectPreset,
 };
 use ratatui::{
     Frame, Terminal,
@@ -332,15 +332,7 @@ fn handle_playback_key(playback: &mut SessionPlayback, key: KeyCode) -> bool {
 
 struct ActiveRecording {
     recorder: AudioRecorder,
-    id: String,
-    dry_relative_path: String,
-    dry_temporary_path: PathBuf,
-    dry_final_path: PathBuf,
-    mix_relative_path: String,
-    mix_temporary_path: PathBuf,
-    mix_final_path: PathBuf,
-    backing_path: PathBuf,
-    backing_key_shift_semitones: i8,
+    paths: RecordingPaths,
 }
 
 struct LyricsPicker {
@@ -412,6 +404,7 @@ struct App {
     effect_selecting: bool,
     pending_take_delete: Option<String>,
     default_effect: VocalEffectPreset,
+    format: k3_app::RecordingFormat,
     lyrics: Option<LyricsTimeline>,
     lyrics_origin: Option<String>,
     lyrics_picker: Option<LyricsPicker>,
@@ -440,6 +433,7 @@ impl App {
             effect_selecting: false,
             pending_take_delete: None,
             default_effect,
+            format: k3_app::RecordingFormat::default(),
             lyrics,
             lyrics_origin: None,
             lyrics_picker: None,
@@ -958,6 +952,9 @@ impl App {
     }
 
     fn arm(&mut self) {
+        if self.playback.selected_track() == SessionTrackKind::Take {
+            self.playback.switch_track(SessionTrackKind::Accompaniment);
+        }
         let result = self
             .session
             .arm()
@@ -982,21 +979,17 @@ impl App {
     }
 
     fn start_recording(&mut self) {
-        let paths = match RecordingPaths::new(self.session.project()) {
+        let paths = match RecordingPaths::with_format(self.session.project(), self.format) {
             Ok(paths) => paths,
             Err(error) => {
                 self.recording_message = Some(error.to_string());
                 return;
             }
         };
-        let backing_path = match self.playback.accompaniment_path() {
-            Ok(path) => path,
-            Err(error) => {
-                self.recording_message = Some(error.to_string());
-                return;
-            }
-        };
-        let backing_key_shift_semitones = self.session.project().key_shift_semitones();
+        if let Err(error) = self.playback.accompaniment_path() {
+            self.recording_message = Some(error.to_string());
+            return;
+        }
         let recorder = match self
             .playback
             .begin_capture(&paths.dry_temporary_path, self.monitoring_enabled)
@@ -1022,18 +1015,7 @@ impl App {
             self.recording_message = Some(error.to_string());
             return;
         }
-        self.active_recording = Some(ActiveRecording {
-            recorder,
-            id: paths.id,
-            dry_relative_path: paths.dry_relative_path,
-            dry_temporary_path: paths.dry_temporary_path,
-            dry_final_path: paths.dry_final_path,
-            mix_relative_path: paths.mix_relative_path,
-            mix_temporary_path: paths.mix_temporary_path,
-            mix_final_path: paths.mix_final_path,
-            backing_path,
-            backing_key_shift_semitones,
-        });
+        self.active_recording = Some(ActiveRecording { recorder, paths });
         let monitoring = if self.monitoring_enabled {
             "on · use headphones"
         } else {
@@ -1050,7 +1032,12 @@ impl App {
             let _ = self.session.abort();
             return false;
         };
-        let result = active.recorder.stop_on_timeline(&active.dry_final_path);
+        let result = active
+            .recorder
+            .stop_on_timeline(&active.paths.dry_final_path);
+        if self.playback.snapshot().status == PlaybackStatus::Playing {
+            self.playback.execute(PlaybackCommand::Toggle);
+        }
         self.playback.end_capture();
         let summary = match result {
             Ok(summary) => summary,
@@ -1058,53 +1045,26 @@ impl App {
                 let _ = self.session.abort();
                 self.recording_message = Some(format!(
                     "cannot finalize recording: {error}; temporary audio path: {}",
-                    active.dry_temporary_path.display()
+                    active.paths.dry_temporary_path.display()
                 ));
                 return false;
             }
         };
-        let dry_project_path = match ProjectPath::new(active.dry_relative_path) {
-            Ok(path) => path,
+        let (take, mix_warning) = match active.paths.complete(
+            self.session.project(),
+            &summary,
+            self.lyrics.as_ref(),
+            self.default_effect,
+            100,
+        ) {
+            Ok(result) => result,
             Err(error) => {
                 let _ = self.session.abort();
                 self.recording_message = Some(error.to_string());
                 return false;
             }
         };
-        let mut take = Take::new(active.id, dry_project_path)
-            .with_effect_preset(self.default_effect)
-            .with_vocal_level(100);
-        let mix_result = render_recorded_take(
-            &active.backing_path,
-            &active.dry_final_path,
-            &active.mix_temporary_path,
-            self.session.project().latency_compensation_ms(),
-            active.backing_key_shift_semitones,
-            &take,
-            &summary.timing,
-        )
-        .and_then(|()| {
-            fs::rename(&active.mix_temporary_path, &active.mix_final_path).map_err(Into::into)
-        });
-        let mix_warning = match mix_result {
-            Ok(()) => match ProjectPath::new(active.mix_relative_path) {
-                Ok(path) => {
-                    take = take
-                        .with_mix_audio_at_key(path, self.session.project().key_shift_semitones());
-                    None
-                }
-                Err(error) => Some(error.to_string()),
-            },
-            Err(error) => {
-                let _ = fs::remove_file(&active.mix_temporary_path);
-                Some(format!("cannot render mix preview: {error}"))
-            }
-        };
-        let mix_saved = mix_warning.is_none();
-        let take = take.with_recording_timing(
-            summary.timing,
-            self.session.project().latency_compensation_ms(),
-        );
+        let mix_saved = take.mix_audio().is_some();
         if let Err(error) = self.session.stop(take) {
             self.recording_message = Some(error.to_string());
             return false;
@@ -1133,7 +1093,18 @@ impl App {
             summary.device,
             warning
         ));
-        self.save_project()
+        if !self.save_project() {
+            return false;
+        }
+        let project = self.session.project();
+        let loaded = LoadedProject::from_project_with_lyrics(project)
+            .unwrap_or_else(|_| LoadedProject::from_project(project));
+        self.playback.execute(PlaybackCommand::LoadTakeAt {
+            project: loaded,
+            position: Duration::ZERO,
+            should_play: false,
+        });
+        true
     }
 
     fn save_project(&mut self) -> bool {
@@ -1221,14 +1192,16 @@ pub fn open_library(config: LibraryConfig) -> Result<(), Box<dyn Error>> {
 fn open_library_project(config: &LibraryConfig, path: &Path) -> Result<App, Box<dyn Error>> {
     let repository = FileProjectRepository;
     let project = repository.open(path)?;
-    app_for_project(
+    let mut app = app_for_project(
         project,
         None,
         config.recording.default_effect,
         config.lyrics.auto_download,
         config.lyrics.netease_fallback,
         &mut |_| {},
-    )
+    )?;
+    app.format = config.recording.format;
+    Ok(app)
 }
 
 fn app_for_project(

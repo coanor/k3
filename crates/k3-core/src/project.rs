@@ -363,6 +363,8 @@ pub struct Take {
     // Absent on legacy takes, which used a fixed vocal gain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vocal_level_percent: Option<u16>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    keep_backing_outro: bool,
 }
 
 impl Take {
@@ -377,6 +379,7 @@ impl Take {
             recording_timing: None,
             rendered_latency_ms: None,
             vocal_level_percent: None,
+            keep_backing_outro: false,
         }
     }
 
@@ -403,6 +406,18 @@ impl Take {
     pub fn with_vocal_level(mut self, percent: u16) -> Self {
         self.vocal_level_percent = Some(percent.min(200));
         self
+    }
+
+    /// Preserve the original decision even if lyrics change before a remix.
+    #[must_use]
+    pub fn with_backing_outro(mut self, keep: bool) -> Self {
+        self.keep_backing_outro = keep;
+        self
+    }
+
+    #[must_use]
+    pub fn keep_backing_outro(&self) -> bool {
+        self.keep_backing_outro
     }
 
     #[must_use]

@@ -1,6 +1,5 @@
 use std::{
     error::Error,
-    fs::File,
     path::Path,
     sync::{
         Arc, Mutex, OnceLock,
@@ -11,7 +10,7 @@ use std::{
 
 use k3_audio::PitchShiftSource;
 use rodio::{
-    ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source, cpal,
+    ChannelCount, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source, cpal,
     cpal::{
         SampleFormat,
         traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -427,7 +426,7 @@ impl AudioPlayer {
         should_play: bool,
         key_shift_semitones: i8,
     ) -> Result<(), Box<dyn Error>> {
-        let decoder = Decoder::try_from(File::open(path)?)?;
+        let decoder = crate::take_audio::playback_source(path)?;
         let duration = decoder.total_duration();
         self.player.clear();
         self.start = Arc::default();

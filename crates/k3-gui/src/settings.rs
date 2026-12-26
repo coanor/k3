@@ -86,6 +86,8 @@ impl SettingsWriterHandle {
 pub struct GuiSettings {
     pub schema_version: u32,
     pub projects_root: Option<PathBuf>,
+    #[serde(default)]
+    pub project_order: k3_app::ProjectOrder,
     pub volume: f32,
     #[serde(default)]
     pub recording: RecordingSettings,
@@ -106,6 +108,7 @@ impl Default for GuiSettings {
         Self {
             schema_version: SETTINGS_SCHEMA_VERSION,
             projects_root: None,
+            project_order: k3_app::ProjectOrder::default(),
             volume: 1.0,
             recording: RecordingSettings::default(),
             separation_profile: GuiSeparationProfile::default(),
@@ -274,6 +277,8 @@ impl GuiLanguage {
 pub struct RecordingSettings {
     #[serde(default)]
     pub default_effect: VocalEffectPreset,
+    #[serde(default)]
+    pub format: k3_app::RecordingFormat,
     #[serde(default = "default_monitoring")]
     pub monitoring: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -288,6 +293,7 @@ impl Default for RecordingSettings {
     fn default() -> Self {
         Self {
             default_effect: VocalEffectPreset::default(),
+            format: k3_app::RecordingFormat::default(),
             monitoring: default_monitoring(),
             pipewire_stable: false,
             levels: k3_app::RecordingLevels::default(),

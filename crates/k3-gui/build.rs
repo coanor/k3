@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo::rerun-if-changed=k3.rc");
     println!("cargo::rerun-if-changed=assets/k3.ico");
+    println!("cargo::rerun-if-changed=translations");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_resource::compile_for("k3.rc", ["k3-gui"], embed_resource::NONE)
             .manifest_required()

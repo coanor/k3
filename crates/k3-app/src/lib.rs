@@ -1,6 +1,11 @@
 //! UI-independent application workflows shared by K3 frontends.
 
-use std::{fs, io, ops::Range, path::PathBuf, time::Duration};
+use std::{
+    fs, io,
+    ops::Range,
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 pub use k3_core::ProjectRevision;
 use k3_core::{
@@ -25,6 +30,7 @@ mod recording;
 mod rodio_backend;
 mod rodio_player;
 mod session_playback;
+mod take_audio;
 pub mod updates;
 
 pub use audio_config::RecordingRoute;
@@ -49,6 +55,7 @@ pub use recording::{
 pub use rodio_backend::RodioBackend;
 pub use rodio_player::{AudioPlayer, MonitorControl, MonitorTap};
 pub use session_playback::{SessionPlayback, SessionTrackKind};
+pub use take_audio::RecordingFormat;
 
 /// The synchronized lyric rows a frontend should present around the playback position.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +128,22 @@ pub struct ProjectSummary {
     pub title: String,
     pub path: PathBuf,
     pub source_available: bool,
+    pub created_at: Option<SystemTime>,
+    pub last_recorded_at: Option<SystemTime>,
     pub document_revision: Option<ProjectRevision>,
+}
+
+/// Presentation order for a scanned project library.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectOrder {
+    #[default]
+    NameAscending,
+    NameDescending,
+    RecordedNewest,
+    RecordedOldest,
+    CreatedNewest,
+    CreatedOldest,
 }
 
 /// Discovers durable K3 projects without exposing repository details to frontends.
@@ -147,10 +169,19 @@ impl ProjectLibrary {
             let Ok(project) = repository.open(&path) else {
                 continue;
             };
+            let source = fs::metadata(project.source_path()).ok();
+            // project.json is replaced on each save. The directory and copied
+            // source are independent of key changes, lyrics edits and remixes.
+            let created_at = fs::metadata(project.root())
+                .and_then(|metadata| metadata.created())
+                .ok()
+                .or_else(|| source.as_ref()?.modified().ok());
             projects.push(ProjectSummary {
                 id: project.id(),
                 title: project.title().to_owned(),
-                source_available: project.source_path().is_file(),
+                source_available: source.is_some_and(|metadata| metadata.is_file()),
+                created_at,
+                last_recorded_at: Self::last_recorded_at(&project),
                 document_revision: project.document_revision().cloned(),
                 path,
             });
@@ -162,6 +193,41 @@ impl ProjectLibrary {
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(projects)
+    }
+
+    /// Returns the most recent recording start among the remaining takes.
+    #[must_use]
+    pub fn last_recorded_at(project: &Project) -> Option<SystemTime> {
+        project
+            .takes()
+            .iter()
+            .filter_map(|take| recording::recorded_at(project, take))
+            .max()
+    }
+
+    /// Returns matching rows without changing the scanned library's title order.
+    /// Stable date sorts keep ties in title order and unknown dates last.
+    #[must_use]
+    pub fn ordered<'a>(
+        projects: &'a [ProjectSummary],
+        query: &str,
+        order: ProjectOrder,
+    ) -> Vec<&'a ProjectSummary> {
+        use std::cmp::Reverse;
+        let mut rows = Self::filter(projects, query);
+        match order {
+            ProjectOrder::NameAscending => {}
+            ProjectOrder::NameDescending => rows.reverse(),
+            ProjectOrder::RecordedNewest => rows.sort_by_key(|p| Reverse(p.last_recorded_at)),
+            ProjectOrder::RecordedOldest => {
+                rows.sort_by_key(|p| (p.last_recorded_at.is_none(), p.last_recorded_at));
+            }
+            ProjectOrder::CreatedNewest => rows.sort_by_key(|p| Reverse(p.created_at)),
+            ProjectOrder::CreatedOldest => {
+                rows.sort_by_key(|p| (p.created_at.is_none(), p.created_at));
+            }
+        }
+        rows
     }
 
     /// Filters a previously scanned library by a Unicode title substring.

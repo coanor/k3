@@ -8,7 +8,7 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError},
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use crate::{
@@ -23,9 +23,10 @@ use crate::{
 };
 use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
-    PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectRevision,
-    ProjectSummary, RodioBackend, TrackKind, default_project_lyrics_query, ensure_take_render,
-    find_project_lyrics, lyric_countdown, save_project_lyrics,
+    PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectOrder,
+    ProjectRevision, ProjectSummary, RecordingFormat, RodioBackend, TrackKind,
+    default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_countdown,
+    save_project_lyrics,
 };
 use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -33,6 +34,7 @@ use slint::{ComponentHandle, LogicalSize, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 
 mod netease_gui;
+mod project_actions;
 mod updates_gui;
 
 slint::include_modules!();
@@ -89,6 +91,7 @@ impl AppData {
 }
 
 struct QueuedSeparation {
+    project_id: Option<Uuid>,
     source: PathBuf,
     project: PathBuf,
     profile_index: i32,
@@ -287,6 +290,15 @@ fn run() -> Result<(), Box<dyn Error>> {
 fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn Error>> {
     slint::select_bundled_translation(settings.language.locale())?;
     ui.set_language_index(settings.language.index());
+    let descending = project_orders(true).contains(&settings.project_order);
+    ui.set_project_descending(descending);
+    ui.set_project_sort_field(
+        project_orders(descending)
+            .iter()
+            .position(|order| *order == settings.project_order)
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or_default(),
+    );
     ui.set_separation_profile(settings.separation_profile.index());
     ui.set_quality_model_index(settings.separation_quality_model.index());
     ui.set_separation_device_index(settings.separation_device.index());
@@ -303,6 +315,14 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
     ui.set_volume(settings.volume);
     ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
+    let format = RECORDING_FORMATS
+        .iter()
+        .position(|format| *format == settings.recording.format);
+    ui.set_recording_format(
+        format
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or_default(),
+    );
     ui.set_show_pipewire(cfg!(target_os = "linux"));
     ui.set_pipewire_mode(i32::from(settings.recording.pipewire_stable));
     let levels = settings.recording.levels;
@@ -364,6 +384,12 @@ fn install_window_events(
     });
 }
 
+const RECORDING_FORMATS: [RecordingFormat; 3] = [
+    RecordingFormat::Compact,
+    RecordingFormat::Lossless,
+    RecordingFormat::Original,
+];
+
 fn install_preference_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -374,6 +400,21 @@ fn install_preference_callbacks(
         i18n::message(source.as_str(), language).into()
     });
     updates_gui::install(ui);
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_recording_format(move |index| {
+            if let Ok(index) = usize::try_from(index)
+                && let Some(&format) = RECORDING_FORMATS.get(index)
+                && let Ok(mut data) = data.lock()
+            {
+                data.settings.recording.format = format;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
     #[cfg(target_os = "linux")]
     {
         let data = Arc::clone(data);
@@ -470,15 +511,47 @@ fn install_callbacks(
     install_separation_callbacks(ui, data, playback, settings_writer);
 }
 
+// Reflow only the active line on a resize. Measured advances come from the
+// same Slint font as the two layers of each word.
+fn wrap_words(words: &ModelRc<TimedWord>, available: f32) -> ModelRc<ModelRc<TimedWord>> {
+    use slint::Model;
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut width = 0.0;
+    for word in words.iter() {
+        if !row.is_empty() && width + word.advance > available {
+            rows.push(ModelRc::new(VecModel::from(std::mem::take(&mut row))));
+            width = 0.0;
+        }
+        width += word.advance;
+        row.push(word);
+    }
+    if !row.is_empty() {
+        rows.push(ModelRc::new(VecModel::from(row)));
+    }
+    ModelRc::new(VecModel::from(rows))
+}
+
 fn install_lyrics_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
     recording: &Arc<Mutex<GuiRecordingController>>,
 ) {
+    ui.on_wrap_words(|words, available| wrap_words(&words, available));
     install_begin_lyrics_callback(ui, data, recording);
     install_close_lyrics_callback(ui, data);
     install_search_lyrics_callback(ui, data, recording);
     install_save_lyrics_callback(ui, data, recording);
+    let data = Arc::clone(data);
+    let ui = ui.as_weak();
+    ui.unwrap().on_filter_lyrics(move || {
+        if let Some(ui) = ui.upgrade()
+            && let Ok(data) = data.lock()
+            && ui.get_lyrics_panel_state() == LyricsPanelState::Results
+        {
+            show_lyrics_choices(&ui, &data.lyrics_choices);
+        }
+    });
 }
 
 fn install_begin_lyrics_callback(
@@ -507,6 +580,7 @@ fn install_begin_lyrics_callback(
             .upgrade()
             .map_or_else(String::new, |ui| ui.get_song_title().to_string());
         if let Some(ui) = ui.upgrade() {
+            ui.set_word_timed_only(true);
             ui.set_lyrics_query(fallback.clone().into());
             ui.set_lyrics_candidates(ModelRc::new(VecModel::default()));
             ui.set_selected_lyrics_candidate(-1);
@@ -621,20 +695,9 @@ fn apply_lyrics_search_result(
     }
     match result {
         Ok(LyricsSearch::Candidates(choices)) => {
-            let items = choices
-                .iter()
-                .map(|choice| LyricsCandidateItem {
-                    label: choice.label().into(),
-                    origin: choice.origin_label().into(),
-                    preview: choice.preview_lines(3).join("\n").into(),
-                })
-                .collect::<Vec<_>>();
-            let count = items.len();
             data.lyrics_choices = choices;
-            ui.set_lyrics_candidates(ModelRc::new(VecModel::from(items)));
-            ui.set_selected_lyrics_candidate(0);
             ui.set_lyrics_panel_state(LyricsPanelState::Results);
-            ui.set_lyrics_panel_message(format!("Found {count} synced lyric versions").into());
+            show_lyrics_choices(&ui, &data.lyrics_choices);
         }
         Ok(LyricsSearch::NotFound) => {
             ui.set_lyrics_panel_state(LyricsPanelState::Idle);
@@ -649,6 +712,25 @@ fn apply_lyrics_search_result(
             ui.set_lyrics_panel_message(format!("Lyrics search failed: {error}").into());
         }
     }
+}
+
+fn show_lyrics_choices(ui: &K3Window, choices: &[LyricsChoice]) {
+    let items = choices
+        .iter()
+        .enumerate()
+        .filter(|(_, choice)| !ui.get_word_timed_only() || choice.has_word_timing())
+        .map(|(index, choice)| LyricsCandidateItem {
+            choice_index: i32::try_from(index).unwrap_or(-1),
+            word_timed: choice.has_word_timing(),
+            label: choice.track_label().into(),
+            origin: choice.origin_label().into(),
+            preview: choice.preview_lines(3).join("\n").into(),
+        })
+        .collect::<Vec<_>>();
+    let count = items.len();
+    ui.set_lyrics_candidates(ModelRc::new(VecModel::from(items)));
+    ui.set_selected_lyrics_candidate(if count == 0 { -1 } else { 0 });
+    ui.set_lyrics_panel_message(format!("Found {count} synced lyric versions").into());
 }
 
 fn install_save_lyrics_callback(
@@ -925,6 +1007,7 @@ fn install_queue_selected_sources(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             }
             let quality_model_index = state.settings.separation_quality_model.index();
             state.queued_separations.push_back(QueuedSeparation {
+                project_id: None,
                 source: selected.source,
                 project,
                 profile_index,
@@ -954,6 +1037,7 @@ fn separation_request(
     profile_index: i32,
     model_index: i32,
     allow_replace: bool,
+    project_id: Option<Uuid>,
 ) -> SeparationRequest {
     let profile = Profile::from_index(profile_index);
     let quality_model = GuiQualityModel::from_index(model_index).unwrap_or_default();
@@ -961,6 +1045,7 @@ fn separation_request(
         device: GuiSeparationDevice::from_index(ui.get_separation_device_index())
             .unwrap_or_default(),
         source: PathBuf::from(source),
+        project_id,
         projects_root,
         profile,
         model_id: (profile == Profile::Quality)
@@ -980,7 +1065,7 @@ fn install_start_separation(
     let data = Arc::clone(data);
     let playback = Arc::clone(playback);
     let settings_writer = settings_writer.clone();
-    ui.on_start_separation(move |source, profile_index, model_index, allow_replace| {
+    ui.on_start_separation(move |source, profile, model, allow_replace, id| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
@@ -993,15 +1078,21 @@ fn install_start_separation(
             ui.set_separation_message("Choose a projects folder first".into());
             return;
         };
+        let Ok(project_id) = (!id.is_empty()).then(|| Uuid::parse_str(&id)).transpose() else {
+            ui.set_separation_state(SeparationState::Error);
+            ui.set_separation_message("Invalid project ID".into());
+            return;
+        };
         let request = separation_request(
             &ui,
             source.as_str(),
-            root.clone(),
-            profile_index,
-            model_index,
+            root,
+            profile,
+            model,
             allow_replace,
+            project_id,
         );
-        let (project, exists) = match separation::destination(&request.source, &root) {
+        let (project, exists) = match request.destination() {
             Ok(destination) => destination,
             Err(error) => {
                 ui.set_separation_state(SeparationState::Error);
@@ -1009,13 +1100,6 @@ fn install_start_separation(
                 return;
             }
         };
-        if exists && !allow_replace {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message(
-                "This project already exists. Review the replacement warning and try again.".into(),
-            );
-            return;
-        }
         let script = match separation::bundled_script() {
             Ok(script) => script,
             Err(error) => {
@@ -1203,6 +1287,7 @@ fn queue_netease_separation(
             .any(|job| job.project == project)
     {
         state.queued_separations.push_back(QueuedSeparation {
+            project_id: None,
             source,
             project,
             profile_index,
@@ -1269,6 +1354,9 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             next.profile_index,
             next.quality_model_index,
             next.allow_replace,
+            next.project_id
+                .map(|id| id.to_string().into())
+                .unwrap_or_default(),
         );
         if data.lock().is_ok_and(|state| state.separation_running) {
             return;
@@ -1299,8 +1387,10 @@ fn install_library_callbacks(
     settings_writer: &SettingsWriterHandle,
 ) {
     install_choose_root_callback(ui);
+    project_actions::install(ui, data, playback, settings_writer);
     install_save_root_callback(ui, data, settings_writer);
     install_search_callback(ui, data);
+    install_project_order_callback(ui, data, settings_writer);
     install_refresh_callback(ui, data, settings_writer);
     install_open_project_callback(ui, data, playback, recording);
 }
@@ -1395,6 +1485,50 @@ fn install_search_callback(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
     }
 }
 
+// Keep the field order in sync with the project sort menu.
+const fn project_orders(descending: bool) -> [ProjectOrder; 3] {
+    if descending {
+        [
+            ProjectOrder::NameDescending,
+            ProjectOrder::RecordedNewest,
+            ProjectOrder::CreatedNewest,
+        ]
+    } else {
+        [
+            ProjectOrder::NameAscending,
+            ProjectOrder::RecordedOldest,
+            ProjectOrder::CreatedOldest,
+        ]
+    }
+}
+
+fn install_project_order_callback(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    let writer = settings_writer.clone();
+    ui.on_sort_projects(move |index, descending| {
+        let Some(order) = usize::try_from(index)
+            .ok()
+            .and_then(|i| project_orders(descending).get(i).copied())
+        else {
+            return;
+        };
+        if let Ok(mut state) = data.lock() {
+            state.settings.project_order = order;
+            if state.settings_writable {
+                writer.persist(state.settings.clone());
+            }
+        }
+        if let Some(ui) = weak.upgrade() {
+            publish_projects(&ui, &data, ui.get_search_query().as_str());
+        }
+    });
+}
+
 fn install_refresh_callback(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -1447,6 +1581,7 @@ fn install_open_project_callback(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TakePlayback {
+    SavedPaused,
     FromStart,
     ApplyVocalLevel(u16),
     ApplyCorrection(i32),
@@ -1785,7 +1920,12 @@ fn install_recording_callbacks(
             if start {
                 start_gui_recording(ui.clone(), &data, &playback, Arc::clone(&recording));
             } else {
-                stop_gui_recording(ui.clone(), Arc::clone(&data), Arc::clone(&recording));
+                stop_gui_recording(
+                    ui.clone(),
+                    Arc::clone(&data),
+                    Arc::clone(&playback),
+                    Arc::clone(&recording),
+                );
             }
         });
     }
@@ -2093,12 +2233,14 @@ fn start_gui_recording(
         Some((
             project.path.clone(),
             settings.default_effect,
+            settings.format,
             settings.monitoring,
             settings.levels,
             settings.device_corrections_ms.clone(),
         ))
     });
-    let Some((project_root, effect_preset, monitoring, levels, corrections)) = selection else {
+    let Some((project_root, effect_preset, format, monitoring, levels, corrections)) = selection
+    else {
         if let Some(ui) = ui.upgrade() {
             show_error(&ui, "Choose a project before recording");
         }
@@ -2118,6 +2260,7 @@ fn start_gui_recording(
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
             .and_then(|mut recording| {
+                recording.set_format(format);
                 recording.set_levels(levels);
                 recording
                     .start(
@@ -2189,6 +2332,7 @@ fn pump_recording_snapshots(ui: &slint::Weak<K3Window>, recording: &Mutex<GuiRec
 fn stop_gui_recording(
     ui: slint::Weak<K3Window>,
     data: Arc<Mutex<AppData>>,
+    playback: Arc<PlaybackService>,
     recording: Arc<Mutex<GuiRecordingController>>,
 ) {
     if let Some(ui) = ui.upgrade() {
@@ -2218,9 +2362,6 @@ fn stop_gui_recording(
             ui.set_recording_state(RecordingState::Idle);
             match result {
                 Ok(saved) => {
-                    if let Ok(mut state) = data.lock() {
-                        state.selected_take_id = None;
-                    }
                     let warning = saved
                         .warning
                         .map_or_else(String::new, |warning| format!(" · Warning: {warning}"));
@@ -2234,9 +2375,16 @@ fn stop_gui_recording(
                         .into(),
                     );
                     clear_general_error(&ui);
-                    let project_id = ui.get_current_project_id();
-                    if !project_id.is_empty() {
-                        ui.invoke_open_project(project_id);
+                    if let Ok(id) = Uuid::parse_str(ui.get_current_project_id().as_str()) {
+                        request_project_open(
+                            &ui.as_weak(),
+                            &data,
+                            &playback,
+                            &recording,
+                            id,
+                            Some(saved.take_id),
+                            Some(TakePlayback::SavedPaused),
+                        );
                     }
                 }
                 Err(error) => {
@@ -2598,7 +2746,12 @@ fn open_project(
                 }
                 ui.set_take_busy(false);
             }
-            let (command, takes, selected) = match loaded {
+            let PreparedPlayback {
+                command,
+                takes,
+                selected,
+                last_recorded_at,
+            } = match loaded {
                 Ok(loaded) => loaded,
                 Err(error) => {
                     clear_pending_open(&data, generation);
@@ -2616,12 +2769,25 @@ fn open_project(
                 takes.len(),
                 GuiLanguage::from_index(ui.get_language_index()).unwrap_or_default(),
             );
+            let mut reorder = false;
             if let Ok(mut state) = data.lock() {
+                if let Some(row) = state.projects.iter_mut().find(|row| row.id == project.id)
+                    && row.last_recorded_at != last_recorded_at
+                {
+                    row.last_recorded_at = last_recorded_at;
+                    reorder = matches!(
+                        state.settings.project_order,
+                        ProjectOrder::RecordedNewest | ProjectOrder::RecordedOldest
+                    );
+                }
                 if state.selected_id != Some(project.id) {
                     ui.set_take_effect_message(SharedString::default());
                 }
                 state.takes = takes;
                 state.selected_take_id.clone_from(&selected);
+            }
+            if reorder {
+                publish_projects(&ui, &data, ui.get_search_query().as_str());
             }
             ui.set_take_options(take_options);
             ui.set_selected_take_index(i32::try_from(selected_index).unwrap_or(i32::MAX));
@@ -2658,6 +2824,7 @@ fn render_selected_take(
             }
             Some(project.with_take_correction(take_id, ms))
         }
+        TakePlayback::SavedPaused => return Ok(()),
         TakePlayback::FromStart | TakePlayback::KeepPosition => None,
     };
     let rendered = if let Some(updated) = staged {
@@ -2685,15 +2852,24 @@ fn render_selected_take(
     Ok(())
 }
 
+struct PreparedPlayback {
+    command: PlaybackCommand,
+    takes: Vec<TakeChoice>,
+    selected: Option<String>,
+    last_recorded_at: Option<SystemTime>,
+}
+
 fn load_project_for_playback(
     data: &Mutex<AppData>,
     playback: &PlaybackService,
     root: &Path,
     preferred_take: Option<String>,
     take_playback: Option<TakePlayback>,
-) -> Result<(PlaybackCommand, Vec<TakeChoice>, Option<String>), String> {
+) -> Result<PreparedPlayback, String> {
     // Capture transport before releasing the old audio for take rendering.
-    let resume = if take_playback == Some(TakePlayback::KeepPosition) {
+    let resume = if take_playback == Some(TakePlayback::SavedPaused) {
+        Some((Duration::ZERO, false))
+    } else if take_playback == Some(TakePlayback::KeepPosition) {
         let current = playback
             .execute(PlaybackCommand::Refresh)
             .map_err(|error| error.to_string())?;
@@ -2702,7 +2878,7 @@ fn load_project_for_playback(
         None
     };
     // 同步经过播放队列，保证此前的调号命令已经保存，再读取实际工程。
-    if take_playback.is_some() {
+    if take_playback.is_some() && take_playback != Some(TakePlayback::SavedPaused) {
         let switched = playback
             .execute(PlaybackCommand::SwitchTrack(TrackKind::Accompaniment))
             .map_err(|error| error.to_string())?;
@@ -2731,7 +2907,11 @@ fn load_project_for_playback(
     // Never fall back to the latest take for a write requested on another one.
     if matches!(
         take_playback,
-        Some(TakePlayback::ApplyVocalLevel(_) | TakePlayback::ApplyCorrection(_))
+        Some(
+            TakePlayback::SavedPaused
+                | TakePlayback::ApplyVocalLevel(_)
+                | TakePlayback::ApplyCorrection(_)
+        )
     ) && selected.is_none()
     {
         return Err("The selected take is no longer available".into());
@@ -2758,7 +2938,12 @@ fn load_project_for_playback(
         (Some(_), Some(_), None) => PlaybackCommand::LoadTake(loaded),
         _ => PlaybackCommand::Load(loaded),
     };
-    Ok((command, takes, selected))
+    Ok(PreparedPlayback {
+        command,
+        takes,
+        selected,
+        last_recorded_at: ProjectLibrary::last_recorded_at(&project),
+    })
 }
 
 fn take_options(total: usize, language: GuiLanguage) -> ModelRc<SharedString> {
@@ -2891,7 +3076,7 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
         data.selected_id
             .is_some_and(|id| data.project_is_separating(id)),
     );
-    let items = ProjectLibrary::filter(&data.projects, query)
+    let items = ProjectLibrary::ordered(&data.projects, query, data.settings.project_order)
         .into_iter()
         .map(|project| ProjectItem {
             id: project.id.to_string().into(),
@@ -3001,6 +3186,7 @@ fn apply_project_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
     ui.set_follow_lyrics(false);
     ui.set_lyrics(ModelRc::new(VecModel::from(lyrics)));
     ui.set_active_lyric(-1);
+    set_active_words(ui, snapshot, 0);
     ui.set_lyric_countdown_index(-1);
     ui.set_lyric_countdown_dots(0);
     ui.set_lyric_scroll_y(0.0);
@@ -3056,7 +3242,38 @@ fn apply_transport_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
             .unwrap_or(-1),
     );
     ui.set_lyric_countdown_dots(countdown.map_or(0, |countdown| i32::from(countdown.seconds)));
-    ui.set_active_lyric(active);
+    if active != ui.get_active_lyric() {
+        set_active_words(ui, snapshot, usize::try_from(active).unwrap_or_default());
+        ui.set_active_lyric(active);
+    }
+}
+
+// Before playback reaches the first line, the GUI already displays that line
+// at singing size. Keep its words unfilled during the initial countdown.
+fn set_active_words(ui: &K3Window, snapshot: &PlaybackSnapshot, index: usize) {
+    let Some(line) = snapshot
+        .lyrics
+        .as_ref()
+        .and_then(|lyrics| lyrics.lines().get(index))
+        .filter(|line| !line.words.is_empty())
+    else {
+        ui.set_active_words(ModelRc::default());
+        return;
+    };
+    let words = line
+        .words
+        .iter()
+        .map(|word| {
+            let text = SharedString::from(word.text.as_str());
+            TimedWord {
+                advance: ui.invoke_measure_word(text.clone()),
+                text,
+                start: word.at.as_secs_f32(),
+                length: word.duration.as_secs_f32(),
+            }
+        })
+        .collect::<Vec<_>>();
+    ui.set_active_words(ModelRc::new(VecModel::from(words)));
 }
 
 fn track_available(snapshot: &PlaybackSnapshot, kind: TrackKind) -> bool {

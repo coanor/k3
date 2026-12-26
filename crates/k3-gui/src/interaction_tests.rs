@@ -92,7 +92,7 @@ fn netease_selection_can_be_queued_during_a_download_and_separation() {
     let started = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&started);
     let callback_data = Arc::clone(&data);
-    ui.on_start_separation(move |source, profile, _, _| {
+    ui.on_start_separation(move |source, profile, _, _, _| {
         callback_data.lock().unwrap().separation_running = true;
         observed.borrow_mut().push((source.to_string(), profile));
     });
@@ -346,8 +346,8 @@ fn custom_buttons_activate_on_first_click() {
     ui.show().expect("test UI should show");
     window.draw_if_needed(|_| {});
     click(&ui, LogicalPosition::new(268.0, 142.0));
-    click(&ui, LogicalPosition::new(650.0, 715.0));
-    click(&ui, LogicalPosition::new(162.0, 715.0));
+    click(&ui, LogicalPosition::new(650.0, 725.0));
+    click(&ui, LogicalPosition::new(162.0, 725.0));
     click(&ui, LogicalPosition::new(150.0, 200.0));
 
     assert_eq!(
@@ -375,9 +375,9 @@ fn transport_record_button_starts_and_stops_recording() {
     ui.on_recording_command(move |start| observed_recording.borrow_mut().push(start));
     ui.show().expect("test UI should show");
     window.draw_if_needed(|_| {});
-    click(&ui, LogicalPosition::new(588.0, 715.0));
+    click(&ui, LogicalPosition::new(588.0, 725.0));
     ui.set_recording_state(RecordingState::Recording);
-    click(&ui, LogicalPosition::new(588.0, 715.0));
+    click(&ui, LogicalPosition::new(588.0, 725.0));
 
     assert_eq!(recording.borrow().as_slice(), [true, false]);
 }
@@ -493,7 +493,7 @@ fn disabled_track_does_not_emit_a_switch_intent() {
 
     ui.show().expect("test UI should show");
     window.draw_if_needed(|_| {});
-    click(&ui, LogicalPosition::new(162.0, 759.0));
+    click(&ui, LogicalPosition::new(162.0, 725.0));
 
     assert_eq!(switches.get(), 0);
 }
@@ -541,6 +541,8 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             title: "First".into(),
             path: PathBuf::from("/projects/first"),
             source_available: true,
+            created_at: None,
+            last_recorded_at: None,
             document_revision: None,
         },
         ProjectSummary {
@@ -548,6 +550,8 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             title: "Second".into(),
             path: PathBuf::from("/projects/second"),
             source_available: true,
+            created_at: None,
+            last_recorded_at: None,
             document_revision: None,
         },
     ];
@@ -580,6 +584,8 @@ fn reopened_lyrics_search_rejects_the_previous_search_result() {
         title: "Same project".into(),
         path: PathBuf::from("/projects/same"),
         source_available: true,
+        created_at: None,
+        last_recorded_at: None,
         document_revision: None,
     };
     let mut app_data = app_data_with_projects(vec![project], project_id);
@@ -707,7 +713,7 @@ fn switching_projects_resets_a_previously_manipulated_timeline() {
     ui.show().expect("test UI should show");
     window.draw_if_needed(|_| {});
 
-    click(&ui, LogicalPosition::new(900.0, 663.0));
+    click(&ui, LogicalPosition::new(900.0, 680.0));
     assert!(
         seeks
             .borrow()
@@ -719,7 +725,8 @@ fn switching_projects_resets_a_previously_manipulated_timeline() {
     ui.set_loading(false);
     ui.set_duration_seconds(240.0);
     ui.set_playback_state(PlaybackState::Paused);
-    release_key(&ui, Key::RightArrow);
+    // Probe the slider with an unbound key release. Left and Right belong to playback.
+    release_key(&ui, Key::End);
 
     assert!(
         seeks

@@ -153,6 +153,8 @@ GUI 加歌、播放和錄音的操作見[繁體中文使用者指南](docs/user-
 在 Linux 上建置需要 ALSA 和 Fontconfig 開發檔案以及 `pkg-config`。
 x86-64 和 ARM64 的 GNU/Linux 版本在錄音時動態載入 `libjack.so.0`，無需安裝 JACK 開發套件。
 
+壓縮錄音和編解碼測試需要支援 FLAC 和 libopus 的 FFmpeg。K3 會先查找執行檔旁的 `runtime/bin`，再查找 `PATH`。
+
 ```bash
 rustup show active-toolchain
 cargo test --workspace --locked

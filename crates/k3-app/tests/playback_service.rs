@@ -90,6 +90,32 @@ fn loading_a_selected_take_starts_that_take_from_the_beginning() {
 }
 
 #[test]
+fn saved_take_loads_paused_at_zero_after_playing_another_track() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut project = LoadedProject::open(&create_project(directory.path())).unwrap();
+    let mut engine = PlaybackEngine::new(FakeAudio::default());
+    engine.execute(PlaybackCommand::Load(project.clone()));
+    engine.execute(PlaybackCommand::Toggle);
+    engine.execute(PlaybackCommand::SeekTo(Duration::from_secs(18)));
+    project.tracks.push(ProjectTrack {
+        kind: TrackKind::Take,
+        path: project.track(TrackKind::Original).unwrap().path.clone(),
+    });
+    let snapshot = engine.execute(PlaybackCommand::LoadTakeAt {
+        project,
+        position: Duration::ZERO,
+        should_play: false,
+    });
+    assert_eq!(snapshot.track, Some(TrackKind::Take));
+    assert_eq!(snapshot.status, PlaybackStatus::Paused);
+    assert_eq!(snapshot.position, Duration::ZERO);
+    assert_eq!(
+        engine.execute(PlaybackCommand::Toggle).status,
+        PlaybackStatus::Playing
+    );
+}
+
+#[test]
 fn switching_back_to_a_take_keeps_the_current_playback_position() {
     let directory = tempfile::tempdir().unwrap();
     let mut project = LoadedProject::open(&create_project(directory.path())).unwrap();

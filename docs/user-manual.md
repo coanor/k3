@@ -135,6 +135,21 @@ The **gear button** opens Settings. Change the projects folder, volume, default 
 profile and interface language there. Changes save automatically; no configuration-file
 editing is needed. K3 reopens your last project paused when you launch it again.
 
+Choose **Name**, **Recorded**, or **Created** next to **Projects**. Click the
+arrow beside the menu to switch between ascending (∧) and descending (∨).
+For dates, ascending shows the oldest first. K3 remembers the order and applies
+it to search results. When sorting by recording time, songs without takes appear last.
+
+Right-click a song and choose **Separate again…** to use the source audio saved in that project.
+Check the current separation settings and confirm **Replace stems** to queue the job.
+K3 keeps the lyrics and recordings.
+
+The same menu lets you open the project folder, see **Project details**, or choose
+**Delete project…**. Check the name and path before confirming. **Move to trash**
+moves the entire project folder, including all recordings and any other files
+inside it. Files outside that folder stay in place. If your system cannot trash
+the folder, K3 reports the error and leaves it in place.
+
 ## 3. Add a song
 
 1. Click **Separate song**, then **Choose files**. Select one or more audio files.
@@ -175,6 +190,12 @@ For synchronized lyrics, click **Find lyrics**, search by song title or artist, 
 result, then click **Use this version**. Search needs internet access. Existing lyrics stay
 unchanged until you save a result. You can cancel without replacing them.
 
+**Word timing only** is on by default each time you open **Find lyrics**. Turn it off
+to include line-timed versions (LRC) below word-timed results (YRC).
+A YRC line fills in as you sing, following the timing of
+each character or word. LRC keeps the whole line highlighted. Both formats keep
+the three-second countdown. Saving a YRC version keeps the original LRC file.
+
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
@@ -182,14 +203,29 @@ unchanged until you save a result. You can cancel without replacing them.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
 5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
-6. Select it in the **Take** dropdown and choose the **Take** track to listen.
+6. K3 selects the new **Take** and pauses at 00:00. Press **Space** to listen.
 
 Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
 
 **Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
 
-Each recording is saved as a separate take. Stopping early still keeps the accompaniment
-through the end of the song in the mix. Closing K3 while recording stops and saves it before exiting.
+Each recording is a separate take. If you stop once the last nonempty timed lyric appears,
+the mix keeps the full instrumental outro. If you stop earlier or there are no timed lyrics,
+the backing ends at the recorded length. The dry recording always ends when you stop.
+Delayed vocals and reverb can ring out. Closing K3 stops and saves the recording before exit.
+
+**Settings → Recording format** applies to new takes across projects. Existing takes keep their
+formats when you change effects, timing, key or vocal level.
+
+| Format | Dry microphone track | Stereo mix |
+| --- | --- | --- |
+| Compact (default) | 24-bit FLAC | Opus, 192 kbps |
+| Lossless | 24-bit FLAC | 24-bit FLAC |
+| Original | 32-bit float WAV | 32-bit float WAV |
+
+The estimates in Settings cover both files at 48 kHz. Size varies with the audio, channel count
+and sample rate. K3 uses temporary WAV files while saving. If encoding fails, K3 keeps the
+affected audio as WAV and shows a warning.
 
 K3 starts the microphone while the backing is paused. The first backing frame
 sets the start of the dry track, even when the song begins with silence. K3 uses
@@ -251,11 +287,9 @@ is preserved. Wait for processing to finish before switching takes or recording 
 
 ## 6. Share or delete a recording
 
-To share a recording, open your projects folder in the file manager, then open the song's
-`takes` folder. Find WAV files with **`mix`** in the name (`take-…-mix.wav` or `mix-….wav`),
-preview the recording you want, and copy it elsewhere to send it.
-**`take-…-dry.wav`** contains only your original microphone recording. Keep the project files
-in place so K3 can continue using them.
+To share a recording, open the song's `takes` folder. Preview the file with **`mix`** in its name
+(`.opus`, `.flac` or `.wav`) and copy it elsewhere to send it. Files marked **`dry`** contain only
+the microphone recording. Keep both files in the project for playback and remixing.
 
 To delete a take, select it in **Take**, open **⋯**, and choose **Delete selected take…**.
 The confirmation defaults to **Keep take**; Enter or Esc keeps it. Click **Delete take** to
@@ -269,6 +303,8 @@ K3, install into a new empty folder and choose your existing projects folder on 
 In **Separate song**, enable the experimental NetEase source. Use **QR login** with the
 NetEase phone app, or **Import Chrome login**. Search or open **Liked songs**, select songs,
 then click **Queue selected songs**. Only download songs your account is allowed to access.
+
+Scroll over the song list to browse it, or use **Previous** and **Next** or the **Page Up** and **Page Down** keys. Songs stay selected as you browse.
 
 A yellow check means queued; green means the audio has downloaded. **DOWNLOADED** does not
 mean separation has finished. Prepared songs appear in the project list. You can continue
@@ -290,5 +326,9 @@ If the problem continues, open the **information button → About**, find the di
 path, and include that log and any copied error text when reporting the problem. A Windows
 startup error dialog also gives the log path if the GUI cannot open.
 
-Useful shortcuts when the main view has focus: **Space** play/pause, **1–4** switch tracks,
-**R** start/stop recording, **M** toggle monitoring, **L** find lyrics, **Esc** close a panel.
+In the rehearsal window, **Space** plays or pauses and **←** / **→** skip back or
+forward 5 seconds, even after you click a button or slider. In a text field or an
+open dialog, these keys stay with that control. Use **Enter** to activate a focused button.
+
+Use **1–4** to switch tracks, **R** to start or stop recording, **M** to toggle
+monitoring, **L** to find lyrics, and **Esc** to close a panel.

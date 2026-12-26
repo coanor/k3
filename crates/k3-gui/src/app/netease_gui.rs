@@ -315,6 +315,7 @@ fn install_logout(ui: &K3Window, net: &Arc<NetEaseUi>) {
                     ui.set_netease_logged_in(false);
                     ui.set_netease_account("".into());
                     ui.set_netease_qr_visible(false);
+                    ui.set_netease_scroll_y(0.0);
                     ui.set_netease_songs(ModelRc::new(VecModel::default()));
                     ui.set_netease_selected_count(0);
                     ui.set_netease_queued_count(0);
@@ -743,6 +744,7 @@ fn load_songs(
                         net.client
                             .downloaded_song_ids(&root.join(".netease-audio"), &ids)
                     });
+                    ui.set_netease_scroll_y(0.0);
                     *net.songs.lock().unwrap() = songs;
                     net.selected_ids.lock().unwrap().clear();
                     let cache_warning = match cached {

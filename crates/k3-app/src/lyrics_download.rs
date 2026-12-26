@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 const LRCLIB_SEARCH_URL: &str = "https://lrclib.net/api/search";
 const NETEASE_SEARCH_URL: &str = "https://music.163.com/api/search/get/web";
+const NETEASE_TIMED_LYRIC_URL: &str = "https://music.163.com/api/song/lyric/v1";
 const NETEASE_LYRIC_URL: &str = "https://music.163.com/api/song/lyric";
 const MAX_DURATION_DIFFERENCE_SECONDS: f64 = 8.0;
 
@@ -48,13 +49,27 @@ pub struct LyricsChoice {
 impl LyricsChoice {
     #[must_use]
     pub fn label(&self) -> String {
+        let format = if self.has_word_timing() { "YRC" } else { "LRC" };
         format!(
-            "{} - {} · {:.0}s · {}",
+            "{} · {} · {format}",
+            self.track_label(),
+            self.origin.label()
+        )
+    }
+
+    #[must_use]
+    pub fn track_label(&self) -> String {
+        format!(
+            "{} - {} · {:.0}s",
             self.lyrics.artist_name,
             self.lyrics.track_name,
             self.lyrics.duration.max(0.0),
-            self.origin.label()
         )
+    }
+
+    #[must_use]
+    pub fn has_word_timing(&self) -> bool {
+        self.lyrics.word_timed
     }
 
     #[must_use]
@@ -94,6 +109,7 @@ impl LyricsChoice {
                 track_name: track.into(),
                 artist_name: artist.into(),
                 duration,
+                word_timed: has_word_timing(&LyricsTimeline::parse(synced_lyrics)),
                 synced_lyrics: synced_lyrics.into(),
             },
         }
@@ -336,19 +352,24 @@ fn find_with_catalogs_query(
             }
         }
 
-        let relative_path = primary_downloaded_lyrics_path(project)?;
-        let destination = project.root().join(Path::new(relative_path.as_str()));
-        if destination.is_file() {
-            let contents = fs::read_to_string(&destination)?;
-            if !LyricsTimeline::parse(&contents).lines().is_empty() {
-                project.set_lyrics(relative_path)?;
-                return Ok(LyricsSearch::AlreadyPresent);
+        for extension in ["yrc", "lrc"] {
+            let relative_path = downloaded_lyrics_path(project, extension, 1)?;
+            let destination = project.root().join(Path::new(relative_path.as_str()));
+            if destination.is_file() {
+                let contents = fs::read_to_string(&destination)?;
+                if !LyricsTimeline::parse(&contents).lines().is_empty() {
+                    project.set_lyrics(relative_path)?;
+                    return Ok(LyricsSearch::AlreadyPresent);
+                }
+                // Ignore an unusable sidecar so a valid local LRC can still be loaded.
+                if extension == "lrc" {
+                    return Err(format!(
+                        "Local lyrics contain no recognizable LRC timeline; file not overwritten: {}",
+                        destination.display()
+                    )
+                    .into());
+                }
             }
-            return Err(format!(
-                "Local lyrics contain no recognizable LRC timeline; file not overwritten: {}",
-                destination.display()
-            )
-            .into());
         }
     }
 
@@ -385,6 +406,8 @@ fn find_with_catalogs_query(
         }
     }
     if !all_choices.is_empty() {
+        // Stable sorting preserves the existing source and duration order within each format.
+        all_choices.sort_by_key(|choice| !choice.has_word_timing());
         return Ok(LyricsSearch::Candidates(all_choices));
     }
     if !successful_search && !failures.is_empty() {
@@ -403,7 +426,12 @@ pub fn save_lyrics_choice(
     choice: LyricsChoice,
     progress: &mut dyn FnMut(&LyricsProgress),
 ) -> Result<(LyricsSaved, ProjectPath), Box<dyn Error>> {
-    let relative_path = available_downloaded_lyrics_path(project)?;
+    let extension = if choice.has_word_timing() {
+        "yrc"
+    } else {
+        "lrc"
+    };
+    let relative_path = available_downloaded_lyrics_path(project, extension)?;
     let destination = project.root().join(Path::new(relative_path.as_str()));
     let candidate = choice.lyrics;
     progress(&LyricsProgress::FoundOnline {
@@ -619,12 +647,48 @@ struct NeteaseArtist {
 
 #[derive(Deserialize)]
 struct NeteaseLyricResponse {
+    yrc: Option<NeteaseLyrics>,
     lrc: Option<NeteaseLyrics>,
 }
 
 #[derive(Deserialize)]
 struct NeteaseLyrics {
-    lyric: String,
+    lyric: Option<String>,
+}
+
+impl NeteaseCatalog {
+    fn lyrics(&self, id: u64) -> Option<NeteaseLyricResponse> {
+        // The newer endpoint can return both versions in one response.
+        for url in [NETEASE_TIMED_LYRIC_URL, NETEASE_LYRIC_URL] {
+            let Ok(mut response) = self
+                .agent
+                .get(url)
+                .query("id", id.to_string())
+                .query("lv", "-1")
+                .query("kv", "-1")
+                .query("tv", "-1")
+                .query("yv", "-1")
+                .call()
+            else {
+                continue;
+            };
+            if let Ok(lyrics) = response.body_mut().read_json::<NeteaseLyricResponse>()
+                && lyrics.versions().next().is_some()
+            {
+                return Some(lyrics);
+            }
+        }
+        None
+    }
+}
+
+impl NeteaseLyricResponse {
+    fn versions(&self) -> impl Iterator<Item = &str> {
+        [&self.yrc, &self.lrc]
+            .into_iter()
+            .filter_map(|item| item.as_ref()?.lyric.as_deref())
+            .filter(|text| !text.trim().is_empty())
+    }
 }
 
 impl LyricsCatalog for NeteaseCatalog {
@@ -659,30 +723,21 @@ impl LyricsCatalog for NeteaseCatalog {
                 lookup.duration,
             )
         }) {
-            let Ok(mut lyric_response) = self
-                .agent
-                .get(NETEASE_LYRIC_URL)
-                .query("id", song.id.to_string())
-                .query("lv", "-1")
-                .query("kv", "-1")
-                .query("tv", "-1")
-                .call()
-            else {
+            let Some(lyrics) = self.lyrics(song.id) else {
                 continue;
             };
-            let lyrics: NeteaseLyricResponse = lyric_response.body_mut().read_json()?;
             let artist_name = song
                 .artists
                 .iter()
                 .map(|artist| artist.name.as_str())
                 .collect::<Vec<_>>()
                 .join(" / ");
-            candidates.push(LyricsCandidate {
-                track_name: song.name,
-                artist_name,
+            candidates.extend(lyrics.versions().map(|text| LyricsCandidate {
+                track_name: song.name.clone(),
+                artist_name: artist_name.clone(),
                 duration: song.duration / 1_000.0,
-                synced_lyrics: lyrics.lrc.map(|lyrics| lyrics.lyric),
-            });
+                synced_lyrics: Some(text.to_owned()),
+            }));
         }
         Ok(candidates)
     }
@@ -753,6 +808,7 @@ fn select_candidates(
                     track_name: candidate.track_name,
                     artist_name: candidate.artist_name,
                     duration: candidate.duration,
+                    word_timed: has_word_timing(&parsed),
                     synced_lyrics,
                 },
             ))
@@ -771,31 +827,40 @@ struct SelectedLyrics {
     artist_name: String,
     duration: f64,
     synced_lyrics: String,
+    word_timed: bool,
 }
 
-fn primary_downloaded_lyrics_path(project: &Project) -> Result<ProjectPath, Box<dyn Error>> {
+fn has_word_timing(timeline: &LyricsTimeline) -> bool {
+    timeline.lines().iter().any(|line| !line.words.is_empty())
+}
+
+fn downloaded_lyrics_path(
+    project: &Project,
+    extension: &str,
+    version: u32,
+) -> Result<ProjectPath, Box<dyn Error>> {
     let source_path = project.source_path();
     let stem = source_path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
         .unwrap_or("downloaded");
-    Ok(ProjectPath::new(format!("lyrics/{stem}.lrc"))?)
+    let suffix = if version == 1 {
+        String::new()
+    } else {
+        format!("-{version}")
+    };
+    Ok(ProjectPath::new(format!(
+        "lyrics/{stem}{suffix}.{extension}"
+    ))?)
 }
 
-fn available_downloaded_lyrics_path(project: &Project) -> Result<ProjectPath, Box<dyn Error>> {
-    let primary = primary_downloaded_lyrics_path(project)?;
-    if !project.root().join(primary.as_str()).exists() {
-        return Ok(primary);
-    }
-    let source_path = project.source_path();
-    let stem = source_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or("downloaded");
-    for version in 2..=10_000 {
-        let candidate = ProjectPath::new(format!("lyrics/{stem}-{version}.lrc"))?;
+fn available_downloaded_lyrics_path(
+    project: &Project,
+    extension: &str,
+) -> Result<ProjectPath, Box<dyn Error>> {
+    for version in 1..=10_000 {
+        let candidate = downloaded_lyrics_path(project, extension, version)?;
         if !project.root().join(candidate.as_str()).exists() {
             return Ok(candidate);
         }
@@ -864,6 +929,77 @@ mod tests {
             self.lookup
                 .replace(Some((lookup.title.clone(), lookup.artist.clone())));
             Ok(self.candidates.clone())
+        }
+    }
+
+    #[test]
+    fn word_timing_ranks_first_and_saves_separately_from_lrc() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let song = sandbox.path().join("demo.mp3");
+        fs::write(&song, b"audio").unwrap();
+        let mut project = FileProjectRepository
+            .create(CreateProject {
+                root: sandbox.path().join("project"),
+                song,
+                lyrics: None,
+                title: None,
+            })
+            .unwrap();
+        let yrc = "[1230,1200](1230,230,0)甲(1460,970,0)乙";
+        let lrc = "[00:01.23]甲乙";
+        let response: super::NeteaseLyricResponse = serde_json::from_value(serde_json::json!({
+            "lrc": {"lyric": lrc},
+            "yrc": {"lyric": yrc}
+        }))
+        .unwrap();
+        let candidate = |text: &str| LyricsCandidate {
+            track_name: "Demo".into(),
+            artist_name: "Singer".into(),
+            duration: 180.0,
+            synced_lyrics: Some(text.into()),
+        };
+        let first = FakeCatalog {
+            candidates: vec![candidate(lrc)],
+        };
+        let second = FakeCatalog {
+            candidates: response.versions().map(candidate).collect(),
+        };
+        let result =
+            find_with_catalogs(&mut project, &[&first, &second], false, &mut |_| {}).unwrap();
+        let LyricsSearch::Candidates(choices) = result else {
+            panic!("expected results")
+        };
+        assert_eq!(choices.len(), 3);
+        assert!(choices[0].has_word_timing());
+        assert_eq!(choices[0].preview_lines(1), ["[00:01] 甲乙"]);
+        assert!(choices[1..].iter().all(|c| !c.has_word_timing()));
+        let root = project.root();
+        fs::write(root.join("lyrics/demo.lrc"), lrc).unwrap();
+        save_project_lyrics(root, choices[0].clone(), &mut |_| {}).unwrap();
+        let loaded = FileProjectRepository.open(root).unwrap();
+        assert_eq!(loaded.lyrics().unwrap().as_str(), "lyrics/demo.yrc");
+        assert_eq!(
+            fs::read_to_string(root.join("lyrics/demo.yrc"))
+                .unwrap()
+                .trim_end(),
+            yrc
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("lyrics/demo.lrc")).unwrap(),
+            lrc
+        );
+        let (_, path) = save_lyrics_choice(&loaded, choices[0].clone(), &mut |_| {}).unwrap();
+        assert_eq!(path.as_str(), "lyrics/demo-2.yrc");
+    }
+
+    #[test]
+    fn missing_or_empty_yrc_keeps_line_timing() {
+        for data in [
+            r#"{"lrc":{"lyric":"[00:01]OK"}}"#,
+            r#"{"yrc":{"lyric":" "},"lrc":{"lyric":"[00:01]OK"}}"#,
+        ] {
+            let response: super::NeteaseLyricResponse = serde_json::from_str(data).unwrap();
+            assert_eq!(response.versions().collect::<Vec<_>>(), ["[00:01]OK"]);
         }
     }
 

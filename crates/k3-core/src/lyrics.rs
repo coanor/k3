@@ -1,5 +1,13 @@
 use std::time::Duration;
 
+/// A timed syllable, character or word from a YRC line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LyricWord {
+    pub at: Duration,
+    pub duration: Duration,
+    pub text: String,
+}
+
 /// One timestamped lyric line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LyricsLine {
@@ -7,28 +15,36 @@ pub struct LyricsLine {
     pub at: Duration,
     /// Text displayed at this position.
     pub text: String,
+    /// Empty for line-timed LRC.
+    pub words: Vec<LyricWord>,
     order: usize,
 }
 
-/// Parsed LRC lyrics ordered by playback position.
+/// Parsed LRC or YRC lyrics ordered by playback position.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LyricsTimeline {
     lines: Vec<LyricsLine>,
 }
 
 impl LyricsTimeline {
-    /// Parses timestamped lines from LRC text.
+    /// Parses timestamped lines from LRC or YRC text.
     #[must_use]
     pub fn parse(input: &str) -> Self {
         let mut lines = Vec::new();
         let mut order = 0;
 
-        for input_line in input.lines() {
+        for input_line in input.trim_start_matches('\u{feff}').lines() {
+            if let Some(line) = parse_yrc_line(input_line, order) {
+                lines.push(line);
+                order += 1;
+                continue;
+            }
             let (timestamps, text) = timestamps_and_text(input_line);
             for at in timestamps {
                 lines.push(LyricsLine {
                     at,
                     text: text.to_owned(),
+                    words: Vec::new(),
                     order,
                 });
                 order += 1;
@@ -66,6 +82,61 @@ impl LyricsTimeline {
             .partition_point(|line| line.at <= adjusted)
             .checked_sub(1)
     }
+}
+
+// YRC uses absolute milliseconds for both line and word timestamps.
+// Only numeric triples start words. Literal parentheses belong to the text.
+fn parse_yrc_line(line: &str, order: usize) -> Option<LyricsLine> {
+    let (header, body) = line.strip_prefix('[')?.split_once(']')?;
+    let (start, length) = header.split_once(',')?;
+    let at = Duration::from_millis(start.parse().ok()?);
+    length.parse::<u64>().ok()?;
+
+    let mut markers = body
+        .match_indices('(')
+        .filter_map(|(offset, _)| {
+            let rest = &body[offset + 1..];
+            let end = rest.find(['(', ')'])?;
+            if rest.as_bytes()[end] != b')' {
+                return None;
+            }
+            let timing = &rest[..end];
+            let mut fields = timing.split(',');
+            let start = fields.next()?.parse::<u64>().ok()?;
+            let duration = fields.next()?.parse::<u64>().ok()?;
+            fields.next()?.parse::<i32>().ok()?;
+            if fields.next().is_some() {
+                return None;
+            }
+            Some((offset, offset + timing.len() + 2, start, duration))
+        })
+        .peekable();
+    if markers.peek()?.0 != 0 {
+        return None;
+    }
+    let mut text = String::new();
+    let mut words = Vec::new();
+    while let Some((_, from, start, duration)) = markers.next() {
+        let end = markers.peek().map_or(body.len(), |marker| marker.0);
+        let word = &body[from..end];
+        if !word.is_empty() {
+            text.push_str(word);
+            words.push(LyricWord {
+                at: Duration::from_millis(start),
+                duration: Duration::from_millis(duration),
+                text: word.to_owned(),
+            });
+        }
+    }
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(LyricsLine {
+        at,
+        text,
+        words,
+        order,
+    })
 }
 
 fn timestamps_and_text(line: &str) -> (Vec<Duration>, &str) {
@@ -106,4 +177,38 @@ fn parse_timestamp(token: &str) -> Option<Duration> {
     Some(Duration::from_millis(
         minutes * 60_000 + seconds * 1_000 + millis,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yrc_uses_absolute_times_and_preserves_literal_text() {
+        let timeline = LyricsTimeline::parse(
+            "{\"t\":0,\"c\":[]}\n[2000,1600](2100,250,0)甲(2350,1200,0)乙 (A)\n[00:01.00]Intro",
+        );
+        assert_eq!(timeline.lines()[0].words, []);
+        let line = timeline.line_at(Duration::from_millis(2200), 0).unwrap();
+        assert_eq!(line.at, Duration::from_secs(2));
+        assert_eq!(line.text, "甲乙 (A)");
+        assert_eq!(line.words.len(), 2);
+        assert_eq!(line.words[1].at, Duration::from_millis(2350));
+        assert_eq!(line.words[1].duration, Duration::from_millis(1200));
+        assert_eq!(line.words[1].text, "乙 (A)");
+    }
+
+    #[test]
+    fn invalid_or_empty_yrc_does_not_replace_lrc() {
+        let timeline = LyricsTimeline::parse(
+            "[4,10]bad\n[5,10](5,x,0)bad\n[6,10](6,10,0)  \n[00:02.00][00:03.00]OK",
+        );
+        assert_eq!(timeline.lines().len(), 2);
+        assert!(
+            timeline
+                .lines()
+                .iter()
+                .all(|line| line.words.is_empty() && line.text == "OK")
+        );
+    }
 }

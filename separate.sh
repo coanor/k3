@@ -26,7 +26,7 @@ default_output_dir="${K3_OUTPUT_DIR:-/mnt/h/CloudMusic/k3}"
 device="${K3_DEVICE:-auto}"
 
 usage() {
-    echo "usage: $0 -f AUDIO_FILE... [-d PROJECTS_DIR] [--device auto|cpu|gpu]" >&2
+    echo "usage: $0 (-f AUDIO_FILE... | -p PROJECT_DIR) [-d PROJECTS_DIR] [--device auto|cpu|gpu]" >&2
     echo "default projects directory: $default_output_dir" >&2
     echo "set K3_PRESERVE_BACKING_VOCALS=false to disable keeping backing vocals in accompaniment" >&2
 }
@@ -56,6 +56,7 @@ PY
 }
 
 input_args=()
+project_arg=""
 output_arg="$default_output_dir"
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -80,6 +81,14 @@ while [[ $# -gt 0 ]]; do
                 usage
                 exit 2
             fi
+            ;;
+        -p)
+            if [[ -n "$project_arg" || -z "${2:-}" ]]; then
+                usage
+                exit 2
+            fi
+            project_arg="$2"
+            shift 2
             ;;
         -d)
             if [[ $# -lt 2 ]]; then
@@ -112,7 +121,8 @@ case "$device" in
     *) echo "k3-separate: device must be auto, cpu, or gpu" >&2; exit 2 ;;
 esac
 
-if [[ ${#input_args[@]} -eq 0 ]]; then
+if [[ -n "$project_arg" && ${#input_args[@]} -ne 0 ]] ||
+    [[ -z "$project_arg" && ${#input_args[@]} -eq 0 ]]; then
     usage
     exit 2
 fi
@@ -132,6 +142,16 @@ fi
 input_paths=()
 project_names=()
 project_dirs=()
+if [[ -n "$project_arg" ]]; then
+    if ! project_dir="$(realpath -e -- "$project_arg")" ||
+        [[ "$(dirname -- "$project_dir")" != "$projects_dir" || ! -f "$project_dir/project.json" ]]; then
+        echo "k3-separate: invalid project directory: $project_arg" >&2
+        exit 1
+    fi
+    input_paths+=("$project_dir")
+    project_names+=("$(basename -- "$project_dir")")
+    project_dirs+=("$project_dir")
+fi
 declare -A seen_projects=()
 for input_arg in "${input_args[@]}"; do
     if ! input_path="$(realpath -e -- "$input_arg")" || [[ ! -f "$input_path" ]]; then
@@ -244,6 +264,9 @@ for index in "${!input_paths[@]}"; do
         fi
         replacing=1
         echo "k3-separate: re-separating existing project with current settings: $project_dir" >&2
+    elif [[ -n "$project_arg" ]]; then
+        echo "k3-separate: project disappeared: $project_dir" >&2
+        exit 1
     else
         echo "k3-separate: creating project for $input_path" >&2
         if ! "$k3_bin" new \

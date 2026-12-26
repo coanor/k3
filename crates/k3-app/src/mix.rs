@@ -10,7 +10,7 @@ use k3_core::{
     FileProjectRepository, Project, ProjectPath, RecordingTiming, SeparationState,
     VocalEffectPreset,
 };
-use rodio::{ChannelCount, Decoder, SampleRate, source::UniformSourceIterator};
+use rodio::{ChannelCount, Decoder, SampleRate, Source, source::UniformSourceIterator};
 
 use crate::effects::VocalEffect;
 
@@ -114,16 +114,15 @@ fn prepare_take_render(
     if takes.canonicalize()? != takes {
         return Err("take render directory is redirected outside its project location".into());
     }
-    let timestamp = take_id.strip_prefix("take-").and_then(|timestamp| {
-        chrono::DateTime::parse_from_str(timestamp, crate::recording::TAKE_TIMESTAMP_FORMAT).ok()
-    });
+    let timestamp = crate::recording::take_timestamp(take_id);
     let version = uuid::Uuid::new_v4();
+    let extension = crate::RecordingFormat::for_take(take).mix_extension();
     let filename = match timestamp {
         Some(timestamp) => format!(
-            "take-{}-mix-{version}.wav",
+            "take-{}-mix-{version}.{extension}",
             timestamp.format(crate::recording::TAKE_TIMESTAMP_FORMAT)
         ),
-        None => format!("mix-{version}.wav"),
+        None => format!("mix-{version}.{extension}"),
     };
     let relative_path = ProjectPath::new(format!("takes/{filename}"))?;
     let rendered = PreparedTakeRender {
@@ -131,26 +130,33 @@ fn prepare_take_render(
         relative_path,
         committed: false,
     };
+    let staged = tempfile::NamedTempFile::new_in(&takes)?.into_temp_path();
     render_mix(
         &separation.accompaniment.resolve(project.root()),
         &take.dry_audio().resolve(project.root()),
-        &rendered.path,
+        &staged,
         take.compensation_ms(project.latency_compensation_ms()),
         project.key_shift_semitones(),
-        VocalMix {
+        MixOptions {
             preset,
             percent: take.vocal_level_percent(),
+            keep_backing_outro: take.keep_backing_outro(),
         },
         None,
     )?;
+    if extension == "wav" {
+        staged.persist_noclobber(&rendered.path)?;
+    } else {
+        crate::take_audio::encode(&staged, &rendered.path)?;
+    }
     Ok(rendered)
 }
 
-/// 将干声效果和完整伴奏合成为立体声 WAV，伴奏使用指定调号。
+/// Renders the recorded interval with the backing at the requested key.
 ///
 /// # Errors
 ///
-/// 音频不可读、干声不是有效的 32 位浮点 WAV，或输出写入失败时返回错误。
+/// Returns an error if the audio cannot be decoded or the output cannot be written.
 pub fn render_take_mix(
     backing_path: &Path,
     dry_path: &Path,
@@ -165,21 +171,23 @@ pub fn render_take_mix(
         destination,
         latency_compensation_ms,
         key_shift_semitones,
-        VocalMix {
+        MixOptions {
             preset: effect_preset,
             percent: None,
+            keep_backing_outro: false,
         },
         None,
     )
 }
 
 #[derive(Clone, Copy)]
-struct VocalMix {
+struct MixOptions {
     preset: VocalEffectPreset,
     percent: Option<u16>,
+    keep_backing_outro: bool,
 }
 
-impl VocalMix {
+impl MixOptions {
     fn gain(self, samples: &[f32], channels: usize, inputs: [usize; 2], rate: u32) -> f32 {
         let Some(percent) = self.percent else {
             return LEGACY_VOICE_GAIN;
@@ -239,12 +247,33 @@ pub fn render_recorded_take(
         destination,
         project_ms,
         key_shift_semitones,
-        VocalMix {
+        MixOptions {
             preset: take.effect_preset(),
             percent: take.vocal_level_percent(),
+            keep_backing_outro: take.keep_backing_outro(),
         },
         Some(timing),
     )
+}
+
+fn read_dry(path: &Path) -> Result<(Vec<f32>, usize, SampleRate), Box<dyn Error>> {
+    if path.extension().is_some_and(|ext| ext == "flac") {
+        let decoder = Decoder::try_from(File::open(path)?)?;
+        let channels = usize::from(decoder.channels().get());
+        let rate = decoder.sample_rate();
+        return Ok((decoder.collect(), channels, rate));
+    }
+    let mut reader = hound::WavReader::open(path)?;
+    let spec = reader.spec();
+    if spec.sample_format != hound::SampleFormat::Float || spec.bits_per_sample != 32 {
+        return Err("dry take must be a 32-bit float WAV or FLAC".into());
+    }
+    let rate = SampleRate::new(spec.sample_rate).ok_or("dry take sample rate is zero")?;
+    if spec.channels == 0 {
+        return Err("dry take channel count is zero".into());
+    }
+    let samples = reader.samples::<f32>().collect::<Result<_, _>>()?;
+    Ok((samples, usize::from(spec.channels), rate))
 }
 
 fn render_mix(
@@ -253,21 +282,11 @@ fn render_mix(
     destination: &Path,
     project_ms: i32,
     key_shift_semitones: i8,
-    vocals: VocalMix,
+    options: MixOptions,
     timing: Option<&RecordingTiming>,
 ) -> Result<(), Box<dyn Error>> {
-    let mut dry_reader = hound::WavReader::open(dry_path)?;
-    let dry_spec = dry_reader.spec();
-    if dry_spec.sample_format != hound::SampleFormat::Float || dry_spec.bits_per_sample != 32 {
-        return Err("dry take must be a 32-bit float WAV".into());
-    }
-    let sample_rate =
-        SampleRate::new(dry_spec.sample_rate).ok_or("dry take sample rate is zero")?;
-    if dry_spec.channels == 0 {
-        return Err("dry take channel count is zero".into());
-    }
-    let dry_samples: Vec<f32> = dry_reader.samples::<f32>().collect::<Result<_, _>>()?;
-    let dry_channels = usize::from(dry_spec.channels);
+    let (dry_samples, dry_channels, sample_rate) = read_dry(dry_path)?;
+    let rate = sample_rate.get();
     let frames = dry_samples.len() / dry_channels;
 
     let open_backing = || -> Result<_, Box<dyn Error>> {
@@ -286,40 +305,38 @@ fn render_mix(
     if timing.is_some()
         && std::env::var_os("K3_DIAGNOSE_BLEED").as_deref() == Some(std::ffi::OsStr::new("1"))
     {
-        let observed = crate::alignment::diagnose_bleed(
-            &dry_samples,
-            dry_channels,
-            open_backing()?,
-            dry_spec.sample_rate,
-        );
+        let observed =
+            crate::alignment::diagnose_bleed(&dry_samples, dry_channels, open_backing()?, rate);
         eprintln!(
             "Recording timing: applied {offset_ms} ms, diagnostic bleed offset (ms): {observed:?}"
         );
     }
-    let mut backing = open_backing()?;
+    // On partial takes, let delayed vocals and reverb ring out alone.
+    let backing_limit = if options.keep_backing_outro {
+        usize::MAX
+    } else {
+        frames.saturating_mul(2)
+    };
+    let mut backing = open_backing()?.take(backing_limit);
     let inputs @ [left_input, right_input] = vocal_inputs(&dry_samples, dry_channels);
-    let voice_gain = vocals.gain(&dry_samples, dry_channels, inputs, dry_spec.sample_rate);
-    let voice_offset_frames = i64::from(offset_ms) * i64::from(dry_spec.sample_rate) / 1_000;
+    let voice_gain = options.gain(&dry_samples, dry_channels, inputs, rate);
+    let voice_offset_frames = i64::from(offset_ms) * i64::from(rate) / 1_000;
     let spec = hound::WavSpec {
         channels: 2,
-        sample_rate: dry_spec.sample_rate,
+        sample_rate: rate,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let mut effect = VocalEffect::new(vocals.preset, dry_spec.sample_rate);
+    let mut effect = VocalEffect::new(options.preset, rate);
     let delay = usize::try_from(-voice_offset_frames).unwrap_or(0);
-    let minimum_frames = frames
+    let output_frames = frames
         .saturating_add(delay)
         .saturating_add(effect.tail_frames());
     let mut writer = hound::WavWriter::create(destination, spec)?;
     let mut peak = 0.0_f32;
-    let mut frame = 0;
-    loop {
+    for frame in 0..output_frames {
         let backing_left = backing.next();
         let backing_right = backing.next();
-        if frame >= minimum_frames && backing_left.is_none() && backing_right.is_none() {
-            break;
-        }
         let dry_frame = i64::try_from(frame)? + voice_offset_frames;
         let left =
             dry_sample(&dry_samples, dry_channels, frames, dry_frame, left_input) * voice_gain;
@@ -334,7 +351,11 @@ fn render_mix(
             peak = peak.max(sample.abs());
             writer.write_sample(sample)?;
         }
-        frame += 1;
+    }
+    for sample in backing {
+        let sample = sample * BACKING_GAIN;
+        peak = peak.max(sample.abs());
+        writer.write_sample(sample)?;
     }
     writer.finalize()?;
     if peak > MIX_PEAK {
@@ -392,9 +413,10 @@ mod tests {
 
     #[test]
     fn automatic_level_uses_active_audio_and_keeps_a_single_gain() {
-        let mix = super::VocalMix {
+        let mix = super::MixOptions {
             preset: VocalEffectPreset::Clean,
             percent: Some(100),
+            keep_backing_outro: false,
         };
         let gain = |value: f32| mix.gain(&[value; 1000], 1, [0, 0], 1000);
         assert!((gain(0.03) - 2.0).abs() < 0.0001);
@@ -475,7 +497,7 @@ mod tests {
             })
             .collect();
         write_wav_at_rate(&backing, 2, 44_100, &samples);
-        write_wav_at_rate(&dry, 2, 48_000, &[0.0; 2]);
+        write_wav_at_rate(&dry, 2, 48_000, &vec![0.0; 48_000]);
         render_take_mix(&backing, &dry, &mix, 0, -6, VocalEffectPreset::Clean).unwrap();
 
         let decoder = rodio::Decoder::try_from(fs::File::open(&backing).unwrap()).unwrap();
@@ -487,7 +509,7 @@ mod tests {
         );
         let mut reader = hound::WavReader::open(mix).unwrap();
         assert_eq!(reader.spec().sample_rate, 48_000);
-        assert!(reader.duration() >= 23_990);
+        assert_eq!(reader.duration(), 24_000);
         for (sample, expected) in reader.samples::<f32>().zip(reference) {
             assert!((sample.unwrap() - expected * super::BACKING_GAIN).abs() < 0.00001);
         }
@@ -702,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn continues_backing_after_recording_stops() {
+    fn stops_backing_at_the_recorded_length() {
         let sandbox = tempfile::tempdir().unwrap();
         let dry = sandbox.path().join("dry.wav");
         let backing = sandbox.path().join("backing.wav");
@@ -717,12 +739,8 @@ mod tests {
             .samples::<f32>()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert_eq!(samples.len(), 16);
-        assert!(
-            samples[8..]
-                .iter()
-                .all(|sample| (*sample - 0.13).abs() < 0.001)
-        );
+        assert_eq!(samples.len(), 8);
+        assert!(samples.iter().all(|sample| (*sample - 0.53).abs() < 0.001));
     }
 
     #[test]
@@ -751,7 +769,7 @@ mod tests {
         let mut impulse = vec![0.0; 100];
         impulse[0] = 0.1;
         write_wav_at_rate(&dry, 1, 1_000, &impulse);
-        write_wav_at_rate(&backing, 2, 1_000, &[0.0; 200]);
+        write_wav_at_rate(&backing, 2, 1_000, &vec![0.2; 8000]);
 
         render_take_mix(&backing, &dry, &mix, 0, 0, VocalEffectPreset::Church).unwrap();
 
@@ -759,7 +777,16 @@ mod tests {
         let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
         assert!(samples.len() > impulse.len() * 2);
         assert!(samples.iter().all(|sample| sample.is_finite()));
-        assert!(samples[2..].iter().any(|sample| sample.abs() > 0.001));
+        let tail = &samples[impulse.len() * 2..];
+        assert!(tail.iter().any(|sample| sample.abs() > 0.001));
+        // Anything in the accompaniment after stop must be inaudible.
+        write_wav_at_rate(&backing, 2, 1_000, &[0.2; 200]);
+        let short = sandbox.path().join("short.wav");
+        render_take_mix(&backing, &dry, &short, 0, 0, VocalEffectPreset::Church).unwrap();
+        assert_eq!(
+            fs::read(short).unwrap(),
+            fs::read(sandbox.path().join("mix.wav")).unwrap()
+        );
     }
 
     #[test]

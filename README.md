@@ -181,6 +181,9 @@ On Linux, install the ALSA and Fontconfig development files and `pkg-config`.
 The x86-64 and ARM64 GNU/Linux builds load `libjack.so.0` at recording time, so
 the JACK development package is optional.
 
+For compressed takes and the codec tests, put FFmpeg with FLAC and libopus support on `PATH`.
+K3 looks in `runtime/bin` beside the executable first.
+
 ```bash
 rustup show active-toolchain
 cargo test --workspace --locked
