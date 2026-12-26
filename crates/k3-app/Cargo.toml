@@ -21,6 +21,7 @@ uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.26.0"
+maolan-asio = "0.0.1"
 
 [dev-dependencies]
 tempfile.workspace = true

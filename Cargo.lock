@@ -3558,6 +3558,7 @@ dependencies = [
  "k3-audio",
  "k3-core",
  "lofty",
+ "maolan-asio",
  "rodio",
  "rtrb",
  "serde",
@@ -3925,6 +3926,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a1b95cd5421ec55b445b5ae102f5ea0e768de1f82bd3001e11f426c269c3aea"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "maolan-asio"
+version = "0.0.1"
+dependencies = [
+ "windows 0.62.2",
 ]
 
 [[package]]

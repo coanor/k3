@@ -131,8 +131,7 @@ impl GuiRecordingController {
         }
         playback.prepare_recording()?;
 
-        let mut recorder =
-            AudioRecorder::start(&paths.dry_temporary_path, playback.monitor_player(), false)?;
+        let mut recorder = playback.begin_capture(&paths.dry_temporary_path, false)?;
         recorder.calibrate(corrections);
         recorder.set_monitor_level(self.levels.monitor);
         recorder.set_monitoring(monitoring);

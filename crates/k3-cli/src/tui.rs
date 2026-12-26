@@ -997,11 +997,10 @@ impl App {
             }
         };
         let backing_key_shift_semitones = self.session.project().key_shift_semitones();
-        let recorder = match AudioRecorder::start(
-            &paths.dry_temporary_path,
-            self.playback.monitor_player(),
-            self.monitoring_enabled,
-        ) {
+        let recorder = match self
+            .playback
+            .begin_capture(&paths.dry_temporary_path, self.monitoring_enabled)
+        {
             Ok(recorder) => recorder,
             Err(error) => {
                 self.recording_message = Some(error.to_string());
@@ -1011,12 +1010,14 @@ impl App {
         let device = recorder.device().to_owned();
         if let Err(error) = self.playback.start_recording_playback(&recorder) {
             let _ = recorder.stop();
+            self.playback.end_capture();
             let _ = fs::remove_file(&paths.dry_temporary_path);
             self.recording_message = Some(error.to_string());
             return;
         }
         if let Err(error) = self.session.start() {
             let _ = recorder.stop();
+            self.playback.end_capture();
             let _ = fs::remove_file(&paths.dry_temporary_path);
             self.recording_message = Some(error.to_string());
             return;
@@ -1049,7 +1050,9 @@ impl App {
             let _ = self.session.abort();
             return false;
         };
-        let summary = match active.recorder.stop_on_timeline(&active.dry_final_path) {
+        let result = active.recorder.stop_on_timeline(&active.dry_final_path);
+        self.playback.end_capture();
+        let summary = match result {
             Ok(summary) => summary,
             Err(error) => {
                 let _ = self.session.abort();

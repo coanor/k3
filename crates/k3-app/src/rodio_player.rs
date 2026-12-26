@@ -61,13 +61,20 @@ impl StreamEpoch {
     }
 }
 
-struct OutputClock {
+pub(crate) struct OutputClock {
     epoch: OnceLock<StreamEpoch>,
     origin: Instant,
     frame_ns: AtomicU64,
 }
 
 impl OutputClock {
+    #[cfg(windows)]
+    pub(crate) fn set_frame(&self, at: Instant) {
+        let ns =
+            u64::try_from(at.saturating_duration_since(self.origin).as_nanos()).unwrap_or(u64::MAX);
+        self.frame_ns.store(ns, Ordering::Relaxed);
+    }
+
     fn new() -> Self {
         Self {
             epoch: OnceLock::new(),
@@ -114,6 +121,9 @@ impl OutputClock {
 }
 
 enum RenderStream {
+    // The recorder owns the ASIO stream so it closes immediately on stop.
+    #[cfg(windows)]
+    Asio,
     Cpal {
         _stream: cpal::Stream,
     },
@@ -241,6 +251,57 @@ impl Output {
 }
 
 impl AudioPlayer {
+    #[cfg(windows)]
+    pub(crate) fn duplex(rate: u32) -> Option<(Self, rodio::mixer::MixerSource, Arc<OutputClock>)> {
+        let (mixer, samples) = mixer(ChannelCount::new(2)?, SampleRate::new(rate)?);
+        let player = Player::connect_new(&mixer);
+        player.pause();
+        let clock = Arc::new(OutputClock::new());
+        let device = Output::Timed {
+            _stream: RenderStream::Asio,
+            mixer,
+            clock: Arc::clone(&clock),
+            endpoint: None,
+        };
+        Some((
+            Self {
+                device,
+                player,
+                duration: None,
+                start: Arc::default(),
+                stream_error: Arc::default(),
+            },
+            samples,
+            clock,
+        ))
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn append_silence(&self, clock: &Arc<OutputClock>, rate: u32) {
+        let silence = rodio::buffer::SamplesBuffer::new(
+            ChannelCount::new(2).unwrap(),
+            SampleRate::new(rate).unwrap(),
+            vec![0.0; 2 * rate as usize],
+        );
+        self.player
+            .append(clock.mark_source(silence, Arc::clone(&self.start)));
+    }
+
+    #[cfg_attr(not(windows), allow(clippy::unused_self))]
+    pub(crate) fn is_duplex(&self) -> bool {
+        #[cfg(windows)]
+        if matches!(
+            self.device,
+            Output::Timed {
+                _stream: RenderStream::Asio,
+                ..
+            }
+        ) {
+            return true;
+        }
+        false
+    }
+
     /// Presentation cursor of the output buffer being filled. Use the
     /// command time if a backend provides no usable presentation clock.
     pub(crate) fn presentation_cursor(&self) -> Option<Instant> {
@@ -377,7 +438,11 @@ impl AudioPlayer {
         } else {
             self.player.append(source);
         }
-        self.player.try_seek(position)?;
+        // A new duplex source begins at zero before its driver has started.
+        // Waiting for a seek acknowledgement here would block its first callback.
+        if !self.is_duplex() || !position.is_zero() {
+            self.player.try_seek(position)?;
+        }
         if should_play {
             self.player.play();
         } else {

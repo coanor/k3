@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/k3-core", "crates/k3-audio", "crates/k3-app", "crates/k3-cli", "crates/k3-gui"]
-exclude = ["vendor/rookie-cookies"]
+exclude = ["vendor/rookie-cookies", "vendor/maolan-asio"]
 resolver = "2"
 
 [workspace.package]
@@ -26,4 +26,5 @@ all = "warn"
 pedantic = "warn"
 
 [patch.crates-io]
+maolan-asio = { path = "vendor/maolan-asio" }
 rookie-cookies = { path = "vendor/rookie-cookies" }

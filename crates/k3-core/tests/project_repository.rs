@@ -187,9 +187,18 @@ fn aligned_dry_recordings_apply_only_the_remaining_device_correction() {
         ..Default::default()
     };
     assert_eq!(timing.compensation_ms(0), 0);
+    assert!(!serde_json::to_string(&timing).unwrap().contains("asio"));
+    timing.asio = Some(k3_core::AsioTiming {
+        sample_rate: 48_000,
+        buffer_frames: 192,
+        input_latency_frames: 412,
+        output_latency_frames: 460,
+    });
+    assert_eq!(timing.compensation_ms(0), 0);
     timing.device_correction_ms = Some(-12);
     let stored = serde_json::to_string(&timing).unwrap();
     let restored: k3_core::RecordingTiming = serde_json::from_str(&stored).unwrap();
+    assert_eq!(restored.asio, timing.asio);
     assert_eq!(restored.compensation_ms(0), -12);
     assert_eq!(restored.compensation_ms(35), 35);
 }

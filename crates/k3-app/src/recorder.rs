@@ -23,7 +23,11 @@ use crate::{
     rodio_player::{PlaybackStart, StreamEpoch},
 };
 
+#[cfg(windows)]
+pub(crate) mod asio;
 mod calibration;
+#[cfg(any(windows, test))]
+mod duplex_clock;
 mod timeline;
 pub use calibration::{Calibration, CalibrationError, calibrate_recording_route};
 use timeline::{CaptureLog, Change, Stamp};
@@ -171,6 +175,7 @@ fn recording_timing(capture: Option<Instant>, start: Option<&PlaybackStart>) -> 
             .or_else(|| command.zip(output).and_then(signed_ms)),
         device_correction_ms: Some(0),
         timeline_aligned: false,
+        asio: None,
         acoustic_offset_ms: None,
     }
 }
@@ -254,6 +259,17 @@ fn duration_to_frames(duration: Duration, sample_rate: u32) -> Result<usize, Box
     Ok(usize::try_from(frames)?)
 }
 
+enum InputStream {
+    Cpal {
+        _stream: cpal::Stream,
+    },
+    #[cfg(windows)]
+    Asio {
+        _stream: asio::Stream,
+        timing: k3_core::AsioTiming,
+    },
+}
+
 /// 从默认输入设备采集音频，并在专用线程中写入 float WAV。
 ///
 /// 音频设备回调不会执行文件系统 I/O。
@@ -262,7 +278,7 @@ pub struct AudioRecorder {
     playback_start: Option<Arc<PlaybackStart>>,
     route: Option<RecordingRoute>,
     correction_ms: i32,
-    stream: cpal::Stream,
+    stream: InputStream,
     sender: SyncSender<WriterMessage>,
     writer: JoinHandle<Result<CaptureLog, String>>,
     changes: Vec<Change>,
@@ -361,9 +377,38 @@ impl AudioRecorder {
         let supported_buffer_size = *supported.buffer_size();
         let mut config: cpal::StreamConfig = supported.into();
         config.buffer_size = audio_config::input_buffer_size(&supported_buffer_size);
+        let route = Endpoint::new(&device, &config)
+            .zip(monitor_player.and_then(AudioPlayer::endpoint))
+            .map(|(mic, output)| mic.paired_with(output));
+        Self::open_capture(
+            destination,
+            monitor_player,
+            monitor_enabled,
+            &config,
+            format!(
+                "{device_name} ({} Hz, {} ch, {sample_format})",
+                config.sample_rate, config.channels
+            ),
+            route,
+            |state, monitor| {
+                let stream = build_stream(&device, &config, sample_format, state, monitor)?;
+                stream.play()?;
+                Ok(InputStream::Cpal { _stream: stream })
+            },
+        )
+    }
+
+    fn open_capture(
+        destination: &Path,
+        monitor_player: Option<&AudioPlayer>,
+        monitor_enabled: bool,
+        config: &cpal::StreamConfig,
+        device: String,
+        route: Option<RecordingRoute>,
+        start: impl FnOnce(CaptureState, Option<MonitorTap>) -> Result<InputStream, Box<dyn Error>>,
+    ) -> Result<Self, Box<dyn Error>> {
         let channels = config.channels;
         let sample_rate = config.sample_rate;
-
         let spec = hound::WavSpec {
             channels,
             sample_rate,
@@ -378,15 +423,9 @@ impl AudioRecorder {
         let captured_samples = Arc::new(AtomicU64::new(0));
         let pause = Arc::new(PauseGate::default());
         let stream_error = Arc::new(Mutex::new(None));
-        let (monitor_tap, monitor_control) = open_monitor(monitor_player, &config, monitor_enabled);
-        let route = Endpoint::new(&device, &config)
-            .zip(monitor_player.and_then(AudioPlayer::endpoint))
-            .map(|(mic, output)| mic.paired_with(output));
+        let (monitor_tap, monitor_control) = open_monitor(monitor_player, config, monitor_enabled);
         let first_capture = Arc::new(CaptureTimes::default());
-        let stream = match build_stream(
-            &device,
-            &config,
-            sample_format,
+        let stream = match start(
             CaptureState {
                 epoch: monitor_player.and_then(AudioPlayer::epoch),
                 first_capture: Arc::clone(&first_capture),
@@ -406,13 +445,6 @@ impl AudioRecorder {
                 return Err(error);
             }
         };
-        if let Err(error) = stream.play() {
-            let _ = sender.send(WriterMessage::Finish);
-            let _ = writer_thread.join();
-            let _ = fs::remove_file(destination);
-            return Err(error.into());
-        }
-
         Ok(Self {
             first_capture,
             route,
@@ -424,7 +456,7 @@ impl AudioRecorder {
             changes: Vec::new(),
             overrun,
             stream_error,
-            device: format!("{device_name} ({sample_rate} Hz, {channels} ch, {sample_format})"),
+            device,
             sample_rate,
             channels,
             destination: destination.to_path_buf(),
@@ -514,6 +546,11 @@ impl AudioRecorder {
                 thread::sleep(Duration::from_millis(1));
             }
         }
+        let asio = match &self.stream {
+            InputStream::Cpal { .. } => None,
+            #[cfg(windows)]
+            InputStream::Asio { timing, .. } => Some(*timing),
+        };
         drop(self.stream);
         if let Some(control) = &self.monitor_control {
             control.close();
@@ -549,6 +586,7 @@ impl AudioRecorder {
         };
         let mut timing =
             recording_timing(self.first_capture.median(), self.playback_start.as_deref());
+        timing.asio = asio;
         timing.device_correction_ms = Some(self.correction_ms);
         if let Some(path) = destination {
             let zero = self
@@ -611,20 +649,10 @@ where
     T: Sample + SizedSample + Copy,
     f32: FromSample<T>,
 {
-    let CaptureState {
-        epoch,
-        first_capture,
-        sender,
-        overrun,
-        captured_samples,
-        pause,
-        stream_error: error_state,
-    } = state;
-    let channels = u64::from(config.channels);
+    let epoch = state.epoch;
     let rate = config.sample_rate;
-    let mut collected = 0;
-    let mut lost_frames = 0;
-    let mut resumed = false;
+    let error_state = Arc::clone(&state.stream_error);
+    let mut submit = packet_sink(state, u64::from(config.channels), rate);
     Ok(device.build_input_stream(
         config,
         move |data: &[T], info| {
@@ -633,59 +661,11 @@ where
             }
             let arrival = Instant::now();
             let capture = packet_origin(epoch, arrival, info.timestamp(), 0, rate);
-            let stamp = Stamp {
-                capture,
-                arrival,
-                lost_frames,
-                resumed,
-            };
             let samples: Vec<f32> = data.iter().copied().map(f32::from_sample).collect();
             if let Some(monitor) = &mut monitor {
                 monitor.send(&samples);
             }
-            if pause.skips(capture.unwrap_or(arrival)) {
-                if first_capture.stop.get().is_some() {
-                    first_capture.drained.store(true, Ordering::Release);
-                }
-                collected = CLOCK_PACKETS;
-                resumed = true;
-                lost_frames = 0;
-                return;
-            }
-            let sample_count = u64::try_from(samples.len()).unwrap_or(u64::MAX);
-            match sender.try_send(WriterMessage::Samples(samples, stamp)) {
-                Ok(()) => {
-                    resumed = false;
-                    lost_frames = 0;
-                    if collected < CLOCK_PACKETS
-                        && let Some(time) = capture.and_then(|at| {
-                            at.checked_sub(frame_duration(
-                                captured_samples.load(Ordering::Relaxed) / channels,
-                                rate,
-                            ))
-                        })
-                    {
-                        let _ = first_capture.estimates[collected].set(time);
-                        collected += 1;
-                    }
-                    captured_samples.fetch_add(sample_count, Ordering::Relaxed);
-                    first_capture.packets.fetch_add(1, Ordering::Release);
-                    if let Some(stop) = first_capture.stop.get() {
-                        let end = capture.map_or(arrival, |at| {
-                            at + frame_duration(sample_count / channels, rate)
-                        });
-                        if end >= *stop {
-                            first_capture.drained.store(true, Ordering::Release);
-                        }
-                    }
-                }
-                Err(TrySendError::Full(_)) => {
-                    collected = CLOCK_PACKETS;
-                    lost_frames += sample_count / channels;
-                    overrun.store(true, Ordering::Relaxed);
-                }
-                Err(TrySendError::Disconnected(_)) => {}
-            }
+            submit(samples, capture, arrival, 0);
         },
         move |error| {
             if let Ok(mut state) = error_state.lock() {
@@ -694,6 +674,82 @@ where
         },
         None,
     )?)
+}
+
+// Keep pause boundaries, dropped packets and stop draining identical for
+// both device backends. Only the timestamp source differs.
+fn packet_sink(
+    state: CaptureState,
+    channels: u64,
+    rate: u32,
+) -> impl FnMut(Vec<f32>, Option<Instant>, Instant, u64) {
+    let CaptureState {
+        first_capture,
+        sender,
+        overrun,
+        captured_samples,
+        pause,
+        ..
+    } = state;
+    let mut collected = 0;
+    let mut lost_frames = 0;
+    let mut resumed = false;
+    move |samples, capture, arrival, skipped| {
+        if skipped != 0 {
+            lost_frames += skipped;
+            collected = CLOCK_PACKETS;
+            overrun.store(true, Ordering::Relaxed);
+        }
+        let stamp = Stamp {
+            capture,
+            arrival,
+            lost_frames,
+            resumed,
+        };
+        if pause.skips(capture.unwrap_or(arrival)) {
+            if first_capture.stop.get().is_some() {
+                first_capture.drained.store(true, Ordering::Release);
+            }
+            collected = CLOCK_PACKETS;
+            resumed = true;
+            lost_frames = 0;
+            return;
+        }
+        let sample_count = u64::try_from(samples.len()).unwrap_or(u64::MAX);
+        match sender.try_send(WriterMessage::Samples(samples, stamp)) {
+            Ok(()) => {
+                resumed = false;
+                lost_frames = 0;
+                if collected < CLOCK_PACKETS
+                    && let Some(time) = capture.and_then(|at| {
+                        at.checked_sub(frame_duration(
+                            captured_samples.load(Ordering::Relaxed) / channels,
+                            rate,
+                        ))
+                    })
+                {
+                    let _ = first_capture.estimates[collected].set(time);
+                    collected += 1;
+                }
+                captured_samples.fetch_add(sample_count, Ordering::Relaxed);
+                first_capture.packets.fetch_add(1, Ordering::Release);
+                if let Some(stop) = first_capture.stop.get() {
+                    let end = capture.map_or(arrival, |at| {
+                        at + frame_duration(sample_count / channels, rate)
+                    });
+                    if end >= *stop {
+                        first_capture.drained.store(true, Ordering::Release);
+                    }
+                }
+            }
+            Err(TrySendError::Full(_)) => {
+                collected = CLOCK_PACKETS;
+                lost_frames += sample_count / channels;
+                overrun.store(true, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
 }
 
 fn input_config(

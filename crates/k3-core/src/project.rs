@@ -287,6 +287,16 @@ impl VocalEffectPreset {
     }
 }
 
+/// Driver values used to place the original ASIO input on the backing timeline.
+/// These are diagnostic values only. Mixing must not apply them a second time.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AsioTiming {
+    pub sample_rate: u32,
+    pub buffer_frames: u32,
+    pub input_latency_frames: u64,
+    pub output_latency_frames: u64,
+}
+
 /// Signed offsets on the recording timeline, in milliseconds.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RecordingTiming {
@@ -300,6 +310,8 @@ pub struct RecordingTiming {
     /// Frame zero of the dry WAV is already aligned to the backing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub timeline_aligned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asio: Option<AsioTiming>,
 }
 
 impl RecordingTiming {

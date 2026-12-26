@@ -154,7 +154,15 @@ with silence. When device timing is unavailable, K3 estimates timing from playba
 commands and incoming packets. Speech, noise and missed verses never shift the song.
 Earlier takes keep their saved timing.
 
-On Windows, K3 uses the playback device's position and the number of frames
+On Windows, K3 tries **Focusrite USB ASIO** when both default audio devices
+use Focusrite USB and the driver exposes two inputs and two outputs. Look
+for the driver name in the recording status. The backing and microphone share
+one stream. K3 uses the driver's current input and output latencies to align
+the dry track. Auto-calibration measures the Windows shared audio path, and
+its saved correction is ignored for ASIO takes. An explicit project offset
+still applies.
+
+If ASIO is unavailable, K3 uses the playback device's position and the number of frames
 already submitted to estimate when the backing reaches the output. If the
 device clock is unavailable at startup, K3 falls back to the previous playback
 method. Each method has its own calibration, so a correction saved with the
