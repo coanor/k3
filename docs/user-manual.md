@@ -135,6 +135,17 @@ The **gear button** opens Settings. Change the projects folder, volume, default 
 profile and interface language there. Changes save automatically; no configuration-file
 editing is needed. K3 reopens your last project paused when you launch it again.
 
+Choose **Name**, **Recorded**, or **Created** next to **Projects**. Click the
+arrow beside the menu to switch between ascending (∧) and descending (∨).
+For dates, ascending shows the oldest first. K3 remembers the order and applies
+it to search results. When sorting by recording time, songs without takes appear last.
+
+Right-click a song to open its project folder, see **Project details**, or choose
+**Delete project…**. Check the name and path before confirming. **Move to trash**
+moves the entire project folder, including all recordings and any other files
+inside it. Files outside that folder stay in place. If your system cannot trash
+the folder, K3 reports the error and leaves it in place.
+
 ## 3. Add a song
 
 1. Click **Separate song**, then **Choose files**. Select one or more audio files.
@@ -303,5 +314,9 @@ If the problem continues, open the **information button → About**, find the di
 path, and include that log and any copied error text when reporting the problem. A Windows
 startup error dialog also gives the log path if the GUI cannot open.
 
-Useful shortcuts when the main view has focus: **Space** play/pause, **1–4** switch tracks,
-**R** start/stop recording, **M** toggle monitoring, **L** find lyrics, **Esc** close a panel.
+In the rehearsal window, **Space** plays or pauses and **←** / **→** skip back or
+forward 5 seconds, even after you click a button or slider. In a text field or an
+open dialog, these keys stay with that control. Use **Enter** to activate a focused button.
+
+Use **1–4** to switch tracks, **R** to start or stop recording, **M** to toggle
+monitoring, **L** to find lyrics, and **Esc** to close a panel.

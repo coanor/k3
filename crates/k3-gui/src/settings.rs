@@ -86,6 +86,8 @@ impl SettingsWriterHandle {
 pub struct GuiSettings {
     pub schema_version: u32,
     pub projects_root: Option<PathBuf>,
+    #[serde(default)]
+    pub project_order: k3_app::ProjectOrder,
     pub volume: f32,
     #[serde(default)]
     pub recording: RecordingSettings,
@@ -106,6 +108,7 @@ impl Default for GuiSettings {
         Self {
             schema_version: SETTINGS_SCHEMA_VERSION,
             projects_root: None,
+            project_order: k3_app::ProjectOrder::default(),
             volume: 1.0,
             recording: RecordingSettings::default(),
             separation_profile: GuiSeparationProfile::default(),

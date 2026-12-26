@@ -67,6 +67,90 @@ msgstr "搜索项目"
 msgid "PROJECTS"
 msgstr "项目"
 
+msgid "Open project folder"
+msgstr "打开项目文件夹"
+
+msgid "Project details"
+msgstr "项目详情"
+
+msgid "Delete project…"
+msgstr "删除项目…"
+
+msgid "Delete this project?"
+msgstr "删除这个项目？"
+
+msgid "The entire folder will move to the system trash, including the source copy, separated tracks, lyrics, all takes and any other files inside."
+msgstr "整个文件夹将移至系统回收站，包括音源副本、分离音轨、歌词、所有录音和文件夹内的其他文件。"
+
+msgid "Move to trash"
+msgstr "移至回收站"
+
+msgid "Moving to trash…"
+msgstr "正在移至回收站…"
+
+msgid "Reading project…"
+msgstr "正在读取项目…"
+
+msgid "Source audio"
+msgstr "原始音频"
+
+msgid "Duration"
+msgstr "时长"
+
+msgid "Created"
+msgstr "创建时间"
+
+msgid "Last recording"
+msgstr "最近录音"
+
+msgid "Takes"
+msgstr "录音数量"
+
+msgid "Key (semitones)"
+msgstr "变调（半音）"
+
+msgid "Lyrics file"
+msgstr "歌词文件"
+
+msgid "Separation model"
+msgstr "分离模型"
+
+msgid "Folder size"
+msgstr "文件夹大小"
+
+msgid "Cannot open project folder: {error}"
+msgstr "无法打开项目文件夹：{error}"
+
+msgid "Cannot read project details: {error}"
+msgstr "无法读取项目详情：{error}"
+
+msgid "Cannot move project to trash: {error}"
+msgstr "无法将项目移至回收站：{error}"
+
+msgid "The project is busy. Try again when it is idle."
+msgstr "项目正在使用中，请稍后重试。"
+
+msgid "The project has changed. Refresh the project list and try again."
+msgstr "项目已更改，请刷新项目列表后重试。"
+
+msgid "Only project folders directly inside the projects folder can be deleted."
+msgstr "只能删除项目根目录下的实际项目文件夹。"
+
+msgid "Sort projects"
+msgstr "项目排序"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Recorded"
+msgstr "录音时间"
+
+msgid "Ascending, switch to descending"
+msgstr "当前为升序，点击切换为降序"
+
+msgid "Descending, switch to ascending"
+msgstr "当前为降序，点击切换为升序"
+
 msgid "Refresh projects"
 msgstr "刷新项目"
 

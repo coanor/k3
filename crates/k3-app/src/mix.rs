@@ -114,9 +114,7 @@ fn prepare_take_render(
     if takes.canonicalize()? != takes {
         return Err("take render directory is redirected outside its project location".into());
     }
-    let timestamp = take_id.strip_prefix("take-").and_then(|timestamp| {
-        chrono::DateTime::parse_from_str(timestamp, crate::recording::TAKE_TIMESTAMP_FORMAT).ok()
-    });
+    let timestamp = crate::recording::take_timestamp(take_id);
     let version = uuid::Uuid::new_v4();
     let extension = crate::RecordingFormat::for_take(take).mix_extension();
     let filename = match timestamp {

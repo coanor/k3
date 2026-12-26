@@ -541,6 +541,8 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             title: "First".into(),
             path: PathBuf::from("/projects/first"),
             source_available: true,
+            created_at: None,
+            last_recorded_at: None,
             document_revision: None,
         },
         ProjectSummary {
@@ -548,6 +550,8 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             title: "Second".into(),
             path: PathBuf::from("/projects/second"),
             source_available: true,
+            created_at: None,
+            last_recorded_at: None,
             document_revision: None,
         },
     ];
@@ -580,6 +584,8 @@ fn reopened_lyrics_search_rejects_the_previous_search_result() {
         title: "Same project".into(),
         path: PathBuf::from("/projects/same"),
         source_available: true,
+        created_at: None,
+        last_recorded_at: None,
         document_revision: None,
     };
     let mut app_data = app_data_with_projects(vec![project], project_id);
@@ -719,7 +725,8 @@ fn switching_projects_resets_a_previously_manipulated_timeline() {
     ui.set_loading(false);
     ui.set_duration_seconds(240.0);
     ui.set_playback_state(PlaybackState::Paused);
-    release_key(&ui, Key::RightArrow);
+    // Probe the slider with an unbound key release. Left and Right belong to playback.
+    release_key(&ui, Key::End);
 
     assert!(
         seeks

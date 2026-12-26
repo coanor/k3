@@ -2,7 +2,7 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use chrono::{DateTime, FixedOffset, Local};
@@ -17,6 +17,28 @@ use crate::{
     AudioRecorder, PlaybackCommand, PlaybackSnapshot, PlaybackStatus, RecordingFormat,
     RecordingSummary, SessionPlayback, SessionTrackKind, render_recorded_take,
 };
+
+pub(crate) fn take_timestamp(id: &str) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_str(id.strip_prefix("take-")?, TAKE_TIMESTAMP_FORMAT).ok()
+}
+
+/// Recording start times survive copying the project and rendering new mixes.
+pub(crate) fn recorded_at(project: &Project, take: &Take) -> Option<SystemTime> {
+    if let Some(timestamp) = take_timestamp(take.id()) {
+        return Some(timestamp.into());
+    }
+    // Older K3 releases used milliseconds since the Unix epoch.
+    if let Some(id) = take.id().strip_prefix("take-")
+        && id.len() == 13
+        && let Ok(millis) = id.parse()
+    {
+        return UNIX_EPOCH.checked_add(Duration::from_millis(millis));
+    }
+    fs::metadata(take.dry_audio().resolve(project.root()))
+        .ok()?
+        .modified()
+        .ok()
+}
 
 /// GUI 开始录音后可立即展示的信息。
 #[derive(Clone, Debug, PartialEq, Eq)]

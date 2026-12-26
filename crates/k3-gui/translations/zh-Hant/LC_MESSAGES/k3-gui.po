@@ -67,6 +67,90 @@ msgstr "搜尋專案"
 msgid "PROJECTS"
 msgstr "專案"
 
+msgid "Open project folder"
+msgstr "開啟專案資料夾"
+
+msgid "Project details"
+msgstr "專案詳情"
+
+msgid "Delete project…"
+msgstr "刪除專案…"
+
+msgid "Delete this project?"
+msgstr "刪除此專案？"
+
+msgid "The entire folder will move to the system trash, including the source copy, separated tracks, lyrics, all takes and any other files inside."
+msgstr "整個資料夾將移至系統回收筒，包括音源副本、分離音軌、歌詞、所有錄音和資料夾中的其他檔案。"
+
+msgid "Move to trash"
+msgstr "移至回收筒"
+
+msgid "Moving to trash…"
+msgstr "正在移至回收筒…"
+
+msgid "Reading project…"
+msgstr "正在讀取專案…"
+
+msgid "Source audio"
+msgstr "原始音訊"
+
+msgid "Duration"
+msgstr "時長"
+
+msgid "Created"
+msgstr "建立時間"
+
+msgid "Last recording"
+msgstr "最近錄音"
+
+msgid "Takes"
+msgstr "錄音數量"
+
+msgid "Key (semitones)"
+msgstr "移調（半音）"
+
+msgid "Lyrics file"
+msgstr "歌詞檔案"
+
+msgid "Separation model"
+msgstr "分離模型"
+
+msgid "Folder size"
+msgstr "資料夾大小"
+
+msgid "Cannot open project folder: {error}"
+msgstr "無法開啟專案資料夾：{error}"
+
+msgid "Cannot read project details: {error}"
+msgstr "無法讀取專案詳情：{error}"
+
+msgid "Cannot move project to trash: {error}"
+msgstr "無法將專案移至回收筒：{error}"
+
+msgid "The project is busy. Try again when it is idle."
+msgstr "專案正在使用中，請稍後再試。"
+
+msgid "The project has changed. Refresh the project list and try again."
+msgstr "專案已變更，請重新整理專案清單後再試。"
+
+msgid "Only project folders directly inside the projects folder can be deleted."
+msgstr "只能刪除專案根目錄下的實體專案資料夾。"
+
+msgid "Sort projects"
+msgstr "專案排序"
+
+msgid "Name"
+msgstr "名稱"
+
+msgid "Recorded"
+msgstr "錄音時間"
+
+msgid "Ascending, switch to descending"
+msgstr "目前為升冪，點擊切換為降冪"
+
+msgid "Descending, switch to ascending"
+msgstr "目前為降冪，點擊切換為升冪"
+
 msgid "Refresh projects"
 msgstr "刷新專案"
 

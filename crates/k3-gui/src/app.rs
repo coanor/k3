@@ -8,7 +8,7 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError},
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use crate::{
@@ -23,9 +23,10 @@ use crate::{
 };
 use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
-    PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectRevision,
-    ProjectSummary, RecordingFormat, RodioBackend, TrackKind, default_project_lyrics_query,
-    ensure_take_render, find_project_lyrics, lyric_countdown, save_project_lyrics,
+    PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectOrder,
+    ProjectRevision, ProjectSummary, RecordingFormat, RodioBackend, TrackKind,
+    default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_countdown,
+    save_project_lyrics,
 };
 use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -33,6 +34,7 @@ use slint::{ComponentHandle, LogicalSize, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 
 mod netease_gui;
+mod project_actions;
 mod updates_gui;
 
 slint::include_modules!();
@@ -287,6 +289,15 @@ fn run() -> Result<(), Box<dyn Error>> {
 fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn Error>> {
     slint::select_bundled_translation(settings.language.locale())?;
     ui.set_language_index(settings.language.index());
+    let descending = project_orders(true).contains(&settings.project_order);
+    ui.set_project_descending(descending);
+    ui.set_project_sort_field(
+        project_orders(descending)
+            .iter()
+            .position(|order| *order == settings.project_order)
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or_default(),
+    );
     ui.set_separation_profile(settings.separation_profile.index());
     ui.set_quality_model_index(settings.separation_quality_model.index());
     ui.set_separation_device_index(settings.separation_device.index());
@@ -1328,8 +1339,10 @@ fn install_library_callbacks(
     settings_writer: &SettingsWriterHandle,
 ) {
     install_choose_root_callback(ui);
+    project_actions::install(ui, data, playback, settings_writer);
     install_save_root_callback(ui, data, settings_writer);
     install_search_callback(ui, data);
+    install_project_order_callback(ui, data, settings_writer);
     install_refresh_callback(ui, data, settings_writer);
     install_open_project_callback(ui, data, playback, recording);
 }
@@ -1422,6 +1435,50 @@ fn install_search_callback(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             }
         });
     }
+}
+
+// Keep the field order in sync with the project sort menu.
+const fn project_orders(descending: bool) -> [ProjectOrder; 3] {
+    if descending {
+        [
+            ProjectOrder::NameDescending,
+            ProjectOrder::RecordedNewest,
+            ProjectOrder::CreatedNewest,
+        ]
+    } else {
+        [
+            ProjectOrder::NameAscending,
+            ProjectOrder::RecordedOldest,
+            ProjectOrder::CreatedOldest,
+        ]
+    }
+}
+
+fn install_project_order_callback(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    let writer = settings_writer.clone();
+    ui.on_sort_projects(move |index, descending| {
+        let Some(order) = usize::try_from(index)
+            .ok()
+            .and_then(|i| project_orders(descending).get(i).copied())
+        else {
+            return;
+        };
+        if let Ok(mut state) = data.lock() {
+            state.settings.project_order = order;
+            if state.settings_writable {
+                writer.persist(state.settings.clone());
+            }
+        }
+        if let Some(ui) = weak.upgrade() {
+            publish_projects(&ui, &data, ui.get_search_query().as_str());
+        }
+    });
 }
 
 fn install_refresh_callback(
@@ -2641,7 +2698,12 @@ fn open_project(
                 }
                 ui.set_take_busy(false);
             }
-            let (command, takes, selected) = match loaded {
+            let PreparedPlayback {
+                command,
+                takes,
+                selected,
+                last_recorded_at,
+            } = match loaded {
                 Ok(loaded) => loaded,
                 Err(error) => {
                     clear_pending_open(&data, generation);
@@ -2659,12 +2721,25 @@ fn open_project(
                 takes.len(),
                 GuiLanguage::from_index(ui.get_language_index()).unwrap_or_default(),
             );
+            let mut reorder = false;
             if let Ok(mut state) = data.lock() {
+                if let Some(row) = state.projects.iter_mut().find(|row| row.id == project.id)
+                    && row.last_recorded_at != last_recorded_at
+                {
+                    row.last_recorded_at = last_recorded_at;
+                    reorder = matches!(
+                        state.settings.project_order,
+                        ProjectOrder::RecordedNewest | ProjectOrder::RecordedOldest
+                    );
+                }
                 if state.selected_id != Some(project.id) {
                     ui.set_take_effect_message(SharedString::default());
                 }
                 state.takes = takes;
                 state.selected_take_id.clone_from(&selected);
+            }
+            if reorder {
+                publish_projects(&ui, &data, ui.get_search_query().as_str());
             }
             ui.set_take_options(take_options);
             ui.set_selected_take_index(i32::try_from(selected_index).unwrap_or(i32::MAX));
@@ -2729,13 +2804,20 @@ fn render_selected_take(
     Ok(())
 }
 
+struct PreparedPlayback {
+    command: PlaybackCommand,
+    takes: Vec<TakeChoice>,
+    selected: Option<String>,
+    last_recorded_at: Option<SystemTime>,
+}
+
 fn load_project_for_playback(
     data: &Mutex<AppData>,
     playback: &PlaybackService,
     root: &Path,
     preferred_take: Option<String>,
     take_playback: Option<TakePlayback>,
-) -> Result<(PlaybackCommand, Vec<TakeChoice>, Option<String>), String> {
+) -> Result<PreparedPlayback, String> {
     // Capture transport before releasing the old audio for take rendering.
     let resume = if take_playback == Some(TakePlayback::SavedPaused) {
         Some((Duration::ZERO, false))
@@ -2808,7 +2890,12 @@ fn load_project_for_playback(
         (Some(_), Some(_), None) => PlaybackCommand::LoadTake(loaded),
         _ => PlaybackCommand::Load(loaded),
     };
-    Ok((command, takes, selected))
+    Ok(PreparedPlayback {
+        command,
+        takes,
+        selected,
+        last_recorded_at: ProjectLibrary::last_recorded_at(&project),
+    })
 }
 
 fn take_options(total: usize, language: GuiLanguage) -> ModelRc<SharedString> {
@@ -2941,7 +3028,7 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
         data.selected_id
             .is_some_and(|id| data.project_is_separating(id)),
     );
-    let items = ProjectLibrary::filter(&data.projects, query)
+    let items = ProjectLibrary::ordered(&data.projects, query, data.settings.project_order)
         .into_iter()
         .map(|project| ProjectItem {
             id: project.id.to_string().into(),
