@@ -91,6 +91,7 @@ impl AppData {
 }
 
 struct QueuedSeparation {
+    project_id: Option<Uuid>,
     source: PathBuf,
     project: PathBuf,
     profile_index: i32,
@@ -965,6 +966,7 @@ fn install_queue_selected_sources(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             }
             let quality_model_index = state.settings.separation_quality_model.index();
             state.queued_separations.push_back(QueuedSeparation {
+                project_id: None,
                 source: selected.source,
                 project,
                 profile_index,
@@ -994,6 +996,7 @@ fn separation_request(
     profile_index: i32,
     model_index: i32,
     allow_replace: bool,
+    project_id: Option<Uuid>,
 ) -> SeparationRequest {
     let profile = Profile::from_index(profile_index);
     let quality_model = GuiQualityModel::from_index(model_index).unwrap_or_default();
@@ -1001,6 +1004,7 @@ fn separation_request(
         device: GuiSeparationDevice::from_index(ui.get_separation_device_index())
             .unwrap_or_default(),
         source: PathBuf::from(source),
+        project_id,
         projects_root,
         profile,
         model_id: (profile == Profile::Quality)
@@ -1020,7 +1024,7 @@ fn install_start_separation(
     let data = Arc::clone(data);
     let playback = Arc::clone(playback);
     let settings_writer = settings_writer.clone();
-    ui.on_start_separation(move |source, profile_index, model_index, allow_replace| {
+    ui.on_start_separation(move |source, profile, model, allow_replace, id| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
@@ -1033,15 +1037,21 @@ fn install_start_separation(
             ui.set_separation_message("Choose a projects folder first".into());
             return;
         };
+        let Ok(project_id) = (!id.is_empty()).then(|| Uuid::parse_str(&id)).transpose() else {
+            ui.set_separation_state(SeparationState::Error);
+            ui.set_separation_message("Invalid project ID".into());
+            return;
+        };
         let request = separation_request(
             &ui,
             source.as_str(),
-            root.clone(),
-            profile_index,
-            model_index,
+            root,
+            profile,
+            model,
             allow_replace,
+            project_id,
         );
-        let (project, exists) = match separation::destination(&request.source, &root) {
+        let (project, exists) = match request.destination() {
             Ok(destination) => destination,
             Err(error) => {
                 ui.set_separation_state(SeparationState::Error);
@@ -1049,13 +1059,6 @@ fn install_start_separation(
                 return;
             }
         };
-        if exists && !allow_replace {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message(
-                "This project already exists. Review the replacement warning and try again.".into(),
-            );
-            return;
-        }
         let script = match separation::bundled_script() {
             Ok(script) => script,
             Err(error) => {
@@ -1243,6 +1246,7 @@ fn queue_netease_separation(
             .any(|job| job.project == project)
     {
         state.queued_separations.push_back(QueuedSeparation {
+            project_id: None,
             source,
             project,
             profile_index,
@@ -1309,6 +1313,9 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             next.profile_index,
             next.quality_model_index,
             next.allow_replace,
+            next.project_id
+                .map(|id| id.to_string().into())
+                .unwrap_or_default(),
         );
         if data.lock().is_ok_and(|state| state.separation_running) {
             return;

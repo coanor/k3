@@ -1000,3 +1000,9 @@ msgstr "上一页"
 
 msgid "Next"
 msgstr "下一页"
+
+msgid "Separate again…"
+msgstr "重新分离…"
+
+msgid "Replace the separated tracks using the saved source audio and current settings. Lyrics and takes are kept."
+msgstr "用项目原曲重新分离并替换分轨，保留歌词和录音。"

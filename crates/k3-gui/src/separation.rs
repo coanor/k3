@@ -125,11 +125,49 @@ impl Profile {
 
 pub(crate) struct SeparationRequest {
     pub(crate) device: GuiSeparationDevice,
+    /// Audio file for imports, or the exact project folder when `project_id` is set.
     pub(crate) source: PathBuf,
+    pub(crate) project_id: Option<Uuid>,
     pub(crate) projects_root: PathBuf,
     pub(crate) profile: Profile,
     pub(crate) model_id: Option<&'static str>,
     pub(crate) allow_replace: bool,
+}
+
+impl SeparationRequest {
+    pub(crate) fn destination(&self) -> Result<(PathBuf, bool), String> {
+        let (project, exists) = if let Some(id) = self.project_id {
+            self.validate_project(id)?;
+            (self.source.clone(), true)
+        } else {
+            destination(&self.source, &self.projects_root)?
+        };
+        if exists && !self.allow_replace {
+            return Err(
+                "This project already exists. Choose the file again to confirm replacement.".into(),
+            );
+        }
+        Ok((project, exists))
+    }
+
+    fn validate_project(&self, id: Uuid) -> Result<(), String> {
+        if self.source.parent() != Some(self.projects_root.as_path()) || self.source.is_symlink() {
+            return Err("Select a project directly inside the projects folder.".into());
+        }
+        let project = FileProjectRepository
+            .open(&self.source)
+            .map_err(|error| error.to_string())?;
+        if project.id() != id {
+            return Err("The project has changed. Refresh the project list and try again.".into());
+        }
+        if !project.source_path().is_file() {
+            return Err(format!(
+                "Audio file is not readable: {}",
+                project.source_path().display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn destination(source: &Path, projects_root: &Path) -> Result<(PathBuf, bool), String> {
@@ -223,12 +261,7 @@ pub(crate) fn run(
     script: &Path,
     progress: impl FnMut(SeparationProgress),
 ) -> Result<PathBuf, String> {
-    let (project, exists) = destination(&request.source, &request.projects_root)?;
-    if exists && !request.allow_replace {
-        return Err(
-            "This project already exists. Choose the file again to confirm replacement.".into(),
-        );
-    }
+    let (project, _) = request.destination()?;
     if !script.is_file() {
         return Err(format!(
             "Separation script is missing: {}",
@@ -237,7 +270,11 @@ pub(crate) fn run(
     }
     let mut command = platform_command(script);
     command
-        .arg("-f")
+        .arg(if request.project_id.is_some() {
+            "-p"
+        } else {
+            "-f"
+        })
         .arg(&request.source)
         .arg("-d")
         .arg(&request.projects_root)
@@ -385,6 +422,42 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn reseparation_targets_the_confirmed_folder_and_rechecks_identity() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let projects = sandbox.path().join("projects");
+        let source = sandbox.path().join("song.wav");
+        fs::write(&source, b"audio").unwrap();
+        let folder = projects.join("Renamed.v2");
+        let project = FileProjectRepository
+            .create(CreateProject {
+                root: folder.clone(),
+                song: source.clone(),
+                lyrics: None,
+                title: None,
+            })
+            .unwrap();
+        fs::remove_file(source).unwrap();
+        let mut request = SeparationRequest {
+            device: GuiSeparationDevice::Auto,
+            source: folder.clone(),
+            project_id: Some(project.id()),
+            projects_root: projects.clone(),
+            profile: Profile::Fast,
+            model_id: None,
+            allow_replace: true,
+        };
+        let script = sandbox.path().join("separate.sh");
+        fs::write(&script, r#"[[ "$1" == -p && "$2" == "$4/Renamed.v2" && "$3" == -d && "$K3_NO_OVERWRITE" == 0 ]]"#).unwrap();
+        assert_eq!(run(&request, &script, |_| {}).unwrap(), folder);
+        request.project_id = Some(uuid::Uuid::nil());
+        assert!(request.destination().is_err());
+        request.project_id = Some(project.id());
+        fs::remove_file(project.source_path()).unwrap();
+        assert!(request.destination().is_err());
+    }
+
     #[test]
     fn failed_project_retries_only_with_the_same_cached_audio() {
         let sandbox = tempfile::tempdir().unwrap();
@@ -428,6 +501,7 @@ mod tests {
         fs::create_dir(&project).unwrap();
         fs::write(project.join("project.json"), b"{}").unwrap();
         let request = SeparationRequest {
+            project_id: None,
             device: GuiSeparationDevice::Auto,
             source,
             projects_root: projects,
@@ -457,6 +531,7 @@ mod tests {
         )
         .unwrap();
         let request = SeparationRequest {
+            project_id: None,
             device: GuiSeparationDevice::Auto,
             source: source.clone(),
             projects_root: projects.clone(),
@@ -536,6 +611,7 @@ PY
         )
         .unwrap();
         let request = SeparationRequest {
+            project_id: None,
             device: GuiSeparationDevice::Auto,
             source,
             projects_root: projects.clone(),
@@ -572,6 +648,7 @@ PY
         let script = sandbox.path().join("legacy.sh");
         fs::write(&script, "sleep 1.1\n").unwrap();
         let request = SeparationRequest {
+            project_id: None,
             device: GuiSeparationDevice::Auto,
             source,
             projects_root: sandbox.path().into(),

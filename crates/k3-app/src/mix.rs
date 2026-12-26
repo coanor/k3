@@ -137,9 +137,10 @@ fn prepare_take_render(
         &staged,
         take.compensation_ms(project.latency_compensation_ms()),
         project.key_shift_semitones(),
-        VocalMix {
+        MixOptions {
             preset,
             percent: take.vocal_level_percent(),
+            keep_backing_outro: take.keep_backing_outro(),
         },
         None,
     )?;
@@ -170,21 +171,23 @@ pub fn render_take_mix(
         destination,
         latency_compensation_ms,
         key_shift_semitones,
-        VocalMix {
+        MixOptions {
             preset: effect_preset,
             percent: None,
+            keep_backing_outro: false,
         },
         None,
     )
 }
 
 #[derive(Clone, Copy)]
-struct VocalMix {
+struct MixOptions {
     preset: VocalEffectPreset,
     percent: Option<u16>,
+    keep_backing_outro: bool,
 }
 
-impl VocalMix {
+impl MixOptions {
     fn gain(self, samples: &[f32], channels: usize, inputs: [usize; 2], rate: u32) -> f32 {
         let Some(percent) = self.percent else {
             return LEGACY_VOICE_GAIN;
@@ -244,9 +247,10 @@ pub fn render_recorded_take(
         destination,
         project_ms,
         key_shift_semitones,
-        VocalMix {
+        MixOptions {
             preset: take.effect_preset(),
             percent: take.vocal_level_percent(),
+            keep_backing_outro: take.keep_backing_outro(),
         },
         Some(timing),
     )
@@ -278,7 +282,7 @@ fn render_mix(
     destination: &Path,
     project_ms: i32,
     key_shift_semitones: i8,
-    vocals: VocalMix,
+    options: MixOptions,
     timing: Option<&RecordingTiming>,
 ) -> Result<(), Box<dyn Error>> {
     let (dry_samples, dry_channels, sample_rate) = read_dry(dry_path)?;
@@ -307,11 +311,15 @@ fn render_mix(
             "Recording timing: applied {offset_ms} ms, diagnostic bleed offset (ms): {observed:?}"
         );
     }
-    // Only the recorded interval has backing. Delayed vocals and reverb
-    // can ring out past it without pulling in the rest of the song.
-    let mut backing = open_backing()?.take(frames.saturating_mul(2));
+    // On partial takes, let delayed vocals and reverb ring out alone.
+    let backing_limit = if options.keep_backing_outro {
+        usize::MAX
+    } else {
+        frames.saturating_mul(2)
+    };
+    let mut backing = open_backing()?.take(backing_limit);
     let inputs @ [left_input, right_input] = vocal_inputs(&dry_samples, dry_channels);
-    let voice_gain = vocals.gain(&dry_samples, dry_channels, inputs, rate);
+    let voice_gain = options.gain(&dry_samples, dry_channels, inputs, rate);
     let voice_offset_frames = i64::from(offset_ms) * i64::from(rate) / 1_000;
     let spec = hound::WavSpec {
         channels: 2,
@@ -319,7 +327,7 @@ fn render_mix(
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let mut effect = VocalEffect::new(vocals.preset, rate);
+    let mut effect = VocalEffect::new(options.preset, rate);
     let delay = usize::try_from(-voice_offset_frames).unwrap_or(0);
     let output_frames = frames
         .saturating_add(delay)
@@ -343,6 +351,11 @@ fn render_mix(
             peak = peak.max(sample.abs());
             writer.write_sample(sample)?;
         }
+    }
+    for sample in backing {
+        let sample = sample * BACKING_GAIN;
+        peak = peak.max(sample.abs());
+        writer.write_sample(sample)?;
     }
     writer.finalize()?;
     if peak > MIX_PEAK {
@@ -400,9 +413,10 @@ mod tests {
 
     #[test]
     fn automatic_level_uses_active_audio_and_keeps_a_single_gain() {
-        let mix = super::VocalMix {
+        let mix = super::MixOptions {
             preset: VocalEffectPreset::Clean,
             percent: Some(100),
+            keep_backing_outro: false,
         };
         let gain = |value: f32| mix.gain(&[value; 1000], 1, [0, 0], 1000);
         assert!((gain(0.03) - 2.0).abs() < 0.0001);

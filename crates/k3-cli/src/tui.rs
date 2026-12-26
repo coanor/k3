@@ -1052,7 +1052,8 @@ impl App {
         };
         let (take, mix_warning) = match active.paths.complete(
             self.session.project(),
-            &summary.timing,
+            &summary,
+            self.lyrics.as_ref(),
             self.default_effect,
             100,
         ) {

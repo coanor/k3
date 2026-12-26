@@ -198,6 +198,17 @@ $global:LASTEXITCODE = 0
         throw "The compatibility behavior overrode an explicit segment size."
     }
     Write-Output "Source installer and legacy CPU-to-GPU configuration passed on Windows PowerShell"
+
+    $renamed = Join-Path $projectRoot "Different name.v2"
+    Move-Item -LiteralPath $project -Destination $renamed
+    Remove-Item -LiteralPath $audio
+    & $script -p $renamed -d $projectRoot | Out-Null
+    $captured = Get-Content -LiteralPath (Join-Path $fixture "captured.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($captured[$captured.IndexOf("--project") + 1] -ne $renamed -or
+        $captured -notcontains "--overwrite") {
+        throw "Re-separation did not target the selected project."
+    }
+    Write-Output "Re-separation of a renamed project passed on Windows PowerShell"
 } finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }

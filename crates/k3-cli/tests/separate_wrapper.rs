@@ -21,6 +21,7 @@ root = pathlib.Path(args[args.index('--root' if args[0] == 'new' else '--project
 if args[0] == 'new':
     root.mkdir(parents=True)
 else:
+    assert ('--overwrite' in args) == (root / 'project.json').exists()
     stems = root / 'stems'
     stems.mkdir()
     details = {
@@ -83,6 +84,30 @@ else:
         );
     }
     assert!(!stdout.contains("stems/vocals.wav"));
+
+    // A project folder can be renamed independently of the original audio.
+    let renamed = projects.join("Different name.v2");
+    fs::rename(&project, &renamed).unwrap();
+    fs::rename(renamed.join("stems"), renamed.join("old-stems")).unwrap();
+    fs::remove_file(song).unwrap();
+    let output = Command::new("bash")
+        .arg(wrapper)
+        .arg("-p")
+        .arg(&renamed)
+        .arg("-d")
+        .arg(&projects)
+        .env("K3_BIN", &fake_k3)
+        .env("K3_PYTHON", python.trim())
+        .env("K3_NO_OVERWRITE", "0")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(renamed.join("stems/vocals-version-1.wav").is_file());
+    assert_eq!(fs::read_dir(&projects).unwrap().count(), 1);
 }
 
 #[test]

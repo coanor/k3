@@ -7,8 +7,8 @@ use std::{
 
 use chrono::{DateTime, FixedOffset, Local};
 use k3_core::{
-    FileProjectRepository, Project, ProjectPath, ProjectRepository, RecordingSession,
-    SeparationState, Take, VocalEffectPreset,
+    FileProjectRepository, LyricsTimeline, Project, ProjectPath, ProjectRepository,
+    RecordingSession, SeparationState, Take, VocalEffectPreset,
 };
 
 pub(crate) const TAKE_TIMESTAMP_FORMAT: &str = "%Y-%m-%d_%H-%M-%S%.3f%z";
@@ -282,25 +282,39 @@ fn finish_recording(
         effect_preset,
     } = active;
     let summary = recorder.stop_on_timeline(&paths.dry_final_path)?;
+    let lyrics = playback.snapshot().lyrics;
     drop(playback);
-    save_completed_recording(&mut session, paths, summary, effect_preset, vocal_percent)
+    save_completed_recording(
+        &mut session,
+        paths,
+        summary,
+        lyrics.as_deref(),
+        effect_preset,
+        vocal_percent,
+    )
 }
 
 fn save_completed_recording(
     session: &mut RecordingSession,
     paths: RecordingPaths,
     summary: RecordingSummary,
+    lyrics: Option<&LyricsTimeline>,
     effect_preset: VocalEffectPreset,
     vocal_percent: u16,
 ) -> Result<GuiRecordingResult, Box<dyn Error>> {
+    let (take, storage_warning) = paths.complete(
+        session.project(),
+        &summary,
+        lyrics,
+        effect_preset,
+        vocal_percent,
+    )?;
     let RecordingSummary {
         device,
         duration,
         warning,
         timing,
     } = summary;
-    let (take, storage_warning) =
-        paths.complete(session.project(), &timing, effect_preset, vocal_percent)?;
     let dry_path = take.dry_audio().resolve(session.project().root());
     session.stop(take)?;
     FileProjectRepository.save(session.project_mut())?;
@@ -387,7 +401,8 @@ impl RecordingPaths {
     pub fn complete(
         &self,
         project: &Project,
-        timing: &k3_core::RecordingTiming,
+        summary: &RecordingSummary,
+        lyrics: Option<&LyricsTimeline>,
         preset: VocalEffectPreset,
         vocal_percent: u16,
     ) -> Result<(Take, Option<String>), Box<dyn Error>> {
@@ -409,7 +424,18 @@ impl RecordingPaths {
                 }
             }
         }
+        let timing = &summary.timing;
+        let keep_outro = lyrics
+            .and_then(|timeline| {
+                timeline
+                    .lines()
+                    .iter()
+                    .rev()
+                    .find(|line| !line.text.trim().is_empty())
+            })
+            .is_some_and(|last| summary.duration >= last.at);
         let mut take = Take::new(self.id.clone(), dry)
+            .with_backing_outro(keep_outro)
             .with_effect_preset(preset)
             .with_vocal_level(vocal_percent);
         match save_mix(project, &take, timing, format, &mut warnings) {
@@ -539,6 +565,7 @@ mod tests {
                     ..Default::default()
                 },
             },
+            None,
             VocalEffectPreset::Church,
             85,
         )
@@ -617,7 +644,13 @@ mod tests {
         let (take, warning) = paths
             .complete(
                 &project,
-                &k3_core::RecordingTiming::default(),
+                &crate::RecordingSummary {
+                    device: "test microphone".into(),
+                    duration: Duration::from_millis(4),
+                    warning: None,
+                    timing: k3_core::RecordingTiming::default(),
+                },
+                None,
                 VocalEffectPreset::Clean,
                 100,
             )
@@ -631,6 +664,66 @@ mod tests {
             "wav"
         );
         assert_eq!(fs::read_dir(root.join("takes")).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn last_nonempty_lyric_keeps_the_outro_on_save_and_remix() {
+        for (line, expected_frames) in [
+            ("[00:00.005]Last", 4),
+            ("[00:00.004]Last", 12),
+            ("[00:00.003]Last", 12),
+            ("[00:00.002]   ", 4),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            prepare_recording_project(root);
+            write_wav(&root.join("stems/accompaniment.wav"), 2, &[0.2; 24]);
+            let project = FileProjectRepository.open(root).unwrap();
+            let paths =
+                RecordingPaths::with_format(&project, crate::RecordingFormat::Original).unwrap();
+            fs::rename(root.join("takes/dry.wav"), &paths.dry_final_path).unwrap();
+            let mut session = RecordingSession::new(project);
+            session.arm().unwrap();
+            session.start().unwrap();
+            let lyrics = k3_core::LyricsTimeline::parse(&format!("{line}\n[00:00.010]  "));
+            let saved = save_completed_recording(
+                &mut session,
+                paths,
+                crate::RecordingSummary {
+                    device: "test microphone".into(),
+                    duration: Duration::from_millis(4),
+                    warning: None,
+                    timing: k3_core::RecordingTiming::default(),
+                },
+                Some(&lyrics),
+                VocalEffectPreset::Clean,
+                100,
+            )
+            .unwrap();
+            assert_eq!(saved.warning, None);
+            assert_eq!(
+                hound::WavReader::open(saved.dry_path).unwrap().duration(),
+                4
+            );
+            let mut project = FileProjectRepository.open(root).unwrap();
+            let check = |path| {
+                let mut mix = hound::WavReader::open(path).unwrap();
+                assert_eq!(mix.duration(), expected_frames, "{line}");
+                assert!(mix.samples::<f32>().all(|sample| sample.unwrap() > 0.1));
+            };
+            check(
+                project
+                    .take(&saved.take_id)
+                    .unwrap()
+                    .mix_audio()
+                    .unwrap()
+                    .resolve(root),
+            );
+            let rebuilt =
+                render_and_save_take(&mut project, &saved.take_id, VocalEffectPreset::Clean)
+                    .unwrap();
+            check(rebuilt.path);
+        }
     }
 
     #[test]
@@ -672,6 +765,7 @@ mod tests {
                     warning: None,
                     timing: k3_core::RecordingTiming::default(),
                 },
+                None,
                 VocalEffectPreset::Clean,
                 100,
             )

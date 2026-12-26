@@ -4,7 +4,7 @@ import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProg
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum ViewMode { setup, rehearsal }
-export enum Overlay { none, about, settings, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-project-delete, project-details }
+export enum Overlay { none, about, settings, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-project-delete, confirm-project-separation, project-details }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
@@ -124,6 +124,7 @@ export component K3Window inherits Window {
     in property <bool> project-deleting;
     in property <bool> details-loading;
     callback open-project-folder(ProjectItem);
+    callback reseparate-project(ProjectItem);
     callback inspect-project(ProjectItem);
     callback delete-project(ProjectItem);
     in-out property <int> project-sort-field: 0;
@@ -233,7 +234,8 @@ export component K3Window inherits Window {
     property <length> song-row-height: 40px;
     property <bool> show-download-status: root.netease-download-running || root.netease-queued-count > 0 || root.separation-queued-count > 0;
     // Reserve space for the transport, header, page controls and status below the list.
-    property <length> song-list-space: root.height - 512px - (root.show-download-status ? 44px : 0px);
+    property <length> transport-height: 140px;
+    property <length> song-list-space: root.height - root.transport-height - 300px - (root.show-download-status ? 44px : 0px);
     property <length> song-list-height: root.song-row-height * clamp(floor(root.song-list-space / root.song-row-height), 2, 4);
     property <length> song-scroll-limit: max(0px, root.netease-songs.length * root.song-row-height - root.song-list-height);
     changed song-scroll-limit => {
@@ -307,7 +309,7 @@ export component K3Window inherits Window {
     callback save-lyrics-candidate(int);
     callback choose-separation-source;
     callback queue-selected-sources(int);
-    callback start-separation(string, int, int, bool);
+    callback start-separation(string, int, int, bool, string);
     callback accept-netease-risk;
     callback netease-login-qr;
     callback netease-login-chrome;
@@ -780,6 +782,14 @@ export component K3Window inherits Window {
                             }
                             ContextMenuArea {
                                 Menu {
+                                    MenuItem {
+                                        title: Strings.reseparate-project;
+                                        enabled: project.status == ProjectState.ready && !root.loading && !root.recording-active && !root.take-busy;
+                                        activated => {
+                                            root.action-project = project;
+                                            root.overlay = Overlay.confirm-project-separation;
+                                        }
+                                    }
                                     MenuItem {
                                         title: Strings.open-project-folder;
                                         activated => { root.open-project-folder(project); }
@@ -1461,7 +1471,7 @@ export component K3Window inherits Window {
         }
 
         Rectangle {
-            height: 212px;
+            height: root.transport-height;
             background: Tokens.panel;
             border-width: 1px;
             border-color: Tokens.line;
@@ -1469,11 +1479,12 @@ export component K3Window inherits Window {
             VerticalLayout {
                 padding-left: 24px;
                 padding-right: 24px;
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 10px;
+                padding-top: 6px;
+                padding-bottom: 10px;
+                spacing: 4px;
 
                 HorizontalLayout {
+                    height: 28px;
                     spacing: 12px;
                     Text {
                         width: 46px;
@@ -1746,13 +1757,12 @@ export component K3Window inherits Window {
         }
     }
 
-    if root.overlay == Overlay.project-details || root.overlay == Overlay.confirm-project-delete: Rectangle {
+    if root.overlay == Overlay.project-details || root.overlay == Overlay.confirm-project-delete || root.overlay == Overlay.confirm-project-separation: Rectangle {
         background: #15162bee;
         TouchArea { clicked => { root.close-top-layer(); } }
         Rectangle {
-            property <bool> deleting: root.overlay == Overlay.confirm-project-delete;
             width: min(560px, root.width - 64px);
-            height: self.deleting ? 316px : 506px;
+            height: root.overlay == Overlay.project-details ? 506px : 316px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Tokens.panel;
@@ -1762,7 +1772,8 @@ export component K3Window inherits Window {
                 padding: 24px;
                 spacing: 10px;
                 Text {
-                    text: root.overlay == Overlay.confirm-project-delete ? Strings.delete-project-title : Strings.project-details;
+                    text: root.overlay == Overlay.confirm-project-delete ? Strings.delete-project-title
+                        : root.overlay == Overlay.confirm-project-separation ? Strings.reseparate-project : Strings.project-details;
                     color: Tokens.ink;
                     font-size: 22px;
                     font-weight: 650;
@@ -1774,6 +1785,24 @@ export component K3Window inherits Window {
                     copy-requested(path) => { root.copy-message(path); }
                 }
                 Rectangle { height: 1px; background: Tokens.line; }
+                if root.overlay == Overlay.confirm-project-separation: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: Strings.reseparate-copy;
+                        wrap: word-wrap;
+                        color: Tokens.muted;
+                        font-size: 14px;
+                    }
+                    Text {
+                        text: root.separation-profile == 0 ? Strings.profile-fast
+                            : root.separation-profile == 1 ? Strings.profile-balanced
+                            : root.separation-profile == 3 ? Strings.profile-compatible
+                            : Strings.profile-quality + " · " + (root.quality-model-index == 1 ? Strings.quality-model-kim
+                                : root.quality-model-index == 2 ? Strings.quality-model-bs : Strings.quality-model-default);
+                        color: Tokens.ink;
+                        font-size: 14px;
+                    }
+                }
                 if root.overlay == Overlay.confirm-project-delete: Text {
                     text: Strings.delete-project-copy;
                     wrap: word-wrap;
@@ -1804,9 +1833,13 @@ export component K3Window inherits Window {
                     ActionButton {
                         init => { self.focus-button(); }
                         enabled: !root.project-deleting;
-                        label: root.overlay == Overlay.confirm-project-delete ? Strings.cancel : Strings.close;
+                        label: root.overlay == Overlay.project-details ? Strings.close : Strings.cancel;
                         primary: true;
                         clicked => { root.close-top-layer(); }
+                    }
+                    if root.overlay == Overlay.confirm-project-separation: ActionButton {
+                        label: Strings.replace-stems;
+                        clicked => { root.close-top-layer(); root.reseparate-project(root.action-project); }
                     }
                     if root.overlay == Overlay.confirm-project-delete: ActionButton {
                         enabled: !root.project-deleting;

@@ -140,7 +140,11 @@ arrow beside the menu to switch between ascending (∧) and descending (∨).
 For dates, ascending shows the oldest first. K3 remembers the order and applies
 it to search results. When sorting by recording time, songs without takes appear last.
 
-Right-click a song to open its project folder, see **Project details**, or choose
+Right-click a song and choose **Separate again…** to use the source audio saved in that project.
+Check the current separation settings and confirm **Replace stems** to queue the job.
+K3 keeps the lyrics and recordings.
+
+The same menu lets you open the project folder, see **Project details**, or choose
 **Delete project…**. Check the name and path before confirming. **Move to trash**
 moves the entire project folder, including all recordings and any other files
 inside it. Files outside that folder stay in place. If your system cannot trash
@@ -199,7 +203,9 @@ Open **Settings → Recording levels** to adjust the backing track and software 
 
 **Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
 
-Each recording is a separate take. When you stop early, the backing ends at the recorded length.
+Each recording is a separate take. If you stop once the last nonempty timed lyric appears,
+the mix keeps the full instrumental outro. If you stop earlier or there are no timed lyrics,
+the backing ends at the recorded length. The dry recording always ends when you stop.
 Delayed vocals and reverb can ring out. Closing K3 stops and saves the recording before exit.
 
 **Settings → Recording format** applies to new takes across projects. Existing takes keep their

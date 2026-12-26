@@ -1,8 +1,11 @@
 ﻿[CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $true, ParameterSetName = "Files")]
     [Alias("f")]
     [string[]]$Files,
+    [Parameter(Mandatory = $true, ParameterSetName = "Project")]
+    [Alias("p")]
+    [string]$ProjectDirectory,
     [Alias("d")]
     [string]$Directory,
     [ValidateSet("auto", "cpu", "gpu")]
@@ -234,6 +237,15 @@ if (-not [string]::IsNullOrWhiteSpace($logDir)) {
 
 $inputs = @()
 $projects = @()
+if ($PSCmdlet.ParameterSetName -eq "Project") {
+    $resolved = (Resolve-Path -LiteralPath $ProjectDirectory -ErrorAction Stop).Path
+    if ((Split-Path -Parent $resolved) -ne $projectsRoot -or
+        -not (Test-Path -LiteralPath (Join-Path $resolved "project.json") -PathType Leaf)) {
+        throw "Invalid project directory: $ProjectDirectory"
+    }
+    $inputs += $resolved
+    $projects += $resolved
+}
 $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($file in $Files) {
     $resolved = (Resolve-Path -LiteralPath $file -ErrorAction Stop).Path
@@ -256,13 +268,15 @@ foreach ($file in $Files) {
 for ($index = 0; $index -lt $inputs.Count; $index++) {
     $input = $inputs[$index]
     $project = $projects[$index]
-    $title = [IO.Path]::GetFileNameWithoutExtension($input)
+    $title = Split-Path -Leaf $project
     $replacing = Test-Path -LiteralPath (Join-Path $project "project.json") -PathType Leaf
     if ($replacing) {
         if ($env:K3_NO_OVERWRITE -eq "1") {
             throw "project already exists; refusing to replace stems: $project"
         }
         Write-Host "Separating again with current settings: $title"
+    } elseif ($PSCmdlet.ParameterSetName -eq "Project") {
+        throw "Project disappeared: $project"
     } else {
         Write-Host "Creating project: $title"
         Invoke-K3 -Arguments @("new", "--root", $project, "--song", $input, "--title", $title)

@@ -1,4 +1,4 @@
-//! File manager, inspection and trash actions for a specific library row.
+//! Context menu actions for a specific library row.
 
 use std::{
     fs,
@@ -103,7 +103,60 @@ pub(super) fn install(
             });
         });
     });
+    install_reseparation(ui, data);
     install_delete(ui, data, playback, writer);
+}
+
+fn idle_target(
+    ui: &K3Window,
+    state: &AppData,
+    item: &ProjectItem,
+) -> Result<ProjectSummary, &'static str> {
+    let row = target(state, item).ok_or(CHANGED)?;
+    if ui.get_recording_state() != RecordingState::Idle
+        || ui.get_loading()
+        || state.pending_open_id.is_some()
+        || state.take_operation_running
+        || state.project_is_separating(row.id)
+        || state
+            .queued_separations
+            .iter()
+            .any(|job| job.project == row.path)
+        || state.reopen_after_separation == Some(row.id)
+    {
+        return Err(BUSY);
+    }
+    Ok(row)
+}
+
+fn install_reseparation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    ui.on_reseparate_project(move |item| {
+        let Some(ui) = weak.upgrade() else { return };
+        let result = data.lock().map_err(|_| BUSY).and_then(|mut state| {
+            let row = idle_target(&ui, &state, &item)?;
+            if !state.separation_running && state.queued_separations.is_empty() {
+                state.separation_completed = 0;
+                state.separation_errors.clear();
+            }
+            state.queued_separations.push_back(super::QueuedSeparation {
+                source: row.path.clone(),
+                project: row.path,
+                project_id: Some(row.id),
+                profile_index: ui.get_separation_profile(),
+                quality_model_index: ui.get_quality_model_index(),
+                allow_replace: true,
+            });
+            Ok(())
+        });
+        if let Err(error) = result {
+            show_error(&ui, error);
+            return;
+        }
+        ui.set_separation_panel_open(true);
+        super::start_next_queued_separation(&ui, &data);
+    });
 }
 
 fn install_delete(
@@ -122,21 +175,8 @@ fn install_delete(
             return;
         }
         let request = data.lock().map_err(|_| BUSY).and_then(|state| {
-            let row = target(&state, &item).ok_or(CHANGED)?;
+            let row = idle_target(&ui, &state, &item)?;
             let root = state.settings.projects_root.clone().ok_or(CHANGED)?;
-            if ui.get_recording_state() != RecordingState::Idle
-                || ui.get_loading()
-                || state.pending_open_id.is_some()
-                || state.take_operation_running
-                || state.project_is_separating(row.id)
-                || state
-                    .queued_separations
-                    .iter()
-                    .any(|job| job.project == row.path)
-                || state.reopen_after_separation == Some(row.id)
-            {
-                return Err(BUSY);
-            }
             Ok((root, state.selected_id == Some(row.id), row))
         });
         match request {
