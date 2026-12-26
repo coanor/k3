@@ -25,7 +25,7 @@ use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
     PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectOrder,
     ProjectRevision, ProjectSummary, RecordingFormat, RodioBackend, TrackKind,
-    default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_countdown,
+    default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_cue,
     save_project_lyrics,
 };
 use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
@@ -290,6 +290,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn Error>> {
     slint::select_bundled_translation(settings.language.locale())?;
     ui.set_language_index(settings.language.index());
+    ui.set_lyric_lead_seconds(i32::from(settings.lyric_lead_seconds.min(30)));
     let descending = project_orders(true).contains(&settings.project_order);
     ui.set_project_descending(descending);
     ui.set_project_sort_field(
@@ -507,7 +508,7 @@ fn install_callbacks(
     install_playback_callbacks(ui, data, playback, recording, settings_writer);
     install_recording_callbacks(ui, data, playback, recording, settings_writer);
     install_take_callbacks(ui, data, playback, recording);
-    install_lyrics_callbacks(ui, data, recording);
+    install_lyrics_callbacks(ui, data, recording, settings_writer);
     install_separation_callbacks(ui, data, playback, settings_writer);
 }
 
@@ -515,7 +516,20 @@ fn install_lyrics_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
     recording: &Arc<Mutex<GuiRecordingController>>,
+    settings_writer: &SettingsWriterHandle,
 ) {
+    let library = Arc::clone(data);
+    let writer = settings_writer.clone();
+    ui.on_save_lyric_lead(move |seconds| {
+        if let Ok(mut state) = library.lock()
+            && let Ok(seconds) = u8::try_from(seconds)
+        {
+            state.settings.lyric_lead_seconds = seconds;
+            if state.settings_writable {
+                writer.persist(state.settings.clone());
+            }
+        }
+    });
     install_begin_lyrics_callback(ui, data, recording);
     install_close_lyrics_callback(ui, data);
     install_search_lyrics_callback(ui, data, recording);
@@ -3145,7 +3159,6 @@ fn apply_project_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
     ui.set_follow_lyrics(false);
     ui.set_lyrics(ModelRc::new(VecModel::from(lyrics)));
     ui.set_active_lyric(-1);
-    ui.set_lyric_countdown_index(-1);
     ui.set_lyric_countdown_dots(0);
     ui.set_lyric_scroll_y(0.0);
     ui.set_follow_lyrics(true);
@@ -3184,22 +3197,15 @@ fn apply_transport_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
         ui.set_error_kind(ErrorKind::None);
         ui.set_error_message(SharedString::default());
     }
-    let active = snapshot
+    let lead = Duration::from_secs(u64::try_from(ui.get_lyric_lead_seconds()).unwrap_or_default());
+    let cue = snapshot
         .lyrics
-        .as_ref()
-        .and_then(|lyrics| lyrics.active_index(snapshot.position, 0))
-        .and_then(|index| i32::try_from(index).ok())
+        .as_deref()
+        .and_then(|lyrics| lyric_cue(lyrics, snapshot.position, lead));
+    let active = cue
+        .and_then(|cue| i32::try_from(cue.index).ok())
         .unwrap_or(-1);
-    let countdown = snapshot
-        .lyrics
-        .as_ref()
-        .and_then(|lyrics| lyric_countdown(lyrics, snapshot.position));
-    ui.set_lyric_countdown_index(
-        countdown
-            .and_then(|countdown| i32::try_from(countdown.index).ok())
-            .unwrap_or(-1),
-    );
-    ui.set_lyric_countdown_dots(countdown.map_or(0, |countdown| i32::from(countdown.seconds)));
+    ui.set_lyric_countdown_dots(cue.map_or(0, |cue| i32::from(cue.countdown_seconds)));
     ui.set_active_lyric(active);
 }
 

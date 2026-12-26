@@ -12,6 +12,7 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
     let expected = GuiSettings {
         projects_root: Some(PathBuf::from("/music/k3-projects")),
         volume: 0.72,
+        lyric_lead_seconds: 2,
         project_order: k3_app::ProjectOrder::RecordedNewest,
         recording: RecordingSettings {
             default_effect: VocalEffectPreset::Church,
@@ -52,6 +53,7 @@ fn existing_gui_settings_default_to_clean_recordings_with_monitoring() {
     .unwrap();
 
     let settings = GuiSettings::load_from(&path).unwrap();
+    assert_eq!(settings.lyric_lead_seconds, 6);
     assert_eq!(settings.project_order, k3_app::ProjectOrder::NameAscending);
     assert_eq!(settings.recording.default_effect, VocalEffectPreset::Clean);
     assert_eq!(
