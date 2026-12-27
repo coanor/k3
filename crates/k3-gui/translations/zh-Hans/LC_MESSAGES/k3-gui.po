@@ -742,6 +742,24 @@ msgstr "正在打开麦克风…"
 msgid "recording state is unavailable"
 msgstr "录音状态不可用"
 
+msgid "Aligning recording…"
+msgstr "正在对齐录音…"
+
+msgid "Compressing vocals…"
+msgstr "正在压缩人声…"
+
+msgid "Preparing mix…"
+msgstr "正在准备混音…"
+
+msgid "Mixing vocals…"
+msgstr "正在混合人声与伴奏…"
+
+msgid "Finishing mix…"
+msgstr "正在完成混音…"
+
+msgid "Compressing mix…"
+msgstr "正在压缩混音…"
+
 msgid "Saving recording…"
 msgstr "正在保存录音…"
 

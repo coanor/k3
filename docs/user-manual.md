@@ -201,7 +201,7 @@ the three-second countdown. Saving a YRC version keeps the original LRC file.
 2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
-5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
+5. Click **Stop**. K3 saves the recording automatically. The progress panel shows the current step, elapsed time, and the percentage of vocals mixed with the backing track.
 6. K3 selects the new **Take** and pauses at 00:00. Press **Space** to listen.
 
 To abandon a recording **before stopping**, press **Shift + Delete** and choose

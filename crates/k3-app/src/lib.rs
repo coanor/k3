@@ -50,7 +50,7 @@ pub use recorder::{
 };
 pub use recording::{
     GuiRecordingController, GuiRecordingResult, GuiRecordingStarted, RecordingLevels,
-    RecordingPaths,
+    RecordingPaths, RecordingSaveStage,
 };
 pub use rodio_backend::RodioBackend;
 pub use rodio_player::{AudioPlayer, MonitorControl, MonitorTap};

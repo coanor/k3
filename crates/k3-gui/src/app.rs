@@ -24,7 +24,7 @@ use crate::{
 use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
     PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectOrder,
-    ProjectRevision, ProjectSummary, RecordingFormat, RodioBackend, TrackKind,
+    ProjectRevision, ProjectSummary, RecordingFormat, RecordingSaveStage, RodioBackend, TrackKind,
     default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_countdown,
     save_project_lyrics,
 };
@@ -1656,6 +1656,7 @@ fn request_project_open(
         if take_playback.is_some() {
             ui.set_take_busy(true);
         }
+        ui.set_opening_saved_take(take_playback == Some(TakePlayback::SavedPaused));
         if take_playback == Some(TakePlayback::KeepPosition) {
             mark_playback_loading(&ui);
         } else {
@@ -2392,6 +2393,20 @@ fn discard_gui_recording(
     });
 }
 
+fn show_save_stage(ui: &K3Window, stage: RecordingSaveStage) {
+    let (message, percent) = match stage {
+        RecordingSaveStage::Aligning => ("Aligning recording…", -1),
+        RecordingSaveStage::CompressingVocals => ("Compressing vocals…", -1),
+        RecordingSaveStage::PreparingMix => ("Preparing mix…", -1),
+        RecordingSaveStage::MixingVocals(percent) => ("Mixing vocals…", i32::from(percent)),
+        RecordingSaveStage::FinishingMix => ("Finishing mix…", -1),
+        RecordingSaveStage::CompressingMix => ("Compressing mix…", -1),
+        RecordingSaveStage::SavingProject => ("Saving project…", -1),
+    };
+    ui.set_recording_message(message.into());
+    ui.set_recording_mix_percent(percent);
+}
+
 fn stop_gui_recording(
     ui: slint::Weak<K3Window>,
     data: Arc<Mutex<AppData>>,
@@ -2400,13 +2415,24 @@ fn stop_gui_recording(
 ) {
     if let Some(ui) = ui.upgrade() {
         ui.set_recording_state(RecordingState::Stopping);
+        ui.set_recording_mix_percent(-1);
         ui.set_recording_message("Saving recording…".into());
     }
     thread::spawn(move || {
         let result = recording
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
-            .and_then(|mut recording| recording.stop().map_err(|error| error.to_string()));
+            .and_then(|mut recording| {
+                recording
+                    .stop_with_progress(|stage| {
+                        let _ = ui.upgrade_in_event_loop(move |window| {
+                            if window.get_recording_state() == RecordingState::Stopping {
+                                show_save_stage(&window, stage);
+                            }
+                        });
+                    })
+                    .map_err(|error| error.to_string())
+            });
         if let Ok(saved) = &result
             && let Ok(log) = DiagnosticLog::initialize()
         {
@@ -3178,6 +3204,14 @@ fn apply_published_snapshot(
             return;
         }
         if !snapshot_matches_pending_open(data.pending_open_id, project_id) {
+            return;
+        }
+        // The paused backing still publishes snapshots while the new take loads
+        // for the same project. Only the new generation can finish this load.
+        if ui.get_opening_saved_take()
+            && ui.get_loading()
+            && snapshot.project_generation == data.presented_project_generation
+        {
             return;
         }
         data.discard_snapshots_through_generation = None;

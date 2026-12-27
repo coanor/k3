@@ -29,6 +29,29 @@ export component SectionLabel inherits Text {
     letter-spacing: 1.3px;
 }
 
+export component StageProgressBar inherits Rectangle {
+    in property <float> progress: -1;
+    in property <duration> transition: 0ms;
+    property <int> pulse: 0;
+    Timer {
+        interval: 50ms;
+        running: root.progress < 0;
+        triggered => { root.pulse = root.pulse >= 40 ? 0 : root.pulse + 1; }
+    }
+    height: 4px;
+    border-radius: 2px;
+    background: Tokens.line;
+    clip: true;
+    Rectangle {
+        width: root.progress >= 0 ? parent.width * min(1, max(0, root.progress)) : parent.width * 0.25;
+        x: root.progress >= 0 ? 0px : (parent.width - self.width) * (root.pulse <= 20 ? root.pulse / 20.0 : (40 - root.pulse) / 20.0);
+        height: parent.height;
+        border-radius: 2px;
+        background: Tokens.cue;
+        animate width { duration: root.transition; }
+    }
+}
+
 export component SeparationProgressCard inherits Rectangle {
     in property <string> song;
     in property <string> stage;
@@ -37,16 +60,9 @@ export component SeparationProgressCard inherits Rectangle {
     in property <int> queued;
     in property <bool> clickable: false;
     callback activated;
-    property <int> pulse: 0;
-
     height: 112px;
     border-radius: 6px;
     background: Tokens.raised;
-    Timer {
-        interval: 50ms;
-        running: root.progress < 0;
-        triggered => { root.pulse = root.pulse >= 40 ? 0 : root.pulse + 1; }
-    }
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
@@ -61,20 +77,7 @@ export component SeparationProgressCard inherits Rectangle {
                 font-size: 11px;
             }
         }
-        Rectangle {
-            height: 4px;
-            border-radius: 2px;
-            background: Tokens.line;
-            clip: true;
-            Rectangle {
-                width: root.progress >= 0 ? parent.width * min(1, max(0, root.progress)) : parent.width * 0.25;
-                x: root.progress >= 0 ? 0px : (parent.width - self.width) * (root.pulse <= 20 ? root.pulse / 20.0 : (40 - root.pulse) / 20.0);
-                height: parent.height;
-                border-radius: 2px;
-                background: Tokens.cue;
-                animate width { duration: 180ms; }
-            }
-        }
+        StageProgressBar { progress: root.progress; transition: 180ms; }
         Text {
             text: Strings.elapsed + " " + root.elapsed + " · " + Strings.queued + " " + root.queued;
             color: Tokens.faint;

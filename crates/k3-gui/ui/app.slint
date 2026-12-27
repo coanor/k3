@@ -1,6 +1,6 @@
 import { AboutSlint, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
 import { Strings } from "strings.slint";
-import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProgressCard, Tokens, TrackPill, TransportIconButton } from "controls.slint";
+import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProgressCard, StageProgressBar, Tokens, TrackPill, TransportIconButton } from "controls.slint";
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum ViewMode { setup, rehearsal }
@@ -221,6 +221,12 @@ export component K3Window inherits Window {
     in-out property <int> vocal-level: 100;
     in-out property <int> monitor-level: 100;
     in property <string> recording-message;
+    in property <int> recording-mix-percent: -1;
+    in-out property <bool> opening-saved-take;
+    property <bool> processing-recording: root.recording-state == RecordingState.stopping || (root.loading && root.opening-saved-take);
+    changed loading => {
+        if (!root.loading) { root.opening-saved-take = false; }
+    }
     in property <string> delete-take-name;
     property <length> take-menu-x;
     property <length> take-menu-y;
@@ -482,6 +488,7 @@ export component K3Window inherits Window {
     shortcuts := FocusScope {
         // Capture both phases before buttons activate or sliders commit a value on release.
         capture-key-pressed(event) => {
+            if (root.processing-recording) { return accept; }
             if (!root.is-playback-shortcut(event)) { return reject; }
             if (event.text == " " && !event.repeat) {
                 root.playback-command(PlaybackAction.toggle);
@@ -493,7 +500,7 @@ export component K3Window inherits Window {
             return accept;
         }
         capture-key-released(event) => {
-            return root.is-playback-shortcut(event) ? accept : reject;
+            return root.processing-recording || root.is-playback-shortcut(event) ? accept : reject;
         }
 
         key-pressed(event) => {
@@ -2608,6 +2615,55 @@ export component K3Window inherits Window {
                             root.view-mode = ViewMode.setup;
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if root.processing-recording: saving := Rectangle {
+        property <int> elapsed: 0;
+        property <int> percent: root.opening-saved-take ? -1 : root.recording-mix-percent;
+        background: #0b0c1499;
+        Timer {
+            interval: 1s;
+            running: true;
+            triggered => { saving.elapsed += 1; }
+        }
+        TouchArea { scroll-event(event) => { return accept; } }
+        Rectangle {
+            width: min(390px, root.width - 48px);
+            height: 124px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Tokens.line;
+            background: Tokens.panel;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: root.opening-saved-take ? Strings.loading-audio : root.localize-message(root.recording-message, root.language-index);
+                        color: Tokens.ink;
+                        font-size: 17px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if saving.percent >= 0: Text {
+                        text: saving.percent + "%";
+                        color: Tokens.cue;
+                        font-size: 17px;
+                        font-weight: 600;
+                    }
+                }
+                StageProgressBar { progress: saving.percent / 100.0; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { text: root.song-title; color: Tokens.muted; font-size: 12px; horizontal-stretch: 1; overflow: elide; }
+                    Text { text: Strings.elapsed + " " + root.format-time(saving.elapsed); color: Tokens.muted; font-size: 12px; }
                 }
             }
         }
