@@ -3313,7 +3313,9 @@ fn clear_general_error(ui: &K3Window) {
 
 fn show_playback_error(ui: &K3Window, message: impl Into<SharedString>) {
     let message = message.into();
-    if let Ok(log) = DiagnosticLog::initialize() {
+    if (ui.get_error_kind() != ErrorKind::Playback || ui.get_error_message() != message)
+        && let Ok(log) = DiagnosticLog::initialize()
+    {
         log.record(format!("playback error: {message}"));
     }
     ui.set_error_kind(ErrorKind::Playback);
