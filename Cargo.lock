@@ -3664,6 +3664,9 @@ dependencies = [
 name = "k3-core"
 version = "0.1.8"
 dependencies = [
+ "hound",
+ "image",
+ "lofty",
  "serde",
  "serde_json",
  "tempfile",

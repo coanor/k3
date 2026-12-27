@@ -2793,6 +2793,8 @@ fn reset_root_selection(ui: &K3Window, data: &Mutex<AppData>, root: &Path) {
         state.selected_separation_sources.clear();
     }
     ui.set_projects_root(path_text(root));
+    project_actions::load_background(ui, None);
+    ui.set_background_progress(BackgroundProgress::default());
     ui.set_take_options(ModelRc::new(VecModel::default()));
     ui.set_selected_take_index(0);
     ui.set_take_effect_message(SharedString::default());
@@ -3165,6 +3167,7 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
         data.selected_id
             .is_some_and(|id| data.project_is_separating(id)),
     );
+    ui.set_project_count(i32::try_from(data.projects.len()).unwrap_or(i32::MAX));
     let items = ProjectLibrary::ordered(&data.projects, query, data.settings.project_order)
         .into_iter()
         .map(|project| ProjectItem {
@@ -3193,6 +3196,7 @@ fn apply_published_snapshot(
     let Some(project_id) = snapshot.project_id else {
         return;
     };
+    let mut background_root = None;
     let mut selected_changed = false;
     let mut presentation_changed = false;
     let mut settings = None;
@@ -3224,6 +3228,11 @@ fn apply_published_snapshot(
         );
         data.presented_project_generation = snapshot.project_generation;
         if selected_changed {
+            background_root = data
+                .projects
+                .iter()
+                .find(|row| row.id == project_id)
+                .map(|row| row.path.clone());
             data.selected_id = Some(project_id);
             data.settings.last_project_id = Some(project_id.to_string());
             settings = data.settings_writable.then(|| data.settings.clone());
@@ -3240,6 +3249,7 @@ fn apply_published_snapshot(
         apply_project_snapshot(ui, snapshot);
     }
     if selected_changed {
+        project_actions::load_background(ui, background_root);
         publish_projects(ui, data, ui.get_search_query().as_str());
         if let Some(settings) = settings {
             settings_writer.persist(settings);

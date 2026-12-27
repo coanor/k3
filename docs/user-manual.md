@@ -139,6 +139,25 @@ arrow beside the menu to switch between ascending (∧) and descending (∨).
 For dates, ascending shows the oldest first. K3 remembers the order and applies
 it to search results. When sorting by recording time, songs without takes appear last.
 
+When creating a project, K3 looks for artwork embedded in the original audio.
+It saves an unblurred copy as `lyrics-background.jpg` in the project folder
+(up to 1600 pixels on its longest side). The lyrics view softens and darkens the image.
+Without artwork, the background stays plain.
+
+For existing projects, open **Settings → Lyrics backgrounds** and choose
+**Fill missing backgrounds**. K3 checks the entire loaded library, even with
+a search filter active. It skips existing images and reports how many backgrounds
+it added, how many were already set, how many songs had no usable cover, and
+how many projects failed. You can close the panel or stop after the current
+song. Running it again keeps completed work and fills any gaps, including
+backgrounds you previously removed.
+
+Right-click a song and open **Lyrics background**. **Choose image…** replaces
+the project's copy with a JPEG, PNG or WebP image from your computer (up to 24 MiB).
+**Use album cover** reads the original audio again, including for older projects.
+**Remove background** deletes only the project copy. The original audio and the
+image you selected stay intact.
+
 Right-click a song and choose **Separate again…** to use the source audio saved in that project.
 Check the current separation settings and confirm **Replace stems** to queue the job.
 K3 keeps the lyrics and recordings.

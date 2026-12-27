@@ -67,6 +67,54 @@ msgstr "搜索项目"
 msgid "PROJECTS"
 msgstr "项目"
 
+msgid "Lyrics backgrounds"
+msgstr "歌词背景"
+
+msgid "Fill missing backgrounds"
+msgstr "补齐缺少的背景"
+
+msgid "Stop after this song"
+msgstr "处理完这首后停止"
+
+msgid "Check all projects in this folder for embedded album covers. Only projects without a background will get one. You can close this panel while K3 works."
+msgstr "从此文件夹所有项目的原曲提取专辑封面，只为缺少背景的项目新增图片。处理期间可以关闭此窗口。"
+
+msgid "Added"
+msgstr "已添加"
+
+msgid "Already set"
+msgstr "已有背景"
+
+msgid "No cover"
+msgstr "无封面"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Lyrics background"
+msgstr "歌词背景"
+
+msgid "Choose image…"
+msgstr "选择图片…"
+
+msgid "Use album cover"
+msgstr "使用专辑封面"
+
+msgid "Remove background"
+msgstr "移除背景"
+
+msgid "Images"
+msgstr "图片"
+
+msgid "Cannot read the image. Choose a valid JPEG, PNG or WebP file up to 24 MiB."
+msgstr "无法读取图片。请选择不超过 24 MiB 的有效 JPEG、PNG 或 WebP 文件。"
+
+msgid "No usable album cover was found in the original audio."
+msgstr "原曲中没有可用的专辑封面。"
+
+msgid "Cannot update lyrics background: {error}"
+msgstr "无法更新歌词背景：{error}"
+
 msgid "Open project folder"
 msgstr "打开项目文件夹"
 
@@ -133,8 +181,8 @@ msgstr "项目正在使用中，请稍后重试。"
 msgid "The project has changed. Refresh the project list and try again."
 msgstr "项目已更改，请刷新项目列表后重试。"
 
-msgid "Only project folders directly inside the projects folder can be deleted."
-msgstr "只能删除项目根目录下的实际项目文件夹。"
+msgid "Only projects directly inside the projects folder can be modified."
+msgstr "只能修改项目根目录下的实体项目文件夹。"
 
 msgid "Sort projects"
 msgstr "项目排序"

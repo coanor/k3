@@ -37,6 +37,7 @@ const TEMPLATES: &[&str] = &[
     "Separated {count} song(s); {failed} failed{details}",
     ". Last error: {error}",
     "Cannot open project folder: {error}",
+    "Cannot update lyrics background: {error}",
     "Cannot read project details: {error}",
     "Cannot move project to trash: {error}",
     "Cannot render take: {error}",

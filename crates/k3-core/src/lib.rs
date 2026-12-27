@@ -1,5 +1,6 @@
 //! Domain modules for K3.
 
+pub mod background;
 mod lyrics;
 mod project;
 mod recording;

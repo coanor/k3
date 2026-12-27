@@ -1,4 +1,6 @@
-//! Context menu actions for a specific library row.
+//! Project actions in the library and settings.
+
+mod fill_backgrounds;
 
 use std::{
     fs,
@@ -13,20 +15,20 @@ use k3_app::{
     PlaybackCommand, PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary,
     ProjectSummary,
 };
-use k3_core::{FileProjectRepository, ProjectRepository, SeparationState};
+use k3_core::{FileProjectRepository, Project, ProjectRepository, SeparationState, background};
 use lofty::file::AudioFile;
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, SharedString};
 use walkdir::WalkDir;
 
 use super::{
-    AppData, K3Window, Overlay, ProjectDetails, ProjectItem, RecordingState, SettingsWriterHandle,
-    TrackSelection, apply_project_snapshot, apply_transport_snapshot, invalidate_lyrics_context,
-    path_text, publish_projects, show_error,
+    AppData, BackgroundAction, K3Window, Overlay, ProjectDetails, ProjectItem, RecordingState,
+    SettingsWriterHandle, TrackSelection, apply_project_snapshot, apply_transport_snapshot,
+    invalidate_lyrics_context, path_text, publish_projects, show_error,
 };
 
 const CHANGED: &str = "The project has changed. Refresh the project list and try again.";
 const BUSY: &str = "The project is busy. Try again when it is idle.";
-const OUTSIDE: &str = "Only project folders directly inside the projects folder can be deleted.";
+const OUTSIDE: &str = "Only projects directly inside the projects folder can be modified.";
 
 // Resolve the native path from the library, never from a displayed or typed string.
 fn target(state: &AppData, item: &ProjectItem) -> Option<ProjectSummary> {
@@ -103,6 +105,8 @@ pub(super) fn install(
             });
         });
     });
+    install_background(ui, data);
+    fill_backgrounds::install(ui, data);
     install_reseparation(ui, data);
     install_delete(ui, data, playback, writer);
 }
@@ -127,6 +131,116 @@ fn idle_target(
         return Err(BUSY);
     }
     Ok(row)
+}
+
+// A late decode must not replace the artwork of a newer song or manual selection.
+pub(super) fn load_background(ui: &K3Window, root: Option<PathBuf>) {
+    let generation = ui.get_background_generation().wrapping_add(1);
+    ui.set_background_generation(generation);
+    ui.set_lyrics_background(Image::default());
+    let Some(root) = root else { return };
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let Ok(image) = background::read(&root.join(background::FILE_NAME)) else {
+            return;
+        };
+        let preview = image.thumbnail(320, 320).fast_blur(3.0).into_rgb8();
+        let pixels = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+            preview.as_raw(),
+            preview.width(),
+            preview.height(),
+        );
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if ui.get_background_generation() == generation {
+                ui.set_lyrics_background(Image::from_rgb8(pixels));
+            }
+        });
+    });
+}
+
+fn install_background(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    ui.on_change_background(move |item, action| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_background_busy() {
+            return;
+        }
+        let request = data.lock().map_err(|_| BUSY).and_then(|state| {
+            let row = idle_target(&ui, &state, &item)?;
+            let root = state.settings.projects_root.clone().ok_or(CHANGED)?;
+            Ok((root, row, state.settings.language))
+        });
+        let (root, row, language) = match request {
+            Ok(request) => request,
+            Err(error) => return show_error(&ui, error),
+        };
+        ui.set_background_busy(true);
+        let weak = weak.clone();
+        thread::spawn(move || {
+            let result = change_background(&root, &row, action, language);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_background_busy(false);
+                match result {
+                    Ok(true) => {
+                        super::clear_general_error(&ui);
+                        if ui.get_current_project_id() == item.id {
+                            load_background(&ui, Some(row.path));
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => show_error(&ui, error),
+                }
+            });
+        });
+    });
+}
+
+fn change_background(
+    root: &Path,
+    row: &ProjectSummary,
+    action: BackgroundAction,
+    language: super::GuiLanguage,
+) -> Result<bool, String> {
+    // Do not hold the project lock while the native picker is open.
+    let image = match action {
+        BackgroundAction::Choose => {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter(
+                    super::i18n::message("Images", language),
+                    &["jpg", "jpeg", "png", "webp"],
+                )
+                .pick_file()
+            else {
+                return Ok(false);
+            };
+            Some(background::read(&path).map_err(
+                |_| "Cannot read the image. Choose a valid JPEG, PNG or WebP file up to 24 MiB.",
+            )?)
+        }
+        BackgroundAction::Album => {
+            let project = FileProjectRepository.open(&row.path).map_err(|_| CHANGED)?;
+            if project.id() != row.id {
+                return Err(CHANGED.into());
+            }
+            Some(
+                background::album_cover(&project)
+                    .ok_or("No usable album cover was found in the original audio.")?,
+            )
+        }
+        BackgroundAction::Clear => None,
+    };
+    let (project, _lock) = checked_project(root, row)?;
+    let result = if let Some(image) = image {
+        background::save(&project, &image)
+    } else {
+        match fs::remove_file(project.root().join(background::FILE_NAME)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    };
+    result.map_err(|error| format!("Cannot update lyrics background: {error}"))?;
+    Ok(true)
 }
 
 fn install_reseparation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
@@ -193,8 +307,8 @@ fn install_delete(
                         if active {
                             unloaded = Some(unload(&playback)?);
                         }
-                        let (directory, _lock) = checked_directory(&root, &row)?;
-                        trash::delete(directory).map_err(|e| e.to_string())
+                        let (project, _lock) = checked_project(&root, &row)?;
+                        trash::delete(project.root()).map_err(|e| e.to_string())
                     })();
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         finish_delete(&ui, &data, &writer, &row, unloaded, result);
@@ -221,7 +335,7 @@ fn unload(playback: &PlaybackService) -> Result<u64, String> {
     Ok(snapshot.project_generation)
 }
 
-fn checked_directory(root: &Path, row: &ProjectSummary) -> Result<(PathBuf, fs::File), String> {
+fn checked_project(root: &Path, row: &ProjectSummary) -> Result<(Project, fs::File), String> {
     let directory = row.path.canonicalize().map_err(|_| CHANGED)?;
     let parent = root.canonicalize().map_err(|_| CHANGED)?;
     if row.path.parent() != Some(root)
@@ -249,7 +363,7 @@ fn checked_directory(root: &Path, row: &ProjectSummary) -> Result<(PathBuf, fs::
     if project.id() != row.id || project.title() != row.title {
         return Err(CHANGED.into());
     }
-    Ok((directory, lock))
+    Ok((project, lock))
 }
 
 fn finish_delete(
@@ -296,6 +410,7 @@ fn finish_delete(
             ..PlaybackSnapshot::default()
         };
         apply_project_snapshot(ui, &empty);
+        load_background(ui, None);
         apply_transport_snapshot(ui, &empty);
         ui.set_active_track(TrackSelection::Original);
         ui.set_current_project_id(SharedString::default());
@@ -369,7 +484,7 @@ fn folder_size(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUSY, CHANGED, OUTSIDE, checked_directory};
+    use super::{BUSY, CHANGED, OUTSIDE, checked_project};
     use k3_app::ProjectLibrary;
     use k3_core::{CreateProject, FileProjectRepository, ProjectRepository};
 
@@ -388,13 +503,14 @@ mod tests {
             })
             .unwrap();
         let mut row = ProjectLibrary::scan(root).unwrap().remove(0);
-        let (directory, lock) = checked_directory(root, &row).unwrap();
+        let (project, lock) = checked_project(root, &row).unwrap();
+        let directory = project.root();
         assert_eq!(directory, row.path.canonicalize().unwrap());
-        assert_eq!(checked_directory(root, &row).unwrap_err(), BUSY);
+        assert_eq!(checked_project(root, &row).unwrap_err(), BUSY);
         drop(lock);
-        assert_eq!(checked_directory(&row.path, &row).unwrap_err(), OUTSIDE);
+        assert_eq!(checked_project(&row.path, &row).unwrap_err(), OUTSIDE);
         row.id = uuid::Uuid::new_v4();
-        assert_eq!(checked_directory(root, &row).unwrap_err(), CHANGED);
+        assert_eq!(checked_project(root, &row).unwrap_err(), CHANGED);
         assert!(directory.join("project.json").exists());
     }
 }
