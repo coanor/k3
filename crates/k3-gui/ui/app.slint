@@ -1155,10 +1155,13 @@ export component K3Window inherits Window {
                                                     letter-spacing: lyric-measure.letter-spacing;
                                                 }
                                                 Rectangle {
+                                                    // Anchor both layers so only the right edge of the clip moves.
+                                                    x: 0px;
                                                     clip: true;
                                                     width: word-box.width * clamp((root.position-seconds - word.start) / max(0.001, word.length), 0, 1);
                                                     animate width { duration: root.playback-state == PlaybackState.playing ? 65ms : 0ms; easing: linear; }
                                                     Text {
+                                                        x: 0px;
                                                         width: word-box.width;
                                                         text: word.text;
                                                         color: Tokens.lyric-current;
