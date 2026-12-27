@@ -252,19 +252,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let ui_result = ui.run();
     ui.invoke_cancel_calibration();
     netease_cancelled.store(true, Ordering::Release);
-    let recording_result = recording
-        .lock()
-        .map_err(|error| format!("Cannot finish recording on close: {error}"))
-        .and_then(|mut recording| {
-            if recording.is_recording() {
-                recording
-                    .stop()
-                    .map(|_| ())
-                    .map_err(|error| format!("Cannot save recording on close: {error}"))
-            } else {
-                Ok(())
-            }
-        });
+    let recording_result = finish_recording_on_close(&ui, &recording);
     if let Err(error) = &recording_result
         && let Ok(log) = DiagnosticLog::initialize()
     {
@@ -285,6 +273,28 @@ fn run() -> Result<(), Box<dyn Error>> {
     ui_result?;
     recording_result?;
     Ok(())
+}
+
+fn finish_recording_on_close(
+    ui: &K3Window,
+    recording: &Mutex<GuiRecordingController>,
+) -> Result<(), String> {
+    let mut recording = recording
+        .lock()
+        .map_err(|error| format!("Cannot finish recording on close: {error}"))?;
+    // Closing immediately after confirmation can race the discard worker.
+    if ui.get_recording_state() == RecordingState::Discarding {
+        recording
+            .abort()
+            .map_err(|error| format!("Cannot remove temporary recording: {error}"))
+    } else if recording.is_recording() {
+        recording
+            .stop()
+            .map(|_| ())
+            .map_err(|error| format!("Cannot save recording on close: {error}"))
+    } else {
+        Ok(())
+    }
 }
 
 fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn Error>> {
@@ -1878,6 +1888,19 @@ fn install_recording_callbacks(
     {
         let weak = ui.as_weak();
         let data = Arc::clone(data);
+        let recording = Arc::clone(recording);
+        ui.on_discard_recording(move || {
+            let Some(window) = weak.upgrade() else { return };
+            if window.get_overlay() == Overlay::ConfirmDiscardRecording
+                && window.get_recording_state() == RecordingState::Recording
+            {
+                discard_gui_recording(&window, Arc::clone(&data), Arc::clone(&recording));
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let data = Arc::clone(data);
         let playback = Arc::clone(playback);
         let recording = Arc::clone(recording);
         let settings_writer = settings_writer.clone();
@@ -2334,6 +2357,39 @@ fn pump_recording_snapshots(ui: &slint::Weak<K3Window>, recording: &Mutex<GuiRec
             break;
         }
     }
+}
+
+fn discard_gui_recording(
+    ui: &K3Window,
+    data: Arc<Mutex<AppData>>,
+    recording: Arc<Mutex<GuiRecordingController>>,
+) {
+    ui.set_recording_state(RecordingState::Discarding);
+    ui.set_overlay(Overlay::None);
+    ui.set_recording_message("Discarding recording…".into());
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let result = recording
+            .lock()
+            .map_err(|_| "recording state is unavailable".to_owned())
+            .and_then(|mut recording| {
+                recording
+                    .abort()
+                    .map_err(|error| format!("Cannot remove temporary recording: {error}"))
+            });
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_recording_state(RecordingState::Idle);
+            match result {
+                Ok(()) => ui.set_recording_message("Recording discarded".into()),
+                Err(error) => {
+                    ui.set_recording_message(SharedString::default());
+                    show_error(&ui, error);
+                }
+            }
+            start_next_queued_separation(&ui, &data);
+        });
+    });
 }
 
 fn stop_gui_recording(

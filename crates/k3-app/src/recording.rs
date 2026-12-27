@@ -253,14 +253,21 @@ impl GuiRecordingController {
         finish_recording(active, self.levels.vocal)
     }
 
-    /// 放弃当前录音并清理临时 WAV。
-    pub fn abort(&mut self) {
+    /// Stop capture without rendering a mix or committing a take.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the temporary recording could not be removed.
+    pub fn abort(&mut self) -> std::io::Result<()> {
         let Some(active) = self.active.take() else {
-            return;
+            return Ok(());
         };
-        let temporary = active.paths.dry_temporary_path.clone();
+        // Wait for the writer to release the WAV even though its audio is unwanted.
         let _ = active.recorder.stop();
-        let _ = fs::remove_file(temporary);
+        match fs::remove_file(active.paths.dry_temporary_path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 }
 

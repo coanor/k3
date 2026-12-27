@@ -886,6 +886,27 @@ msgstr "播放所選錄音"
 msgid "Delete selected take…"
 msgstr "刪除所選錄音…"
 
+msgid "Discard this recording?"
+msgstr "放棄本次錄音？"
+
+msgid "Recording continues while you decide. Discarding stops it without saving a take. Previous takes are kept."
+msgstr "確認前會繼續錄音。放棄後將停止錄音，不儲存本次錄音。已有錄音不受影響。"
+
+msgid "Keep recording"
+msgstr "繼續錄音"
+
+msgid "Stop and discard"
+msgstr "停止並放棄"
+
+msgid "Discarding recording…"
+msgstr "正在放棄本次錄音…"
+
+msgid "Recording discarded"
+msgstr "已放棄本次錄音"
+
+msgid "Cannot remove temporary recording: {error}"
+msgstr "無法移除暫存錄音：{error}"
+
 msgid "Delete this take?"
 msgstr "刪除這條錄音？"
 

@@ -204,6 +204,11 @@ the three-second countdown. Saving a YRC version keeps the original LRC file.
 5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
 6. K3 selects the new **Take** and pauses at 00:00. Press **Space** to listen.
 
+To abandon a recording **before stopping**, press **Shift + Delete** and choose
+**Stop and discard**. Recording continues while the dialog is open. Press **Esc**
+to keep recording. Discarding removes the temporary audio, skips mixing and leaves
+all previous takes intact.
+
 Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
 
 **Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.

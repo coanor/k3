@@ -46,6 +46,7 @@ const TEMPLATES: &[&str] = &[
     "Recording · {device}",
     "Cannot start recording: {error}",
     "Cannot save recording: {error}",
+    "Cannot remove temporary recording: {error}",
     "Saved {duration}s take from {device}",
     "Take {index} of {count} · latest",
     "Take {index} of {count}",
