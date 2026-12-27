@@ -390,6 +390,12 @@ const RECORDING_FORMATS: [RecordingFormat; 3] = [
     RecordingFormat::Original,
 ];
 
+fn recording_format_name(label: &str) -> &str {
+    label
+        .split_once('·')
+        .map_or(label, |(name, _)| name.trim_end())
+}
+
 fn install_preference_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -399,11 +405,7 @@ fn install_preference_callbacks(
         let language = GuiLanguage::from_index(index).unwrap_or_default();
         i18n::message(source.as_str(), language).into()
     });
-    ui.on_recording_format_name(|label| {
-        label
-            .split_once('·')
-            .map_or_else(|| label.clone(), |(name, _)| name.trim_end().into())
-    });
+    ui.on_recording_format_name(|label| recording_format_name(&label).into());
     updates_gui::install(ui);
     {
         let data = Arc::clone(data);
