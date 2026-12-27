@@ -212,6 +212,7 @@ export component K3Window inherits Window {
     in property <string> take-effect-message;
     in-out property <bool> monitoring: true;
     in-out property <int> recording-format;
+    pure callback recording-format-name(string) -> string;
     callback select-recording-format(int);
     in property <bool> show-pipewire;
     in-out property <int> pipewire-mode;
@@ -2247,7 +2248,11 @@ export component K3Window inherits Window {
                     }
                     format-choice := ComboBox {
                         horizontal-stretch: 1;
-                        model: [Strings.format-compact, Strings.format-lossless, Strings.format-original];
+                        model: self.accessible-expanded
+                            ? [Strings.format-compact, Strings.format-lossless, Strings.format-original]
+                            : [root.recording-format-name(Strings.format-compact),
+                               root.recording-format-name(Strings.format-lossless),
+                               root.recording-format-name(Strings.format-original)];
                         current-index <=> root.recording-format;
                         accessible-label: Strings.recording-format;
                         enabled: !root.recording-active;

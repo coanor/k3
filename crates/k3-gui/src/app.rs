@@ -399,6 +399,11 @@ fn install_preference_callbacks(
         let language = GuiLanguage::from_index(index).unwrap_or_default();
         i18n::message(source.as_str(), language).into()
     });
+    ui.on_recording_format_name(|label| {
+        label
+            .split_once('·')
+            .map_or_else(|| label.clone(), |(name, _)| name.trim_end().into())
+    });
     updates_gui::install(ui);
     {
         let data = Arc::clone(data);
