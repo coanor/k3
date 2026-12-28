@@ -165,6 +165,33 @@ for the GUI workflow, playback, and recording. The user guide is available in En
 Simplified Chinese and Traditional Chinese. The installation guide is in English with a
 Simplified Chinese translation; older technical documents may still be in Simplified Chinese.
 
+## Keyboard shortcuts
+
+Use these shortcuts in the desktop rehearsal window. The macOS column applies to a GUI
+built from source. Official macOS downloads include only the CLI and TUI.
+
+| Action | Windows / Linux | macOS |
+| --- | --- | --- |
+| Focus the project search box | `Ctrl + F` | `⌘ + F` |
+| Refresh the project list | `Ctrl + R` | `⌘ + R` |
+| Play or pause | `Space` | `Space` |
+| Skip back or forward 5 seconds | `←` / `→` | `←` / `→` |
+| Raise or lower the volume by 5 percentage points | `↑` / `↓` | `↑` / `↓` |
+| Select Original, Backing, Vocals or Take, respectively | `1` / `2` / `3` / `4` | `1` / `2` / `3` / `4` |
+| Lower or raise the key by one semitone | `,` / `.` | `,` / `.` |
+| Reset to the original key | `/` | `/` |
+| Find lyrics | `L` | `L` |
+| Start or stop recording | `R` | `R` |
+| Toggle microphone monitoring | `M` | `M` |
+| Discard a recording in progress after confirmation | `Shift + Delete` | `Shift + Fn + Delete` |
+| Delete the selected take after confirmation | `Delete` | `Fn + Delete` |
+| Page through the NetEase Cloud Music song list | `Page Up` / `Page Down` | `Fn + ↑` / `Fn + ↓` |
+| Activate the focused button | `Enter` | `Return` |
+| Close the current panel or dialog | `Esc` | `Esc` |
+
+On a Mac, `⌘` means Command. The `Fn` combinations assume a MacBook keyboard.
+In a text field or dialog, Space and the left and right arrow keys stay with that control.
+
 ## Building from source
 
 See the [GUI specification](docs/gui-spec.md) for desktop design decisions and the
