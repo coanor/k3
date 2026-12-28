@@ -134,7 +134,7 @@ fn shell_wrapper_refuses_existing_project_when_no_overwrite_is_set() {
             "-d",
             projects.to_str().unwrap(),
         ])
-        .env("K3_BIN", "/bin/true")
+        .env("K3_BIN", "/usr/bin/true")
         .env("K3_PYTHON", python.trim())
         .env("K3_NO_OVERWRITE", "1")
         .output()

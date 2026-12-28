@@ -240,7 +240,7 @@ ConvertTo-Json -Compress -InputObject @{state=$global:fixtureState; failed=$fail
             (support / "online-version.json").write_text(json.dumps({"version": producer.VERSION}))
             (support / "docs").mkdir()
             (support / "LICENSE").write_text("许可声明")
-            prefix = base / "K3"
+            prefix = base / "install-destination"
             prefix.mkdir()
             with patch.object(installer, "SUPPORT", support), patch.object(installer.platform, "system", return_value="Darwin"), patch.object(installer.platform, "machine", return_value="x86_64"), patch.object(installer, "check", side_effect=RuntimeError("启动失败")):
                 with self.assertRaisesRegex(RuntimeError, "启动失败"):
