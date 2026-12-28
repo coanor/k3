@@ -1,4 +1,4 @@
-import { AboutSlint, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
+import { AboutSlint, Button, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
 import { Strings } from "strings.slint";
 import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProgressCard, StageProgressBar, Tokens, TrackPill, TransportIconButton } from "controls.slint";
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
@@ -42,6 +42,38 @@ export struct ProjectDetails {
     key-shift: int,
     lyrics: string,
     model: string,
+}
+
+component SettingsRow inherits Rectangle {
+    in property <string> label;
+    out property <length> button-width: (fields.width - fields.spacing) / 2;
+    height: 36px;
+    caption := Text {
+        x: 0px;
+        width: 182px;
+        text: root.label;
+        color: Tokens.ink;
+        font-size: 13px;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    fields := HorizontalLayout {
+        x: caption.width + 16px;
+        width: parent.width - self.x;
+        height: parent.height;
+        spacing: 10px;
+        @children
+    }
+}
+
+component SettingsDivider inherits Rectangle {
+    min-height: 1px;
+    vertical-stretch: 1;
+    Rectangle {
+        height: 1px;
+        y: round((parent.height - self.height) / 2px) * 1px;
+        background: Tokens.line.with-alpha(0.7);
+    }
 }
 
 component DetailRow inherits HorizontalLayout {
@@ -2307,9 +2339,9 @@ export component K3Window inherits Window {
 
             VerticalLayout {
                 padding: 24px;
-                spacing: root.show-pipewire ? 7px : 10px;
+                spacing: root.show-pipewire ? 6px : 9px;
                 HorizontalLayout {
-                    height: 34px;
+                    height: 36px;
                     Text {
                         text: Strings.settings;
                         color: Tokens.ink;
@@ -2319,7 +2351,7 @@ export component K3Window inherits Window {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     ActionButton {
-                        width: 34px;
+                        width: 36px;
                         accessible-name: Strings.close;
                         icon: @image-url("../assets/close.svg");
                         clicked => { root.overlay = Overlay.none; }
@@ -2327,42 +2359,43 @@ export component K3Window inherits Window {
                 }
                 Text {
                     text: Strings.settings-copy;
+                    height: 18px;
                     color: Tokens.muted;
                     font-size: 12px;
                     wrap: word-wrap;
                 }
-                SectionLabel { text: Strings.settings-projects-folder; }
-                HorizontalLayout {
-                    height: 40px;
-                    spacing: 10px;
+                SettingsRow {
+                    label: Strings.settings-projects-folder;
+                    height: 26px;
                     Text {
                         text: root.projects-root == "" ? Strings.no-projects-folder : root.projects-root;
-                        color: Tokens.ink;
-                        font-size: 12px;
+                        color: Tokens.muted;
+                        font-size: 13px;
                         vertical-alignment: center;
                         overflow: elide;
-                        horizontal-stretch: 1;
                     }
-                    ActionButton {
-                        width: 144px;
-                        label: Strings.lyrics-backgrounds;
-                        enabled: root.view-mode == ViewMode.rehearsal && root.projects-root != "";
-                        clicked => { root.overlay = Overlay.backgrounds; }
-                    }
-                    ActionButton {
-                        width: 110px;
-                        label: Strings.change-folder;
+                }
+                folder-actions := SettingsRow {
+                    Button {
+                        width: folder-actions.button-width;
+                        text: Strings.change-folder;
                         enabled: !root.recording-active && !root.netease-busy && !root.background-busy;
                         clicked => {
                             if (root.playing) { root.overlay = Overlay.confirm-root-change; }
                             else { root.overlay = Overlay.none; root.view-mode = ViewMode.setup; }
                         }
                     }
+                    Button {
+                        width: folder-actions.button-width;
+                        text: Strings.lyrics-backgrounds;
+                        enabled: root.view-mode == ViewMode.rehearsal && root.projects-root != "";
+                        clicked => { root.overlay = Overlay.backgrounds; }
+                    }
                 }
-                SectionLabel { text: Strings.volume; }
-                HorizontalLayout {
-                    height: 32px;
-                    spacing: 20px;
+
+                SettingsDivider {}
+                SettingsRow {
+                    label: Strings.volume;
                     Slider {
                         horizontal-stretch: 1;
                         minimum: 0;
@@ -2373,29 +2406,33 @@ export component K3Window inherits Window {
                         changed(value) => { root.set-volume(value); }
                         released(value) => { root.save-volume(value); }
                     }
-                    ActionButton {
-                        width: 122px;
-                        label: Strings.recording-levels;
-                        clicked => { root.load-calibration(); root.overlay = Overlay.levels; }
+                    Text {
+                        width: 44px;
+                        text: round(root.volume * 100) + "%";
+                        color: Tokens.muted;
+                        font-size: 13px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
                     }
+                }
+                monitoring-row := SettingsRow {
+                    label: Strings.microphone-monitoring;
                     monitoring-switch := Switch {
-                        text: Strings.microphone-monitoring;
+                        accessible-label: Strings.microphone-monitoring;
                         checked <=> root.monitoring;
                         enabled: root.recording-state == RecordingState.idle || root.recording-state == RecordingState.recording;
                         toggled => { root.set-monitoring(monitoring-switch.checked); }
                     }
-                }
-                HorizontalLayout {
-                    height: 36px;
-                    spacing: 10px;
-                    Text {
-                        text: Strings.recording-format;
-                        color: Tokens.ink;
-                        font-size: 13px;
-                        vertical-alignment: center;
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        width: monitoring-row.button-width;
+                        text: Strings.recording-levels;
+                        clicked => { root.load-calibration(); root.overlay = Overlay.levels; }
                     }
+                }
+                SettingsRow {
+                    label: Strings.recording-format;
                     format-choice := ComboBox {
-                        horizontal-stretch: 1;
                         model: self.accessible-expanded
                             ? [Strings.format-compact, Strings.format-lossless, Strings.format-original]
                             : [root.recording-format-name(Strings.format-compact),
@@ -2407,72 +2444,61 @@ export component K3Window inherits Window {
                         selected => { root.select-recording-format(format-choice.current-index); }
                     }
                 }
-                if root.show-pipewire: HorizontalLayout {
-                    height: 36px;
-                    spacing: 12px;
-                    Text {
-                        text: Strings.pipewire-buffer;
-                        color: Tokens.ink;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
+                if root.show-pipewire: SettingsRow {
+                    label: Strings.pipewire-buffer;
                     buffer-mode := ComboBox {
-                        width: 240px;
                         model: [Strings.pipewire-low, Strings.pipewire-stable];
                         current-index <=> root.pipewire-mode;
                         accessible-label: Strings.pipewire-buffer;
                         selected => { root.select-pipewire-mode(buffer-mode.current-index); }
                     }
                 }
-                SectionLabel { text: Strings.settings-default-profile; }
-                settings-profile := ComboBox {
-                    height: 36px;
-                    model: [Strings.profile-fast, Strings.profile-balanced, Strings.profile-quality, Strings.profile-compatible];
-                    current-index <=> root.separation-profile;
-                    accessible-label: Strings.settings-default-profile;
-                    selected => { root.select-separation-profile(settings-profile.current-index); }
-                }
-                SectionLabel { text: Strings.separation-device; }
-                settings-device := ComboBox {
-                    height: 36px;
-                    model: [Strings.device-auto, Strings.device-cpu, Strings.device-gpu];
-                    current-index <=> root.separation-device-index;
-                    accessible-label: Strings.separation-device;
-                    selected => { root.select-separation-device(settings-device.current-index); }
-                }
-                HorizontalLayout {
-                    spacing: 16px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 7px;
-                        SectionLabel { text: Strings.settings-language; }
-                        settings-language := ComboBox {
-                            height: 36px;
-                            model: ["简体中文", "English", "繁體中文"];
-                            current-index <=> root.language-index;
-                            accessible-label: Strings.settings-language;
-                            selected => { root.select-language(settings-language.current-index); }
-                        }
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 7px;
-                        SectionLabel { text: Strings.settings-theme; }
-                        settings-theme := ComboBox {
-                            height: 36px;
-                            model: [Strings.theme-system, Strings.theme-dark, Strings.theme-light];
-                            current-index <=> root.theme-index;
-                            accessible-label: Strings.settings-theme;
-                            selected => { root.select-theme(settings-theme.current-index); }
-                        }
+
+                SettingsDivider {}
+                SettingsRow {
+                    label: Strings.settings-default-profile;
+                    settings-profile := ComboBox {
+                        model: [Strings.profile-fast, Strings.profile-balanced, Strings.profile-quality, Strings.profile-compatible];
+                        current-index <=> root.separation-profile;
+                        accessible-label: Strings.settings-default-profile;
+                        selected => { root.select-separation-profile(settings-profile.current-index); }
                     }
                 }
-                Rectangle { vertical-stretch: 1; }
+                SettingsRow {
+                    label: Strings.settings-device;
+                    settings-device := ComboBox {
+                        model: [Strings.device-auto, Strings.device-cpu, Strings.device-gpu];
+                        current-index <=> root.separation-device-index;
+                        accessible-label: Strings.settings-device;
+                        selected => { root.select-separation-device(settings-device.current-index); }
+                    }
+                }
+
+                SettingsDivider {}
+                SettingsRow {
+                    label: Strings.settings-language;
+                    settings-language := ComboBox {
+                        model: ["简体中文", "English", "繁體中文"];
+                        current-index <=> root.language-index;
+                        accessible-label: Strings.settings-language;
+                        selected => { root.select-language(settings-language.current-index); }
+                    }
+                }
+                SettingsRow {
+                    label: Strings.settings-theme;
+                    settings-theme := ComboBox {
+                        model: [Strings.theme-system, Strings.theme-dark, Strings.theme-light];
+                        current-index <=> root.theme-index;
+                        accessible-label: Strings.settings-theme;
+                        selected => { root.select-theme(settings-theme.current-index); }
+                    }
+                }
+
                 Text {
                     text: Strings.settings-file + " " + root.settings-path;
                     color: Tokens.faint;
-                    font-size: 10px;
+                    height: 16px;
+                    font-size: 11px;
                     overflow: elide;
                 }
             }

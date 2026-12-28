@@ -548,7 +548,7 @@ msgid "Apply to selected take"
 msgstr "应用到所选录音"
 
 msgid "PipeWire buffer (restart K3)"
-msgstr "PipeWire 缓冲区（重启 K3 生效）"
+msgstr "PipeWire 缓冲区（重启 K3）"
 
 msgid "Low latency · 128 frames"
 msgstr "低延迟 · 128 帧"
@@ -607,7 +607,7 @@ msgstr "设置"
 msgid "Changes save automatically."
 msgstr "更改会自动保存。"
 
-msgid "APPEARANCE"
+msgid "Appearance"
 msgstr "外观"
 
 msgid "Follow system"
@@ -619,17 +619,20 @@ msgstr "始终深色"
 msgid "Always light"
 msgstr "始终浅色"
 
-msgid "PROJECTS FOLDER"
+msgid "Projects folder"
 msgstr "项目文件夹"
 
 msgid "Choose a projects folder"
 msgstr "选择项目文件夹"
 
-msgid "DEFAULT SEPARATION PROFILE"
+msgid "Default separation profile"
 msgstr "默认分离档位"
 
-msgid "LANGUAGE"
+msgid "Language"
 msgstr "语言"
+
+msgid "Separation device"
+msgstr "分离设备"
 
 msgid "GUI settings:"
 msgstr "GUI 设置："
