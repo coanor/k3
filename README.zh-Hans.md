@@ -179,7 +179,8 @@ cargo run -p k3 -- tui --project ./songs/example
 cargo run -p k3-gui
 ```
 
-首次启动 GUI 时只需选择保存现有 K3 工程的目录。GUI 与 TUI 共享各工程中的
+如果还没选过工程目录，GUI 会在系统音乐目录下自动创建 `K3` 文件夹。
+如果已有工程保存在其他位置，请在**设置**中选择这些工程的父目录。GUI 与 TUI 共享各工程中的
 `project.json`，但 GUI 的窗口、音量和工程根目录设置单独保存。
 
 ### 本地分轨 worker

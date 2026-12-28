@@ -6,7 +6,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use directories::ProjectDirs;
+use directories::{ProjectDirs, UserDirs};
 use k3_core::VocalEffectPreset;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -14,6 +14,14 @@ use thiserror::Error;
 use crate::ui_text;
 
 const SETTINGS_SCHEMA_VERSION: u32 = 1;
+
+pub(crate) fn default_projects_root() -> Option<PathBuf> {
+    let dirs = UserDirs::new()?;
+    let music = dirs
+        .audio_dir()
+        .map_or_else(|| dirs.home_dir().join("Music"), Path::to_path_buf);
+    Some(music.join("K3"))
+}
 
 /// Serializes GUI settings writes on one background worker.
 pub struct SettingsWriter {

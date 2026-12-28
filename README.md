@@ -209,9 +209,10 @@ cargo run -p k3 -- tui --project ./songs/example
 cargo run -p k3-gui
 ```
 
-On the GUI's first launch, select the directory containing your existing K3 projects. The GUI
-and TUI share each project's `project.json`, while the GUI stores its window, volume, and
-project-root settings separately.
+The GUI creates a `K3` folder in your Music folder if you have not selected a projects folder.
+To open existing projects elsewhere, select their parent folder in **Settings**.
+The GUI and TUI share each project's `project.json`. The GUI saves its window, volume, and
+projects folder settings separately.
 
 ### Local stem-separation worker
 

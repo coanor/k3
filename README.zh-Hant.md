@@ -180,7 +180,8 @@ cargo run -p k3 -- tui --project ./songs/example
 cargo run -p k3-gui
 ```
 
-首次啟動 GUI 時只需選擇儲存現有 K3 專案的目錄。GUI 與 TUI 共用各專案中的
+如果還沒選過專案目錄，GUI 會在系統音樂目錄下自動建立 `K3` 資料夾。
+如果已有專案儲存在其他位置，請在**設定**中選擇這些專案的上層目錄。GUI 與 TUI 共用各專案中的
 `project.json`，但 GUI 的視窗、音量和專案根目錄設定另行儲存。
 
 ### 本機分軌 worker

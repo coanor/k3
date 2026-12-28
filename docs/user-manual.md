@@ -126,9 +126,10 @@ selection once. An explicit `--prefix` / `-InstallDir` always selects that folde
 
 ## 2. Choose where to save your songs
 
-On first launch, choose a **projects folder**. K3 stores prepared songs, lyrics and recordings
-there. Choose a location with room for audio files, outside the K3 installation folder.
-An empty folder is fine; select your existing projects folder if you already use K3.
+K3 keeps your selected **projects folder**. If you have not selected one, the GUI creates
+a `K3` folder in your system Music folder for prepared songs, lyrics and recordings.
+If the system does not specify a Music folder, K3 uses `Music/K3` in your home folder.
+If K3 cannot create or read the default folder, select another folder when prompted.
 
 The **gear button** opens Settings. Change the projects folder, volume, default separation
 profile and interface language there. Changes save automatically; no configuration-file
@@ -319,7 +320,7 @@ The confirmation defaults to **Keep take**; Enter or Esc keeps it. Click **Delet
 remove that recording. Other takes, lyrics and song tracks remain.
 
 Back up the **whole projects folder** to preserve your songs and recordings. When updating
-K3, install into a new empty folder and choose your existing projects folder on launch.
+K3, install into a new empty folder. If necessary, select your existing projects folder in Settings.
 
 ## 7. Optional: songs from NetEase Cloud Music
 

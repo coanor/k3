@@ -17,7 +17,7 @@ use crate::{
     separation::{self, Profile, SeparationRequest},
     settings::{
         GuiLanguage, GuiQualityModel, GuiSeparationDevice, GuiSeparationProfile, GuiSettings,
-        SettingsWriter, SettingsWriterHandle,
+        SettingsWriter, SettingsWriterHandle, default_projects_root,
     },
     ui_text,
 };
@@ -187,6 +187,13 @@ fn load_settings() -> (GuiSettings, bool) {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let (settings, settings_writable) = load_settings();
+    let startup = match &settings.projects_root {
+        Some(root) => Some((root.clone(), ScanIntent::Startup)),
+        None if settings_writable => {
+            default_projects_root().map(|root| (root, ScanIntent::DefaultRoot))
+        }
+        None => None,
+    };
     let initial_volume = settings.volume;
     let ui = create_window()?;
     configure_window(&ui, &settings)?;
@@ -235,17 +242,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         Arc::clone(&pump_running),
     );
 
-    if let Some(root) = data
-        .lock()
-        .ok()
-        .and_then(|data| data.settings.projects_root.clone())
-    {
+    if let Some((root, intent)) = startup {
+        ui.set_view_mode(ViewMode::Rehearsal);
+        ui.set_loading(true);
         scan_library(
             ui.as_weak(),
             Arc::clone(&data),
             settings_writer_handle.clone(),
             root,
-            ScanIntent::Startup,
+            intent,
         );
     }
 
@@ -2674,6 +2679,7 @@ fn recording_controls_active(ui: &slint::Weak<K3Window>) -> bool {
 #[derive(Clone, Copy)]
 enum ScanIntent {
     Startup,
+    DefaultRoot,
     Refresh,
     AdoptRoot,
 }
@@ -2684,7 +2690,7 @@ impl ScanIntent {
     }
 
     const fn adopts_root(self) -> bool {
-        matches!(self, Self::AdoptRoot)
+        matches!(self, Self::AdoptRoot | Self::DefaultRoot)
     }
 }
 
@@ -2703,7 +2709,14 @@ fn scan_library(
         Err(_) => return,
     };
     thread::spawn(move || {
-        let result = ProjectLibrary::scan(&root);
+        // Only create the default. A saved folder may be on a disconnected drive.
+        let result = if matches!(intent, ScanIntent::DefaultRoot) {
+            std::fs::create_dir_all(&root)
+                .map_err(k3_app::LibraryError::from)
+                .and_then(|()| ProjectLibrary::scan(&root))
+        } else {
+            ProjectLibrary::scan(&root)
+        };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
                 return;
@@ -2774,6 +2787,9 @@ fn scan_library(
                         return;
                     }
                     ui.set_loading(false);
+                    if matches!(intent, ScanIntent::DefaultRoot) {
+                        ui.set_view_mode(ViewMode::Setup);
+                    }
                     if intent.adopts_root() {
                         ui.set_projects_root(
                             current_root
