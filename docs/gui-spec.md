@@ -250,8 +250,8 @@ renderer。Ubuntu 24.04 Wayland/X11 仍是发布前硬门槛，不能由当前 A
 PR `verify` job 在 Ubuntu 24.04 上分别使用 Xvfb 和 Weston headless 执行 X11/Wayland
 启动门禁；最新分支的实际运行结果记录在 `docs/gui-acceptance.md`。
 
-Slint 按 Royalty-free Desktop, Mobile, and Web Applications License 2.0 使用；应用必须在
-顶层可访问的 About 界面展示官方 `AboutSlint` 组件，以满足归属条件。
+K3 根据 [Slint 免版税许可证第 2(b) 条](../crates/k3-gui/assets/licenses/LicenseRef-Slint-Royalty-free-2.0.md#2-license-conditions---attribution)，
+在公开仓库的 README 项目简介下展示官方 Slint 徽章。发布 GUI 时须保持该页面和徽章公开可见。
 
 ## 13. 性能预算
 

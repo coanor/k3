@@ -6,6 +6,8 @@ K3 是一個優先在本機運作的 K 歌工作區，提供 Linux/Windows 桌�
 儲存歌曲專案、匯入 LRC 歌詞、呼叫本機分軌 worker，播放 Original、Accompaniment
 與 Vocals 音軌，並在桌面 GUI 中錄製預設麥克風、進行即時監聽和搜尋同步歌詞。
 
+<a href="https://slint.dev/"><img src="docs/MadeWithSlint-logo-whitebg.png" alt="使用 Slint 建置" width="120"></a>
+
 ## 快速安裝
 
 使用 `install.sh`（Linux/macOS）或 `install.ps1`（Windows）安裝，無需預先安裝 Rust、

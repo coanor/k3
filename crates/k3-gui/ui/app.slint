@@ -1,4 +1,4 @@
-import { AboutSlint, Button, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
 import { Strings } from "strings.slint";
 import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProgressCard, StageProgressBar, Tokens, TrackPill, TransportIconButton } from "controls.slint";
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
@@ -2510,7 +2510,7 @@ export component K3Window inherits Window {
         TouchArea { clicked => { root.overlay = Overlay.none; } }
         Rectangle {
             width: 430px;
-            height: min(500px, parent.height - 48px);
+            height: min(about-content.preferred-height, parent.height - 48px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 8px;
@@ -2518,7 +2518,7 @@ export component K3Window inherits Window {
             border-width: 1px;
             border-color: Tokens.line;
 
-            VerticalLayout {
+            about-content := VerticalLayout {
                 padding: 24px;
                 spacing: 12px;
                 Text {
@@ -2528,7 +2528,6 @@ export component K3Window inherits Window {
                     font-weight: 650;
                     horizontal-alignment: center;
                 }
-                AboutSlint { vertical-stretch: 1; }
                 Text {
                     text: root.localize-message(root.update-status, root.language-index);
                     color: Tokens.ink;

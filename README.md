@@ -7,6 +7,8 @@ CLI/TUI. It saves song projects, imports LRC lyrics, runs a local stem-separatio
 plays Original, Accompaniment, and Vocals tracks. The desktop GUI also records the default
 microphone, provides live monitoring, and searches for synchronized lyrics.
 
+<a href="https://slint.dev/"><img src="docs/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" width="120"></a>
+
 <a id="快速安装"></a>
 
 ## Quick installation
