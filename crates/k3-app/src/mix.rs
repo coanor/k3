@@ -141,8 +141,9 @@ fn prepare_take_render(
             preset,
             percent: take.vocal_level_percent(),
             keep_backing_outro: take.keep_backing_outro(),
+            timing: None,
         },
-        None,
+        &mut |_| {},
     )?;
     if extension == "wav" {
         staged.persist_noclobber(&rendered.path)?;
@@ -175,19 +176,30 @@ pub fn render_take_mix(
             preset: effect_preset,
             percent: None,
             keep_backing_outro: false,
+            timing: None,
         },
-        None,
+        &mut |_| {},
     )
 }
 
 #[derive(Clone, Copy)]
-struct MixOptions {
+pub(crate) struct MixOptions<'a> {
+    timing: Option<&'a RecordingTiming>,
     preset: VocalEffectPreset,
     percent: Option<u16>,
     keep_backing_outro: bool,
 }
 
-impl MixOptions {
+impl<'a> MixOptions<'a> {
+    pub(crate) fn recorded(take: &k3_core::Take, timing: &'a RecordingTiming) -> Self {
+        Self {
+            timing: Some(timing),
+            preset: take.effect_preset(),
+            percent: take.vocal_level_percent(),
+            keep_backing_outro: take.keep_backing_outro(),
+        }
+    }
+
     fn gain(self, samples: &[f32], channels: usize, inputs: [usize; 2], rate: u32) -> f32 {
         let Some(percent) = self.percent else {
             return LEGACY_VOICE_GAIN;
@@ -247,12 +259,8 @@ pub fn render_recorded_take(
         destination,
         project_ms,
         key_shift_semitones,
-        MixOptions {
-            preset: take.effect_preset(),
-            percent: take.vocal_level_percent(),
-            keep_backing_outro: take.keep_backing_outro(),
-        },
-        Some(timing),
+        MixOptions::recorded(take, timing),
+        &mut |_| {},
     )
 }
 
@@ -276,14 +284,14 @@ fn read_dry(path: &Path) -> Result<(Vec<f32>, usize, SampleRate), Box<dyn Error>
     Ok((samples, usize::from(spec.channels), rate))
 }
 
-fn render_mix(
+pub(crate) fn render_mix(
     backing_path: &Path,
     dry_path: &Path,
     destination: &Path,
     project_ms: i32,
     key_shift_semitones: i8,
-    options: MixOptions,
-    timing: Option<&RecordingTiming>,
+    options: MixOptions<'_>,
+    vocal_progress: &mut dyn FnMut(u8),
 ) -> Result<(), Box<dyn Error>> {
     let (dry_samples, dry_channels, sample_rate) = read_dry(dry_path)?;
     let rate = sample_rate.get();
@@ -300,6 +308,7 @@ fn render_mix(
             sample_rate,
         ))
     };
+    let timing = options.timing;
     let offset_ms = timing.map_or(project_ms, |clock| clock.compensation_ms(project_ms));
     // Explicit diagnostic only. A correlation must never change the timeline.
     if timing.is_some()
@@ -334,7 +343,16 @@ fn render_mix(
         .saturating_add(effect.tail_frames());
     let mut writer = hound::WavWriter::create(destination, spec)?;
     let mut peak = 0.0_f32;
+    // Report whole percentages of the vocal pass, without dividing per sample.
+    // The backing outro and peak normalization can still take time afterwards.
+    let mut next_progress = 0;
     for frame in 0..output_frames {
+        if frame == next_progress {
+            let total = output_frames as u128;
+            let percent = frame as u128 * 100 / total;
+            vocal_progress(u8::try_from(percent)?);
+            next_progress = usize::try_from(((percent + 1) * total).div_ceil(100))?;
+        }
         let backing_left = backing.next();
         let backing_right = backing.next();
         let dry_frame = i64::try_from(frame)? + voice_offset_frames;
@@ -352,6 +370,7 @@ fn render_mix(
             writer.write_sample(sample)?;
         }
     }
+    vocal_progress(100);
     for sample in backing {
         let sample = sample * BACKING_GAIN;
         peak = peak.max(sample.abs());
@@ -417,6 +436,7 @@ mod tests {
             preset: VocalEffectPreset::Clean,
             percent: Some(100),
             keep_backing_outro: false,
+            timing: None,
         };
         let gain = |value: f32| mix.gain(&[value; 1000], 1, [0, 0], 1000);
         assert!((gain(0.03) - 2.0).abs() < 0.0001);

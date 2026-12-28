@@ -389,6 +389,9 @@ fn transport_round_buttons_share_one_size_and_center_line() {
 
     let window = setup_window();
     let ui = K3Window::new().expect("test UI should construct");
+    // The pixel colors above identify the buttons in the dark palette.
+    ui.set_theme_index(super::GuiTheme::Dark.index());
+    slint::platform::update_timers_and_animations();
     ui.set_view_mode(ViewMode::Rehearsal);
     ui.set_playback_state(PlaybackState::Playing);
     ui.set_accompaniment_available(true);
@@ -514,7 +517,7 @@ fn escape_closes_only_the_topmost_transient_layer() {
 
     ui.set_overlay(Overlay::ConfirmRootChange);
     press_key(&ui, Key::Escape);
-    assert_eq!(ui.get_overlay(), Overlay::None);
+    assert_eq!(ui.get_overlay(), Overlay::Settings);
     assert_eq!(ui.get_view_mode(), ViewMode::Setup);
 
     let closed_lyrics = Rc::new(Cell::new(0));

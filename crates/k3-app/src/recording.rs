@@ -15,7 +15,8 @@ pub(crate) const TAKE_TIMESTAMP_FORMAT: &str = "%Y-%m-%d_%H-%M-%S%.3f%z";
 
 use crate::{
     AudioRecorder, PlaybackCommand, PlaybackSnapshot, PlaybackStatus, RecordingFormat,
-    RecordingSummary, SessionPlayback, SessionTrackKind, render_recorded_take,
+    RecordingSummary, SessionPlayback, SessionTrackKind,
+    mix::{MixOptions, render_mix},
 };
 
 pub(crate) fn take_timestamp(id: &str) -> Option<DateTime<FixedOffset>> {
@@ -44,6 +45,18 @@ pub(crate) fn recorded_at(project: &Project, take: &Take) -> Option<SystemTime> 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuiRecordingStarted {
     pub device: String,
+}
+
+/// Current work while saving a new take. Only the vocal pass has a known length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingSaveStage {
+    Aligning,
+    CompressingVocals,
+    PreparingMix,
+    MixingVocals(u8),
+    FinishingMix,
+    CompressingMix,
+    SavingProject,
 }
 
 /// GUI 停止并保存录音后返回的结果。
@@ -247,20 +260,38 @@ impl GuiRecordingController {
     ///
     /// WAV 完成、文件移动或工程保存失败时返回错误。
     pub fn stop(&mut self) -> Result<GuiRecordingResult, Box<dyn Error>> {
+        self.stop_with_progress(|_| {})
+    }
+
+    /// Stop capture and report save progress on the calling thread.
+    ///
+    /// # Errors
+    /// Returns the same capture and persistence errors as [`Self::stop`].
+    pub fn stop_with_progress(
+        &mut self,
+        mut progress: impl FnMut(RecordingSaveStage),
+    ) -> Result<GuiRecordingResult, Box<dyn Error>> {
         let Some(active) = self.active.take() else {
             return Err("no recording is active".into());
         };
-        finish_recording(active, self.levels.vocal)
+        finish_recording(active, self.levels.vocal, &mut progress)
     }
 
-    /// 放弃当前录音并清理临时 WAV。
-    pub fn abort(&mut self) {
+    /// Stop capture without rendering a mix or committing a take.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the temporary recording could not be removed.
+    pub fn abort(&mut self) -> std::io::Result<()> {
         let Some(active) = self.active.take() else {
-            return;
+            return Ok(());
         };
-        let temporary = active.paths.dry_temporary_path.clone();
+        // Wait for the writer to release the WAV even though its audio is unwanted.
         let _ = active.recorder.stop();
-        let _ = fs::remove_file(temporary);
+        match fs::remove_file(active.paths.dry_temporary_path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 }
 
@@ -272,6 +303,7 @@ fn cleanup_failed_start(recorder: AudioRecorder, temporary: &Path) {
 fn finish_recording(
     active: ActiveRecording,
     vocal_percent: u16,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<GuiRecordingResult, Box<dyn Error>> {
     let ActiveRecording {
         recorder,
@@ -281,6 +313,7 @@ fn finish_recording(
         paths,
         effect_preset,
     } = active;
+    progress(RecordingSaveStage::Aligning);
     let summary = recorder.stop_on_timeline(&paths.dry_final_path)?;
     let lyrics = playback.snapshot().lyrics;
     drop(playback);
@@ -291,6 +324,7 @@ fn finish_recording(
         lyrics.as_deref(),
         effect_preset,
         vocal_percent,
+        progress,
     )
 }
 
@@ -301,13 +335,15 @@ fn save_completed_recording(
     lyrics: Option<&LyricsTimeline>,
     effect_preset: VocalEffectPreset,
     vocal_percent: u16,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<GuiRecordingResult, Box<dyn Error>> {
-    let (take, storage_warning) = paths.complete(
+    let (take, storage_warning) = paths.complete_with_progress(
         session.project(),
         &summary,
         lyrics,
         effect_preset,
         vocal_percent,
+        progress,
     )?;
     let RecordingSummary {
         device,
@@ -316,6 +352,7 @@ fn save_completed_recording(
         timing,
     } = summary;
     let dry_path = take.dry_audio().resolve(session.project().root());
+    progress(RecordingSaveStage::SavingProject);
     session.stop(take)?;
     FileProjectRepository.save(session.project_mut())?;
     let warning = match (warning, storage_warning) {
@@ -406,10 +443,23 @@ impl RecordingPaths {
         preset: VocalEffectPreset,
         vocal_percent: u16,
     ) -> Result<(Take, Option<String>), Box<dyn Error>> {
+        self.complete_with_progress(project, summary, lyrics, preset, vocal_percent, &mut |_| {})
+    }
+
+    fn complete_with_progress(
+        &self,
+        project: &Project,
+        summary: &RecordingSummary,
+        lyrics: Option<&LyricsTimeline>,
+        preset: VocalEffectPreset,
+        vocal_percent: u16,
+        progress: &mut dyn FnMut(RecordingSaveStage),
+    ) -> Result<(Take, Option<String>), Box<dyn Error>> {
         let mut warnings = Vec::new();
         let mut format = self.format;
         let mut dry = ProjectPath::new(format!("takes/{}-dry.wav", self.id))?;
         if format != RecordingFormat::Original {
+            progress(RecordingSaveStage::CompressingVocals);
             let flac = ProjectPath::new(format!("takes/{}-dry.flac", self.id))?;
             match crate::take_audio::encode(&self.dry_final_path, &flac.resolve(project.root())) {
                 Ok(()) => {
@@ -438,7 +488,7 @@ impl RecordingPaths {
             .with_backing_outro(keep_outro)
             .with_effect_preset(preset)
             .with_vocal_level(vocal_percent);
-        match save_mix(project, &take, timing, format, &mut warnings) {
+        match save_mix(project, &take, timing, format, &mut warnings, progress) {
             Ok(mix) => take = take.with_mix_audio_at_key(mix, project.key_shift_semitones()),
             Err(error) => warnings.push(format!("cannot render mix preview: {error}")),
         }
@@ -453,22 +503,31 @@ fn save_mix(
     timing: &k3_core::RecordingTiming,
     format: RecordingFormat,
     warnings: &mut Vec<String>,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<ProjectPath, Box<dyn Error>> {
     let SeparationState::Ready(manifest) = project.separation() else {
         return Err("project accompaniment is unavailable".into());
     };
     let root = project.root();
     let staged = tempfile::NamedTempFile::new_in(root.join("takes"))?.into_temp_path();
-    render_recorded_take(
+    progress(RecordingSaveStage::PreparingMix);
+    render_mix(
         &manifest.accompaniment.resolve(root),
         &take.dry_audio().resolve(root),
         &staged,
         project.latency_compensation_ms(),
         project.key_shift_semitones(),
-        take,
-        timing,
+        MixOptions::recorded(take, timing),
+        &mut |percent| {
+            progress(if percent == 100 {
+                RecordingSaveStage::FinishingMix
+            } else {
+                RecordingSaveStage::MixingVocals(percent)
+            });
+        },
     )?;
     if format != RecordingFormat::Original {
+        progress(RecordingSaveStage::CompressingMix);
         let mix = ProjectPath::new(format!(
             "takes/{}-mix.{}",
             take.id(),
@@ -568,6 +627,7 @@ mod tests {
             None,
             VocalEffectPreset::Church,
             85,
+            &mut |_| {},
         )
         .unwrap();
 
@@ -698,6 +758,7 @@ mod tests {
                 Some(&lyrics),
                 VocalEffectPreset::Clean,
                 100,
+                &mut |_| {},
             )
             .unwrap();
             assert_eq!(saved.warning, None);
@@ -724,6 +785,25 @@ mod tests {
                     .unwrap();
             check(rebuilt.path);
         }
+    }
+
+    fn assert_save_progress(stages: &[super::RecordingSaveStage], format: crate::RecordingFormat) {
+        use super::RecordingSaveStage::{
+            CompressingMix, CompressingVocals, FinishingMix, MixingVocals, PreparingMix,
+            SavingProject,
+        };
+        let mut expected = Vec::new();
+        if format != crate::RecordingFormat::Original {
+            expected.push(CompressingVocals);
+        }
+        expected.push(PreparingMix);
+        expected.extend((0..100).map(MixingVocals));
+        expected.push(FinishingMix);
+        if format != crate::RecordingFormat::Original {
+            expected.push(CompressingMix);
+        }
+        expected.push(SavingProject);
+        assert_eq!(stages, expected);
     }
 
     #[test]
@@ -756,6 +836,7 @@ mod tests {
             session.arm().unwrap();
             session.start().unwrap();
             let duration = Duration::from_millis(510);
+            let mut stages = Vec::new();
             let saved = save_completed_recording(
                 &mut session,
                 paths,
@@ -768,8 +849,10 @@ mod tests {
                 None,
                 VocalEffectPreset::Clean,
                 100,
+                &mut |stage| stages.push(stage),
             )
             .unwrap();
+            assert_save_progress(&stages, format);
             assert_eq!(saved.warning, None);
             assert_eq!(saved.dry_path.extension().unwrap(), dry_ext);
             let dry = fs::read(&saved.dry_path).unwrap();

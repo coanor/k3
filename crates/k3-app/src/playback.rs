@@ -463,8 +463,16 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
     }
 
     pub(crate) fn audio(&mut self, command: AudioCommand) -> Result<(), PlaybackFailure> {
+        let refreshing = matches!(command, AudioCommand::Refresh);
         match self.backend.execute(command) {
             Ok(audio) => {
+                // Keep the last playhead for Retry after losing the output.
+                if audio.status == PlaybackStatus::Unavailable
+                    && self.snapshot.status == PlaybackStatus::Error
+                    && refreshing
+                {
+                    return Ok(());
+                }
                 self.snapshot.status = audio.status;
                 self.snapshot.position = audio.position;
                 self.snapshot.duration = audio.duration;

@@ -1028,6 +1028,8 @@ impl ProjectRepository for FileProjectRepository {
             effects_schema_version: 1,
         };
         project.validate()?;
+        // Artwork is optional. A malformed tag must not block an audio import.
+        let _ = crate::background::fill_missing(&project);
         self.save(&mut project)?;
         Ok(project)
     }

@@ -67,6 +67,54 @@ msgstr "搜索项目"
 msgid "PROJECTS"
 msgstr "项目"
 
+msgid "Lyrics backgrounds"
+msgstr "歌词背景"
+
+msgid "Fill missing backgrounds"
+msgstr "补齐缺少的背景"
+
+msgid "Stop after this song"
+msgstr "处理完这首后停止"
+
+msgid "Check all projects in this folder for embedded album covers. Only projects without a background will get one. You can close this panel while K3 works."
+msgstr "从此文件夹所有项目的原曲提取专辑封面，只为缺少背景的项目新增图片。处理期间可以关闭此窗口。"
+
+msgid "Added"
+msgstr "已添加"
+
+msgid "Already set"
+msgstr "已有背景"
+
+msgid "No cover"
+msgstr "无封面"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Lyrics background"
+msgstr "歌词背景"
+
+msgid "Choose image…"
+msgstr "选择图片…"
+
+msgid "Use album cover"
+msgstr "使用专辑封面"
+
+msgid "Remove background"
+msgstr "移除背景"
+
+msgid "Images"
+msgstr "图片"
+
+msgid "Cannot read the image. Choose a valid JPEG, PNG or WebP file up to 24 MiB."
+msgstr "无法读取图片。请选择不超过 24 MiB 的有效 JPEG、PNG 或 WebP 文件。"
+
+msgid "No usable album cover was found in the original audio."
+msgstr "原曲中没有可用的专辑封面。"
+
+msgid "Cannot update lyrics background: {error}"
+msgstr "无法更新歌词背景：{error}"
+
 msgid "Open project folder"
 msgstr "打开项目文件夹"
 
@@ -133,8 +181,8 @@ msgstr "项目正在使用中，请稍后重试。"
 msgid "The project has changed. Refresh the project list and try again."
 msgstr "项目已更改，请刷新项目列表后重试。"
 
-msgid "Only project folders directly inside the projects folder can be deleted."
-msgstr "只能删除项目根目录下的实际项目文件夹。"
+msgid "Only projects directly inside the projects folder can be modified."
+msgstr "只能修改项目根目录下的实体项目文件夹。"
 
 msgid "Sort projects"
 msgstr "项目排序"
@@ -500,7 +548,7 @@ msgid "Apply to selected take"
 msgstr "应用到所选录音"
 
 msgid "PipeWire buffer (restart K3)"
-msgstr "PipeWire 缓冲区（重启 K3 生效）"
+msgstr "PipeWire 缓冲区（重启 K3）"
 
 msgid "Low latency · 128 frames"
 msgstr "低延迟 · 128 帧"
@@ -556,20 +604,35 @@ msgstr "更换文件夹"
 msgid "Settings"
 msgstr "设置"
 
-msgid "Choose where K3 stores projects and set your playback, separation, and language preferences. Changes save automatically."
-msgstr "选择项目存放位置，并调整播放、分离和语言偏好。更改会自动保存。"
+msgid "Changes save automatically."
+msgstr "更改会自动保存。"
 
-msgid "PROJECTS FOLDER"
+msgid "Appearance"
+msgstr "外观"
+
+msgid "Follow system"
+msgstr "跟随系统"
+
+msgid "Always dark"
+msgstr "始终深色"
+
+msgid "Always light"
+msgstr "始终浅色"
+
+msgid "Projects folder"
 msgstr "项目文件夹"
 
 msgid "Choose a projects folder"
 msgstr "选择项目文件夹"
 
-msgid "DEFAULT SEPARATION PROFILE"
+msgid "Default separation profile"
 msgstr "默认分离档位"
 
-msgid "LANGUAGE"
+msgid "Language"
 msgstr "语言"
+
+msgid "Separation device"
+msgstr "分离设备"
 
 msgid "GUI settings:"
 msgstr "GUI 设置："
@@ -742,6 +805,24 @@ msgstr "正在打开麦克风…"
 msgid "recording state is unavailable"
 msgstr "录音状态不可用"
 
+msgid "Aligning recording…"
+msgstr "正在对齐录音…"
+
+msgid "Compressing vocals…"
+msgstr "正在压缩人声…"
+
+msgid "Preparing mix…"
+msgstr "正在准备混音…"
+
+msgid "Mixing vocals…"
+msgstr "正在混合人声与伴奏…"
+
+msgid "Finishing mix…"
+msgstr "正在完成混音…"
+
+msgid "Compressing mix…"
+msgstr "正在压缩混音…"
+
 msgid "Saving recording…"
 msgstr "正在保存录音…"
 
@@ -885,6 +966,27 @@ msgstr "播放所选录音"
 
 msgid "Delete selected take…"
 msgstr "删除所选录音…"
+
+msgid "Discard this recording?"
+msgstr "放弃本次录音？"
+
+msgid "Recording continues while you decide. Discarding stops it without saving a take. Previous takes are kept."
+msgstr "确认前会继续录音。放弃后将停止录音，不保存本次录音。已有录音不受影响。"
+
+msgid "Keep recording"
+msgstr "继续录音"
+
+msgid "Stop and discard"
+msgstr "停止并放弃"
+
+msgid "Discarding recording…"
+msgstr "正在放弃本次录音…"
+
+msgid "Recording discarded"
+msgstr "已放弃本次录音"
+
+msgid "Cannot remove temporary recording: {error}"
+msgstr "无法移除临时录音：{error}"
 
 msgid "Delete this take?"
 msgstr "删除这条录音？"

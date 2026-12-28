@@ -749,6 +749,20 @@ mod tests {
         );
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn failed_render_stream_is_discarded_before_retry() {
+        use crate::{AudioCommand, PlaybackBackend, RodioBackend};
+        let (player, samples, _) = super::AudioPlayer::duplex(48_000).unwrap();
+        drop(samples);
+        let message = "WASAPI playback failed: Handle wait timed out";
+        *player.stream_error.lock().unwrap() = Some(message.into());
+        let mut backend = RodioBackend::default();
+        backend.player = Some(player);
+        assert_eq!(backend.execute(AudioCommand::Refresh).unwrap_err(), message);
+        assert!(backend.player().is_none());
+    }
+
     #[test]
     fn live_monitor_can_be_toggled_and_applies_monitor_gain() {
         let (mut tap, mut source) = live_monitor(1, 1_000, false, 100);

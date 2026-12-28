@@ -6,7 +6,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use directories::ProjectDirs;
+use directories::{ProjectDirs, UserDirs};
 use k3_core::VocalEffectPreset;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -14,6 +14,14 @@ use thiserror::Error;
 use crate::ui_text;
 
 const SETTINGS_SCHEMA_VERSION: u32 = 1;
+
+pub(crate) fn default_projects_root() -> Option<PathBuf> {
+    let dirs = UserDirs::new()?;
+    let music = dirs
+        .audio_dir()
+        .map_or_else(|| dirs.home_dir().join("Music"), Path::to_path_buf);
+    Some(music.join("K3"))
+}
 
 /// Serializes GUI settings writes on one background worker.
 pub struct SettingsWriter {
@@ -99,6 +107,8 @@ pub struct GuiSettings {
     pub separation_device: GuiSeparationDevice,
     #[serde(default)]
     pub language: GuiLanguage,
+    #[serde(default)]
+    pub theme: GuiTheme,
     pub window: WindowSize,
     pub last_project_id: Option<String>,
 }
@@ -115,6 +125,7 @@ impl Default for GuiSettings {
             separation_quality_model: GuiQualityModel::default(),
             separation_device: GuiSeparationDevice::default(),
             language: GuiLanguage::default(),
+            theme: GuiTheme::default(),
             window: WindowSize::default(),
             last_project_id: None,
         }
@@ -228,6 +239,34 @@ impl GuiQualityModel {
             Self::RuntimeDefault => None,
             Self::KimVocal2 => Some("mel-band-roformer-kim-vocal-2"),
             Self::BsRoformer1297 => Some("bs-roformer-viperx-1297"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GuiTheme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl GuiTheme {
+    pub(crate) const fn index(self) -> i32 {
+        match self {
+            Self::System => 0,
+            Self::Dark => 1,
+            Self::Light => 2,
+        }
+    }
+
+    pub(crate) const fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::System),
+            1 => Some(Self::Dark),
+            2 => Some(Self::Light),
+            _ => None,
         }
     }
 }

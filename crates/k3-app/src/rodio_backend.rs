@@ -19,6 +19,14 @@ impl Default for RodioBackend {
 
 impl PlaybackBackend for RodioBackend {
     fn execute(&mut self, command: AudioCommand) -> Result<AudioSnapshot, String> {
+        // Rodio's clear and seek wait for the output thread. Once it has
+        // exited, a retry must open a new stream before touching the source.
+        if let Some(error) = self.player().and_then(AudioPlayer::take_stream_error) {
+            self.player = None;
+            if !matches!(command, AudioCommand::Load { .. } | AudioCommand::Unload) {
+                return Err(error);
+            }
+        }
         match command {
             AudioCommand::Load {
                 path,
@@ -65,7 +73,7 @@ impl PlaybackBackend for RodioBackend {
             }
             AudioCommand::Refresh => {}
         }
-        self.snapshot()
+        Ok(self.snapshot())
     }
 }
 
@@ -75,16 +83,13 @@ impl RodioBackend {
         self.player.as_ref()
     }
 
-    fn snapshot(&self) -> Result<AudioSnapshot, String> {
+    fn snapshot(&self) -> AudioSnapshot {
         let Some(player) = &self.player else {
-            return Ok(AudioSnapshot {
+            return AudioSnapshot {
                 volume: self.volume,
                 ..AudioSnapshot::default()
-            });
+            };
         };
-        if let Some(error) = player.take_stream_error() {
-            return Err(error);
-        }
         let status = if player.is_finished() {
             PlaybackStatus::Finished
         } else if player.is_paused() {
@@ -92,11 +97,11 @@ impl RodioBackend {
         } else {
             PlaybackStatus::Playing
         };
-        Ok(AudioSnapshot {
+        AudioSnapshot {
             status,
             position: player.position(),
             duration: player.duration(),
             volume: player.volume(),
-        })
+        }
     }
 }

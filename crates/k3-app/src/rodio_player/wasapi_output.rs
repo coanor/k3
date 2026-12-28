@@ -16,7 +16,7 @@ use rodio::{
     cpal::{self, traits::DeviceTrait},
     mixer::MixerSource,
 };
-use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode};
+use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WasapiError};
 
 pub(super) struct Stream {
     stop: Arc<AtomicBool>,
@@ -88,6 +88,26 @@ impl Stream {
     }
 }
 
+fn wait_for_render_event(
+    stop: &AtomicBool,
+    mut wait: impl FnMut(u32) -> Result<(), WasapiError>,
+) -> Result<bool, WasapiError> {
+    // A late notification need not mean the device disappeared. Leave the
+    // mixer and render clock untouched until the next real notification.
+    // Bound the stall at two seconds and still check shutdown every 250 ms.
+    for _ in 0..8 {
+        if stop.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        match wait(250) {
+            Ok(()) => return Ok(!stop.load(Ordering::Acquire)),
+            Err(WasapiError::EventTimeout) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(WasapiError::EventTimeout)
+}
+
 impl Renderer {
     fn run(&mut self) -> Result<(), Box<dyn Error>> {
         let device = DeviceEnumerator::new()?.get_device(&self.id)?;
@@ -125,8 +145,7 @@ impl Renderer {
         let frame_ns = 1_000_000_000 / u64::from(rate);
         let mut next_frame = None;
         client.start_stream()?;
-        while !self.stop.load(Ordering::Acquire) {
-            event.wait_for_event(250)?;
+        while wait_for_render_event(&self.stop, |ms| event.wait_for_event(ms))? {
             let padding = client.get_current_padding()?;
             let count = capacity
                 .checked_sub(padding)
@@ -174,8 +193,105 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use super::{AtomicBool, WasapiError, wait_for_render_event};
     use crate::rodio_player::{AudioPlayer, Output, RenderStream};
     use std::time::Duration;
+
+    #[test]
+    fn transient_render_timeout_recovers_on_the_next_event() {
+        let mut events = [Err(WasapiError::EventTimeout), Ok(())].into_iter();
+        let ready = wait_for_render_event(&AtomicBool::new(false), |_| events.next().unwrap())
+            .unwrap_or_else(|error| panic!("WASAPI playback failed: {error}"));
+        assert!(ready && events.next().is_none());
+    }
+
+    #[test]
+    fn persistent_render_timeout_is_bounded() {
+        let mut elapsed = 0;
+        let result = wait_for_render_event(&AtomicBool::new(false), |ms| {
+            elapsed += ms;
+            Err(WasapiError::EventTimeout)
+        });
+        assert!(matches!(result, Err(WasapiError::EventTimeout)));
+        assert_eq!(elapsed, 2_000);
+    }
+
+    #[test]
+    fn shutdown_interrupts_render_retry() {
+        let stop = AtomicBool::new(false);
+        let ready = wait_for_render_event(&stop, |_| {
+            assert!(!stop.swap(true, super::Ordering::Release));
+            Err(WasapiError::EventTimeout)
+        });
+        assert!(matches!(ready, Ok(false)));
+    }
+
+    #[test]
+    #[ignore = "requires a Windows render device and submits silence"]
+    fn retry_reopens_a_stopped_render_stream_at_the_last_position() {
+        use crate::{
+            LoadedProject, PlaybackCommand, PlaybackStatus, ProjectTrack, RodioBackend,
+            SessionPlayback, TrackKind,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("silence.wav");
+        let mut writer = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..48_000 {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        let mut playback = SessionPlayback::new(RodioBackend::default());
+        let project = LoadedProject {
+            id: uuid::Uuid::new_v4(),
+            title: "Silence".into(),
+            root: dir.path().to_owned(),
+            tracks: vec![ProjectTrack {
+                kind: TrackKind::Original,
+                path: Some(path),
+            }],
+            lyrics: None,
+            key_shift_semitones: 0,
+            document_revision: None,
+        };
+        playback.execute(PlaybackCommand::Load(project));
+        let position = Duration::from_millis(300);
+        playback.execute(PlaybackCommand::SeekTo(position));
+        let player = playback.backend.player.as_mut().unwrap();
+        let Output::Timed {
+            _stream: RenderStream::Wasapi { _stream: stream },
+            ..
+        } = &mut player.device
+        else {
+            panic!("Expected a WASAPI render stream");
+        };
+        stream.stop.store(true, super::Ordering::Release);
+        stream.worker.take().unwrap().join().unwrap();
+        *player.stream_error.lock().unwrap() =
+            Some("WASAPI playback failed: Handle wait timed out".into());
+        assert_eq!(
+            playback.execute(PlaybackCommand::Refresh).status,
+            PlaybackStatus::Error
+        );
+        assert_eq!(
+            playback.execute(PlaybackCommand::Refresh).position,
+            position
+        );
+        let recovered = playback.execute(PlaybackCommand::Retry);
+        assert_eq!(recovered.status, PlaybackStatus::Paused);
+        assert_eq!(recovered.position, position);
+        playback.execute(PlaybackCommand::Toggle);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(playback.execute(PlaybackCommand::Refresh).position > position);
+    }
 
     #[test]
     #[ignore = "requires a Windows render device and submits silence"]

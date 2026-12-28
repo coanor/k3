@@ -126,18 +126,44 @@ selection once. An explicit `--prefix` / `-InstallDir` always selects that folde
 
 ## 2. Choose where to save your songs
 
-On first launch, choose a **projects folder**. K3 stores prepared songs, lyrics and recordings
-there. Choose a location with room for audio files, outside the K3 installation folder.
-An empty folder is fine; select your existing projects folder if you already use K3.
+K3 keeps your selected **projects folder**. If you have not selected one, the GUI creates
+a `K3` folder in your system Music folder for prepared songs, lyrics and recordings.
+If the system does not specify a Music folder, K3 uses `Music/K3` in your home folder.
+If K3 cannot create or read the default folder, select another folder when prompted.
 
-The **gear button** opens Settings. Change the projects folder, volume, default separation
-profile and interface language there. Changes save automatically; no configuration-file
-editing is needed. K3 reopens your last project paused when you launch it again.
+The **gear button** opens Settings. Select **Change folder** to open the system folder
+picker. If a song is playing, confirm first. K3 scans the selected folder before saving
+the change. Cancel to keep the current folder and return to Settings.
+
+You can also set the volume, default separation profile and interface language.
+Under **Appearance**, choose **Follow system**
+(the default), **Always dark** or **Always light**. The theme changes immediately.
+K3 saves your settings automatically and reopens your last project paused at startup.
 
 Choose **Name**, **Recorded**, or **Created** next to **Projects**. Click the
 arrow beside the menu to switch between ascending (∧) and descending (∨).
 For dates, ascending shows the oldest first. K3 remembers the order and applies
 it to search results. When sorting by recording time, songs without takes appear last.
+
+When creating a project, K3 looks for artwork embedded in the original audio.
+It saves an unblurred copy as `lyrics-background.jpg` in the project folder
+(up to 1600 pixels on its longest side). The lyrics view softens the image and adjusts
+its brightness to match the theme.
+Without artwork, the background stays plain.
+
+For existing projects, open **Settings → Lyrics backgrounds** and choose
+**Fill missing backgrounds**. K3 checks the entire loaded library, even with
+a search filter active. It skips existing images and reports how many backgrounds
+it added, how many were already set, how many songs had no usable cover, and
+how many projects failed. You can close the panel or stop after the current
+song. Running it again keeps completed work and fills any gaps, including
+backgrounds you previously removed.
+
+Right-click a song and open **Lyrics background**. **Choose image…** replaces
+the project's copy with a JPEG, PNG or WebP image from your computer (up to 24 MiB).
+**Use album cover** reads the original audio again, including for older projects.
+**Remove background** deletes only the project copy. The original audio and the
+image you selected stay intact.
 
 Right-click a song and choose **Separate again…** to use the source audio saved in that project.
 Check the current separation settings and confirm **Replace stems** to queue the job.
@@ -201,8 +227,13 @@ the three-second countdown. Saving a YRC version keeps the original LRC file.
 2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
-5. Click **Stop** and wait for saving/mixing to finish. The recording saves automatically.
+5. Click **Stop**. K3 saves the recording automatically. The progress panel shows the current step, elapsed time, and the percentage of vocals mixed with the backing track.
 6. K3 selects the new **Take** and pauses at 00:00. Press **Space** to listen.
+
+To abandon a recording **before stopping**, press **Shift + Delete** and choose
+**Stop and discard**. Recording continues while the dialog is open. Press **Esc**
+to keep recording. Discarding removes the temporary audio, skips mixing and leaves
+all previous takes intact.
 
 Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
 
@@ -295,7 +326,7 @@ The confirmation defaults to **Keep take**; Enter or Esc keeps it. Click **Delet
 remove that recording. Other takes, lyrics and song tracks remain.
 
 Back up the **whole projects folder** to preserve your songs and recordings. When updating
-K3, install into a new empty folder and choose your existing projects folder on launch.
+K3, install into a new empty folder. If necessary, select your existing projects folder in Settings.
 
 ## 7. Optional: songs from NetEase Cloud Music
 

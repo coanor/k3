@@ -17,14 +17,14 @@ use crate::{
     separation::{self, Profile, SeparationRequest},
     settings::{
         GuiLanguage, GuiQualityModel, GuiSeparationDevice, GuiSeparationProfile, GuiSettings,
-        SettingsWriter, SettingsWriterHandle,
+        GuiTheme, SettingsWriter, SettingsWriterHandle, default_projects_root,
     },
     ui_text,
 };
 use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
     PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectOrder,
-    ProjectRevision, ProjectSummary, RecordingFormat, RodioBackend, TrackKind,
+    ProjectRevision, ProjectSummary, RecordingFormat, RecordingSaveStage, RodioBackend, TrackKind,
     default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_countdown,
     save_project_lyrics,
 };
@@ -187,6 +187,13 @@ fn load_settings() -> (GuiSettings, bool) {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let (settings, settings_writable) = load_settings();
+    let startup = match &settings.projects_root {
+        Some(root) => Some((root.clone(), ScanIntent::Startup)),
+        None if settings_writable => {
+            default_projects_root().map(|root| (root, ScanIntent::DefaultRoot))
+        }
+        None => None,
+    };
     let initial_volume = settings.volume;
     let ui = create_window()?;
     configure_window(&ui, &settings)?;
@@ -235,36 +242,22 @@ fn run() -> Result<(), Box<dyn Error>> {
         Arc::clone(&pump_running),
     );
 
-    if let Some(root) = data
-        .lock()
-        .ok()
-        .and_then(|data| data.settings.projects_root.clone())
-    {
+    if let Some((root, intent)) = startup {
+        ui.set_view_mode(ViewMode::Rehearsal);
+        ui.set_loading(true);
         scan_library(
             ui.as_weak(),
             Arc::clone(&data),
             settings_writer_handle.clone(),
             root,
-            ScanIntent::Startup,
+            intent,
         );
     }
 
     let ui_result = ui.run();
     ui.invoke_cancel_calibration();
     netease_cancelled.store(true, Ordering::Release);
-    let recording_result = recording
-        .lock()
-        .map_err(|error| format!("Cannot finish recording on close: {error}"))
-        .and_then(|mut recording| {
-            if recording.is_recording() {
-                recording
-                    .stop()
-                    .map(|_| ())
-                    .map_err(|error| format!("Cannot save recording on close: {error}"))
-            } else {
-                Ok(())
-            }
-        });
+    let recording_result = finish_recording_on_close(&ui, &recording);
     if let Err(error) = &recording_result
         && let Ok(log) = DiagnosticLog::initialize()
     {
@@ -287,9 +280,32 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn finish_recording_on_close(
+    ui: &K3Window,
+    recording: &Mutex<GuiRecordingController>,
+) -> Result<(), String> {
+    let mut recording = recording
+        .lock()
+        .map_err(|error| format!("Cannot finish recording on close: {error}"))?;
+    // Closing immediately after confirmation can race the discard worker.
+    if ui.get_recording_state() == RecordingState::Discarding {
+        recording
+            .abort()
+            .map_err(|error| format!("Cannot remove temporary recording: {error}"))
+    } else if recording.is_recording() {
+        recording
+            .stop()
+            .map(|_| ())
+            .map_err(|error| format!("Cannot save recording on close: {error}"))
+    } else {
+        Ok(())
+    }
+}
+
 fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn Error>> {
     slint::select_bundled_translation(settings.language.locale())?;
     ui.set_language_index(settings.language.index());
+    ui.set_theme_index(settings.theme.index());
     let descending = project_orders(true).contains(&settings.project_order);
     ui.set_project_descending(descending);
     ui.set_project_sort_field(
@@ -363,7 +379,13 @@ fn install_window_events(
             return EventResult::PreventDefault;
         }
         if let winit::event::WindowEvent::Focused(focused) = event {
-            if *focused && !was_focused {
+            // Returning from the picker must not supersede the new folder's scan.
+            if *focused
+                && !was_focused
+                && ui
+                    .upgrade()
+                    .is_some_and(|ui| !ui.get_choosing_projects_root() && !ui.get_loading())
+            {
                 let root = data
                     .lock()
                     .ok()
@@ -390,6 +412,12 @@ const RECORDING_FORMATS: [RecordingFormat; 3] = [
     RecordingFormat::Original,
 ];
 
+fn recording_format_name(label: &str) -> &str {
+    label
+        .split_once('·')
+        .map_or(label, |(name, _)| name.trim_end())
+}
+
 fn install_preference_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -399,29 +427,16 @@ fn install_preference_callbacks(
         let language = GuiLanguage::from_index(index).unwrap_or_default();
         i18n::message(source.as_str(), language).into()
     });
+    install_recording_preferences(ui, data, settings_writer);
     updates_gui::install(ui);
     {
         let data = Arc::clone(data);
         let writer = settings_writer.clone();
-        ui.on_select_recording_format(move |index| {
-            if let Ok(index) = usize::try_from(index)
-                && let Some(&format) = RECORDING_FORMATS.get(index)
+        ui.on_select_theme(move |index| {
+            if let Some(theme) = GuiTheme::from_index(index)
                 && let Ok(mut data) = data.lock()
             {
-                data.settings.recording.format = format;
-                if data.settings_writable {
-                    writer.persist(data.settings.clone());
-                }
-            }
-        });
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let data = Arc::clone(data);
-        let writer = settings_writer.clone();
-        ui.on_select_pipewire_mode(move |index| {
-            if let Ok(mut data) = data.lock() {
-                data.settings.recording.pipewire_stable = index == 1;
+                data.settings.theme = theme;
                 if data.settings_writable {
                     writer.persist(data.settings.clone());
                 }
@@ -490,6 +505,42 @@ fn install_preference_callbacks(
                 data.settings.separation_quality_model = model;
                 if data.settings_writable {
                     settings_writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
+}
+
+fn install_recording_preferences(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    ui.on_recording_format_name(|label| recording_format_name(&label).into());
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_recording_format(move |index| {
+            if let Ok(index) = usize::try_from(index)
+                && let Some(&format) = RECORDING_FORMATS.get(index)
+                && let Ok(mut data) = data.lock()
+            {
+                data.settings.recording.format = format;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_pipewire_mode(move |index| {
+            if let Ok(mut data) = data.lock() {
+                data.settings.recording.pipewire_stable = index == 1;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
                 }
             }
         });
@@ -1396,22 +1447,45 @@ fn install_library_callbacks(
 }
 
 fn install_choose_root_callback(ui: &K3Window) {
-    {
-        let ui = ui.as_weak();
-        ui.unwrap().on_choose_projects_root(move || {
-            let ui = ui.clone();
-            thread::spawn(move || {
-                let Some(path) = rfd::FileDialog::new().pick_folder() else {
+    let weak = ui.as_weak();
+    ui.on_choose_projects_root(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_choosing_projects_root() {
+            return;
+        }
+        let overlay = ui.get_overlay();
+        let dialog = ui
+            .window()
+            .with_winit_window(|window| rfd::AsyncFileDialog::new().set_parent(window))
+            .unwrap_or_default()
+            .set_directory(ui.get_projects_root().as_str())
+            .set_can_create_directories(true);
+        ui.set_choosing_projects_root(true);
+        let weak = ui.as_weak();
+        if let Err(error) = slint::spawn_local(async move {
+            let selected = dialog.pick_folder().await;
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_choosing_projects_root(false);
+            let Some(folder) = selected else { return };
+            if ui.get_overlay() != overlay {
+                return;
+            }
+            let path = path_text(folder.path());
+            if overlay == Overlay::Settings {
+                if ui.get_view_mode() == ViewMode::Rehearsal && ui.get_projects_root() == path {
                     return;
-                };
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.set_projects_root(path_text(&path));
-                    }
-                });
-            });
-        });
-    }
+                }
+                ui.set_overlay(Overlay::None);
+                ui.invoke_save_projects_root(path);
+            } else {
+                ui.set_projects_root(path);
+            }
+        }) {
+            ui.set_choosing_projects_root(false);
+            ui.set_overlay(Overlay::None);
+            show_error(&ui, error.to_string());
+        }
+    });
 }
 
 fn install_save_root_callback(
@@ -1639,6 +1713,7 @@ fn request_project_open(
         if take_playback.is_some() {
             ui.set_take_busy(true);
         }
+        ui.set_opening_saved_take(take_playback == Some(TakePlayback::SavedPaused));
         if take_playback == Some(TakePlayback::KeepPosition) {
             mark_playback_loading(&ui);
         } else {
@@ -1868,6 +1943,19 @@ fn install_recording_callbacks(
     install_level_callbacks(ui, data, playback, recording, settings_writer);
     install_calibration_callbacks(ui, data, playback, recording, settings_writer);
     install_automatic_calibration(ui, data);
+    {
+        let weak = ui.as_weak();
+        let data = Arc::clone(data);
+        let recording = Arc::clone(recording);
+        ui.on_discard_recording(move || {
+            let Some(window) = weak.upgrade() else { return };
+            if window.get_overlay() == Overlay::ConfirmDiscardRecording
+                && window.get_recording_state() == RecordingState::Recording
+            {
+                discard_gui_recording(&window, Arc::clone(&data), Arc::clone(&recording));
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         let data = Arc::clone(data);
@@ -2329,6 +2417,53 @@ fn pump_recording_snapshots(ui: &slint::Weak<K3Window>, recording: &Mutex<GuiRec
     }
 }
 
+fn discard_gui_recording(
+    ui: &K3Window,
+    data: Arc<Mutex<AppData>>,
+    recording: Arc<Mutex<GuiRecordingController>>,
+) {
+    ui.set_recording_state(RecordingState::Discarding);
+    ui.set_overlay(Overlay::None);
+    ui.set_recording_message("Discarding recording…".into());
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let result = recording
+            .lock()
+            .map_err(|_| "recording state is unavailable".to_owned())
+            .and_then(|mut recording| {
+                recording
+                    .abort()
+                    .map_err(|error| format!("Cannot remove temporary recording: {error}"))
+            });
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_recording_state(RecordingState::Idle);
+            match result {
+                Ok(()) => ui.set_recording_message("Recording discarded".into()),
+                Err(error) => {
+                    ui.set_recording_message(SharedString::default());
+                    show_error(&ui, error);
+                }
+            }
+            start_next_queued_separation(&ui, &data);
+        });
+    });
+}
+
+fn show_save_stage(ui: &K3Window, stage: RecordingSaveStage) {
+    let (message, percent) = match stage {
+        RecordingSaveStage::Aligning => ("Aligning recording…", -1),
+        RecordingSaveStage::CompressingVocals => ("Compressing vocals…", -1),
+        RecordingSaveStage::PreparingMix => ("Preparing mix…", -1),
+        RecordingSaveStage::MixingVocals(percent) => ("Mixing vocals…", i32::from(percent)),
+        RecordingSaveStage::FinishingMix => ("Finishing mix…", -1),
+        RecordingSaveStage::CompressingMix => ("Compressing mix…", -1),
+        RecordingSaveStage::SavingProject => ("Saving project…", -1),
+    };
+    ui.set_recording_message(message.into());
+    ui.set_recording_mix_percent(percent);
+}
+
 fn stop_gui_recording(
     ui: slint::Weak<K3Window>,
     data: Arc<Mutex<AppData>>,
@@ -2337,13 +2472,24 @@ fn stop_gui_recording(
 ) {
     if let Some(ui) = ui.upgrade() {
         ui.set_recording_state(RecordingState::Stopping);
+        ui.set_recording_mix_percent(-1);
         ui.set_recording_message("Saving recording…".into());
     }
     thread::spawn(move || {
         let result = recording
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
-            .and_then(|mut recording| recording.stop().map_err(|error| error.to_string()));
+            .and_then(|mut recording| {
+                recording
+                    .stop_with_progress(|stage| {
+                        let _ = ui.upgrade_in_event_loop(move |window| {
+                            if window.get_recording_state() == RecordingState::Stopping {
+                                show_save_stage(&window, stage);
+                            }
+                        });
+                    })
+                    .map_err(|error| error.to_string())
+            });
         if let Ok(saved) = &result
             && let Ok(log) = DiagnosticLog::initialize()
         {
@@ -2585,6 +2731,7 @@ fn recording_controls_active(ui: &slint::Weak<K3Window>) -> bool {
 #[derive(Clone, Copy)]
 enum ScanIntent {
     Startup,
+    DefaultRoot,
     Refresh,
     AdoptRoot,
 }
@@ -2595,7 +2742,7 @@ impl ScanIntent {
     }
 
     const fn adopts_root(self) -> bool {
-        matches!(self, Self::AdoptRoot)
+        matches!(self, Self::AdoptRoot | Self::DefaultRoot)
     }
 }
 
@@ -2614,7 +2761,14 @@ fn scan_library(
         Err(_) => return,
     };
     thread::spawn(move || {
-        let result = ProjectLibrary::scan(&root);
+        // Only create the default. A saved folder may be on a disconnected drive.
+        let result = if matches!(intent, ScanIntent::DefaultRoot) {
+            std::fs::create_dir_all(&root)
+                .map_err(k3_app::LibraryError::from)
+                .and_then(|()| ProjectLibrary::scan(&root))
+        } else {
+            ProjectLibrary::scan(&root)
+        };
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
                 return;
@@ -2685,6 +2839,9 @@ fn scan_library(
                         return;
                     }
                     ui.set_loading(false);
+                    if matches!(intent, ScanIntent::DefaultRoot) {
+                        ui.set_view_mode(ViewMode::Setup);
+                    }
                     if intent.adopts_root() {
                         ui.set_projects_root(
                             current_root
@@ -2704,6 +2861,8 @@ fn reset_root_selection(ui: &K3Window, data: &Mutex<AppData>, root: &Path) {
         state.selected_separation_sources.clear();
     }
     ui.set_projects_root(path_text(root));
+    project_actions::load_background(ui, None);
+    ui.set_background_progress(BackgroundProgress::default());
     ui.set_take_options(ModelRc::new(VecModel::default()));
     ui.set_selected_take_index(0);
     ui.set_take_effect_message(SharedString::default());
@@ -3076,6 +3235,7 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
         data.selected_id
             .is_some_and(|id| data.project_is_separating(id)),
     );
+    ui.set_project_count(i32::try_from(data.projects.len()).unwrap_or(i32::MAX));
     let items = ProjectLibrary::ordered(&data.projects, query, data.settings.project_order)
         .into_iter()
         .map(|project| ProjectItem {
@@ -3104,6 +3264,7 @@ fn apply_published_snapshot(
     let Some(project_id) = snapshot.project_id else {
         return;
     };
+    let mut background_root = None;
     let mut selected_changed = false;
     let mut presentation_changed = false;
     let mut settings = None;
@@ -3117,6 +3278,14 @@ fn apply_published_snapshot(
         if !snapshot_matches_pending_open(data.pending_open_id, project_id) {
             return;
         }
+        // The paused backing still publishes snapshots while the new take loads
+        // for the same project. Only the new generation can finish this load.
+        if ui.get_opening_saved_take()
+            && ui.get_loading()
+            && snapshot.project_generation == data.presented_project_generation
+        {
+            return;
+        }
         data.discard_snapshots_through_generation = None;
         data.pending_open_id = None;
         selected_changed = data.selected_id != Some(project_id);
@@ -3127,6 +3296,11 @@ fn apply_published_snapshot(
         );
         data.presented_project_generation = snapshot.project_generation;
         if selected_changed {
+            background_root = data
+                .projects
+                .iter()
+                .find(|row| row.id == project_id)
+                .map(|row| row.path.clone());
             data.selected_id = Some(project_id);
             data.settings.last_project_id = Some(project_id.to_string());
             settings = data.settings_writable.then(|| data.settings.clone());
@@ -3143,6 +3317,7 @@ fn apply_published_snapshot(
         apply_project_snapshot(ui, snapshot);
     }
     if selected_changed {
+        project_actions::load_background(ui, background_root);
         publish_projects(ui, data, ui.get_search_query().as_str());
         if let Some(settings) = settings {
             settings_writer.persist(settings);
@@ -3313,7 +3488,9 @@ fn clear_general_error(ui: &K3Window) {
 
 fn show_playback_error(ui: &K3Window, message: impl Into<SharedString>) {
     let message = message.into();
-    if let Ok(log) = DiagnosticLog::initialize() {
+    if (ui.get_error_kind() != ErrorKind::Playback || ui.get_error_message() != message)
+        && let Ok(log) = DiagnosticLog::initialize()
+    {
         log.record(format!("playback error: {message}"));
     }
     ui.set_error_kind(ErrorKind::Playback);

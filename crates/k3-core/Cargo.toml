@@ -5,13 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lofty = "0.24.0"
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+hound = "3.5.1"
 
 [lints]
 workspace = true

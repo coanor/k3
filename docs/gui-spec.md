@@ -108,13 +108,16 @@ GUI 使用独立、带 schema version 的设置文件，存放于平台标准用
 
 - `projects_root`；
 - 主音量；
+- 外观（默认跟随系统，也可固定为深色或浅色，切换后立即生效）；
 - 窗口尺寸；
 - 上次打开的工程 ID。
 
-当前轨道、播放位置和播放/暂停状态不持久化。首次启动只选择 `projects_root`，不要求
-`music_root` 或分轨 worker 配置。设置页可更改工程根目录；正在播放时必须先确认，
-新目录验证失败时保留旧配置。已有工程根目录时，选择界面必须提供关闭图标，并允许用
-`Escape` 取消返回；主界面中的目录图标与当前路径位于同一行且靠右。
+当前轨道、播放位置和播放/暂停状态不持久化。未设置 `projects_root` 时，GUI 在系统音乐目录下
+创建并扫描 `K3` 文件夹，系统未指定音乐目录时使用主目录下的 `Music/K3`。扫描成功后保存路径，
+失败时显示目录选择界面。启动不要求 `music_root` 或分轨 worker 配置。
+设置页的「更换文件夹」直接打开系统目录选择器，初始位置为当前工程根目录。正在播放时必须先确认。
+取消选择时返回设置页。选定新目录后自动扫描，扫描成功才保存新配置，失败时保留旧配置。
+首次启动时的手动选择界面保留路径输入框和浏览按钮。
 
 ## 7. 工程库行为
 
@@ -247,8 +250,8 @@ renderer。Ubuntu 24.04 Wayland/X11 仍是发布前硬门槛，不能由当前 A
 PR `verify` job 在 Ubuntu 24.04 上分别使用 Xvfb 和 Weston headless 执行 X11/Wayland
 启动门禁；最新分支的实际运行结果记录在 `docs/gui-acceptance.md`。
 
-Slint 按 Royalty-free Desktop, Mobile, and Web Applications License 2.0 使用；应用必须在
-顶层可访问的 About 界面展示官方 `AboutSlint` 组件，以满足归属条件。
+K3 根据 [Slint 免版税许可证第 2(b) 条](../crates/k3-gui/assets/licenses/LicenseRef-Slint-Royalty-free-2.0.md#2-license-conditions---attribution)，
+在公开仓库的 README 项目简介下展示官方 Slint 徽章。发布 GUI 时须保持该页面和徽章公开可见。
 
 ## 13. 性能预算
 
