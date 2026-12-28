@@ -389,6 +389,9 @@ fn transport_round_buttons_share_one_size_and_center_line() {
 
     let window = setup_window();
     let ui = K3Window::new().expect("test UI should construct");
+    // The pixel colors above identify the buttons in the dark palette.
+    ui.set_theme_index(super::GuiTheme::Dark.index());
+    slint::platform::update_timers_and_animations();
     ui.set_view_mode(ViewMode::Rehearsal);
     ui.set_playback_state(PlaybackState::Playing);
     ui.set_accompaniment_available(true);

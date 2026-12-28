@@ -17,7 +17,7 @@ use crate::{
     separation::{self, Profile, SeparationRequest},
     settings::{
         GuiLanguage, GuiQualityModel, GuiSeparationDevice, GuiSeparationProfile, GuiSettings,
-        SettingsWriter, SettingsWriterHandle, default_projects_root,
+        GuiTheme, SettingsWriter, SettingsWriterHandle, default_projects_root,
     },
     ui_text,
 };
@@ -305,6 +305,7 @@ fn finish_recording_on_close(
 fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn Error>> {
     slint::select_bundled_translation(settings.language.locale())?;
     ui.set_language_index(settings.language.index());
+    ui.set_theme_index(settings.theme.index());
     let descending = project_orders(true).contains(&settings.project_order);
     ui.set_project_descending(descending);
     ui.set_project_sort_field(
@@ -422,6 +423,20 @@ fn install_preference_callbacks(
     });
     ui.on_recording_format_name(|label| recording_format_name(&label).into());
     updates_gui::install(ui);
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_theme(move |index| {
+            if let Some(theme) = GuiTheme::from_index(index)
+                && let Ok(mut data) = data.lock()
+            {
+                data.settings.theme = theme;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
     {
         let data = Arc::clone(data);
         let writer = settings_writer.clone();

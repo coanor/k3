@@ -132,8 +132,9 @@ If the system does not specify a Music folder, K3 uses `Music/K3` in your home f
 If K3 cannot create or read the default folder, select another folder when prompted.
 
 The **gear button** opens Settings. Change the projects folder, volume, default separation
-profile and interface language there. Changes save automatically; no configuration-file
-editing is needed. K3 reopens your last project paused when you launch it again.
+profile and interface language there. Under **Appearance**, choose **Follow system**
+(the default), **Always dark** or **Always light**. The theme changes immediately.
+K3 saves your settings automatically and reopens your last project paused at startup.
 
 Choose **Name**, **Recorded**, or **Created** next to **Projects**. Click the
 arrow beside the menu to switch between ascending (∧) and descending (∨).
@@ -142,7 +143,8 @@ it to search results. When sorting by recording time, songs without takes appear
 
 When creating a project, K3 looks for artwork embedded in the original audio.
 It saves an unblurred copy as `lyrics-background.jpg` in the project folder
-(up to 1600 pixels on its longest side). The lyrics view softens and darkens the image.
+(up to 1600 pixels on its longest side). The lyrics view softens the image and adjusts
+its brightness to match the theme.
 Without artwork, the background stays plain.
 
 For existing projects, open **Settings → Lyrics backgrounds** and choose

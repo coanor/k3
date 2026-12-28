@@ -1,24 +1,34 @@
 import { Strings } from "strings.slint";
+import { Palette } from "std-widgets.slint";
 
 export global Tokens {
-    // A rehearsal room, not a generic media player: indigo walls, paper lyrics,
-    // and one coral cue mark where the singer should enter.
-    out property <color> ink: #f4efe6;
-    out property <color> muted: #9f9caf;
-    out property <color> faint: #66657a;
-    out property <color> canvas: #15162b;
-    out property <color> stage: #0b0c14;
-    out property <color> panel: #1f2139;
-    out property <color> raised: #292b47;
-    out property <color> line: #393b58;
-    out property <color> cue: #ff776d;
-    out property <color> lyric-current: #ffd66b;
-    out property <color> downloaded: #67d7a0;
-    out property <color> lyric-upcoming: #a9a7b5;
-    out property <color> lyric-played: #414255;
-    out property <color> paper: #f4efe6;
-    out property <color> paper-ink: #242337;
-    out property <color> danger: #ff8c85;
+    // Fluent resolves ColorScheme.unknown against the live system appearance.
+    private property <bool> dark: Palette.background.to-oklch().lightness < 0.5;
+    out property <color> ink: dark ? #f4efe6 : #242337;
+    out property <color> muted: dark ? #aaa8bd : #53536b;
+    out property <color> faint: dark ? #9896ac : #62627a;
+    out property <color> canvas: dark ? #15162b : #f3f3f9;
+    out property <color> stage: dark ? #0b0c14 : #ffffff;
+    out property <color> panel: dark ? #1f2139 : #fafaff;
+    out property <color> raised: dark ? #292b47 : #e1e3f2;
+    out property <color> hover: dark ? #252742 : #eaebf5;
+    out property <color> song-title: dark ? #cbc7d2 : #39394f;
+    out property <color> line: dark ? #393b58 : #c8cadb;
+    out property <color> cue: dark ? #ff776d : #ac3036;
+    out property <color> lyric-current: dark ? #ffd66b : #874900;
+    out property <color> downloaded: dark ? #67d7a0 : #146443;
+    out property <color> lyric-upcoming: dark ? #a9a7b5 : #45455d;
+    out property <color> lyric-played: dark ? #838399 : #707087;
+    out property <color> artwork-upcoming: dark ? #f2f1fa : #27273c;
+    out property <color> artwork-played: dark ? #cac9d8 : #515169;
+    out property <color> paper: dark ? #f4efe6 : #292b47;
+    out property <color> paper-ink: dark ? #242337 : #ffffff;
+    out property <color> danger: dark ? #ff8c85 : #a3202b;
+    out property <color> error-panel: dark ? #3d2534 : #ffeded;
+    out property <color> error-border: dark ? #5a2d31 : #e7adb2;
+    out property <color> notice-panel: dark ? #343044 : #fff4dc;
+    out property <color> notice-border: dark ? #6c6370 : #dbc292;
+    out property <color> overlay: canvas.with-alpha(0.93);
 }
 
 export component SectionLabel inherits Text {
@@ -213,7 +223,7 @@ export component PlayButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         source: root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");
         image-fit: contain;
-        colorize: Tokens.paper-ink;
+        colorize: root.enabled ? Tokens.paper-ink : Tokens.ink;
     }
 
     play-focus := FocusScope {

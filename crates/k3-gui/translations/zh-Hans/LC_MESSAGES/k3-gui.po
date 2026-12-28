@@ -604,8 +604,20 @@ msgstr "更换文件夹"
 msgid "Settings"
 msgstr "设置"
 
-msgid "Choose where K3 stores projects and set your playback, separation, and language preferences. Changes save automatically."
-msgstr "选择项目存放位置，并调整播放、分离和语言偏好。更改会自动保存。"
+msgid "Changes save automatically."
+msgstr "更改会自动保存。"
+
+msgid "APPEARANCE"
+msgstr "外观"
+
+msgid "Follow system"
+msgstr "跟随系统"
+
+msgid "Always dark"
+msgstr "始终深色"
+
+msgid "Always light"
+msgstr "始终浅色"
 
 msgid "PROJECTS FOLDER"
 msgstr "项目文件夹"

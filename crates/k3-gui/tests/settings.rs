@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use k3_core::VocalEffectPreset;
 use k3_gui::settings::{
-    GuiLanguage, GuiQualityModel, GuiSeparationProfile, GuiSettings, RecordingSettings, WindowSize,
+    GuiLanguage, GuiQualityModel, GuiSeparationProfile, GuiSettings, GuiTheme, RecordingSettings,
+    WindowSize,
 };
 
 #[test]
@@ -28,6 +29,7 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
         separation_profile: GuiSeparationProfile::Compatible,
         separation_quality_model: GuiQualityModel::BsRoformer1297,
         language: GuiLanguage::TraditionalChinese,
+        theme: GuiTheme::Light,
         window: WindowSize {
             width: 1280,
             height: 800,
@@ -68,4 +70,5 @@ fn existing_gui_settings_default_to_clean_recordings_with_monitoring() {
         GuiQualityModel::RuntimeDefault
     );
     assert_eq!(settings.language, GuiLanguage::English);
+    assert_eq!(settings.theme, GuiTheme::System);
 }
