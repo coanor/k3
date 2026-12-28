@@ -15,7 +15,7 @@ export global Tokens {
     out property <color> song-title: dark ? #cbc7d2 : #39394f;
     out property <color> line: dark ? #393b58 : #c8cadb;
     out property <color> cue: dark ? #ff776d : #ac3036;
-    out property <color> lyric-current: dark ? #ffd66b : #874900;
+    out property <color> amber: dark ? #ffd66b : #874900;
     out property <color> downloaded: dark ? #67d7a0 : #146443;
     out property <color> lyric-upcoming: dark ? #a9a7b5 : #45455d;
     out property <color> lyric-played: dark ? #838399 : #707087;
@@ -185,7 +185,7 @@ export component CopyableMessage inherits HorizontalLayout {
         color: root.message-color;
         font-size: root.message-font-size;
         vertical-alignment: center;
-        selection-background-color: Tokens.lyric-current;
+        selection-background-color: Tokens.amber;
         selection-foreground-color: Tokens.paper-ink;
         horizontal-stretch: 1;
         accessible-role: text-input;
@@ -209,7 +209,7 @@ export component PlayButton inherits Rectangle {
     width: 54px;
     height: 54px;
     border-radius: 27px;
-    background: !root.enabled ? Tokens.raised : play-focus.has-focus ? Tokens.lyric-current : Tokens.paper;
+    background: !root.enabled ? Tokens.raised : play-focus.has-focus ? Tokens.amber : Tokens.paper;
     border-width: 0px;
     opacity: root.enabled ? 1 : 0.35;
     accessible-role: button;

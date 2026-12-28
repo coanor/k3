@@ -11,12 +11,6 @@
       <stop offset=".65" stop-color="#cdd0d6"/>
       <stop offset="1" stop-color="#999faa"/>
     </linearGradient>
-    <linearGradient id="graphite" x1=".12" y1="0" x2=".74" y2="1">
-      <stop stop-color="#23252a"/>
-      <stop offset=".38" stop-color="#08090b"/>
-      <stop offset=".66" stop-color="#000"/>
-      <stop offset="1" stop-color="#191b1f"/>
-    </linearGradient>
     <linearGradient id="chrome">
       <stop stop-color="#333941"/>
       <stop offset=".055" stop-color="#8c939c"/>
@@ -72,8 +66,8 @@
   </defs>
   <use xlink:href="#tile" fill="url(#porcelain)" stroke="url(#rim)" stroke-width="1.8"/>
   <use xlink:href="#letter" transform="translate(0 3)" filter="url(#shadow)"/>
-  <use xlink:href="#letter" fill="#000" transform="translate(0 1)"/>
-  <use xlink:href="#letter" fill="url(#graphite)"/>
+  <use xlink:href="#letter" fill="#741e24" transform="translate(0 1)"/>
+  <use xlink:href="#letter" fill="#ac3036"/>
   <g transform="translate(169 82) rotate(45)">
     <use xlink:href="#head" transform="translate(2 0)" filter="url(#shadow)"/>
     <use xlink:href="#head" fill="#10141a" stroke="#2d3035" stroke-width="1.5"/>
