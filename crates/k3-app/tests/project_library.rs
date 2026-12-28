@@ -83,7 +83,7 @@ fn project_order_preserves_search_and_places_unknown_dates_last() {
     }
     let mut rows = ProjectLibrary::scan(directory.path()).unwrap();
     let early = Some(UNIX_EPOCH);
-    let late = Some(UNIX_EPOCH + Duration::from_secs(60));
+    let late = Some(UNIX_EPOCH + Duration::from_mins(1));
     for row in &mut rows {
         (row.created_at, row.last_recorded_at) = match row.title.as_str() {
             "alpha" => (late, None),

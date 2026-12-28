@@ -17,7 +17,7 @@ Python 或 uv。安裝程式會讓你選擇磁碟和目錄，確認後下載目�
 **2–10 GiB**，保留的相依套件快取還需額外空間；
 Windows ARM64 和 Intel macOS 的精簡 CLI 安裝需預留 **512 MiB**。
 
-**目前正式版本：[v0.1.8](https://github.com/coanor/k3/releases/tag/v0.1.8)。
+**目前正式版本：[v0.1.9](https://github.com/coanor/k3/releases/tag/v0.1.9)。
 請選擇下面對應系統的一行線上安裝命令。**
 
 系統需求：Linux 需 glibc ≥ 2.39（如 Ubuntu 24.04），macOS 需 14 或更高，Windows x64
@@ -34,21 +34,21 @@ sudo apt update && sudo apt install libasound2t64 libfontconfig1 libxkbcommon-x1
 sudo pacman -S --needed pipewire-jack pipewire-alsa
 ```
 
-### 一行安裝：v0.1.8
+### 一行安裝：v0.1.9
 
 複製對應系統的一行命令即可開始安裝，無需登入 GitHub 或手動下載平台元件。
-以下命令明確選擇正式版 `v0.1.8`。
+以下命令明確選擇正式版 `v0.1.9`。
 
 Linux/macOS：
 
 ```bash
-curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.8/install.sh | bash -s -- --version v0.1.8
+curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.9/install.sh | bash -s -- --version v0.1.9
 ```
 
 Windows PowerShell：
 
 ```powershell
-irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.8/get.ps1 | iex
+irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.9/get.ps1 | iex
 ```
 
 腳本從終端機讀取選擇磁碟和確認輸入。Windows 啟動腳本自動驗證安裝入口的 SHA-256 並處理 UTF-8 編碼；
@@ -62,7 +62,7 @@ irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.8/get.
 Linux/macOS：
 
 ```bash
-release_url='https://github.com/coanor/k3/releases/download/v0.1.8'
+release_url='https://github.com/coanor/k3/releases/download/v0.1.9'
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh" -o install.sh &&
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh.sha256" -o install.sh.sha256 &&
 if command -v sha256sum >/dev/null; then
@@ -70,7 +70,7 @@ if command -v sha256sum >/dev/null; then
 else
     shasum -a 256 --check install.sh.sha256
 fi &&
-bash ./install.sh --version v0.1.8
+bash ./install.sh --version v0.1.9
 ```
 
 Windows PowerShell：
@@ -78,14 +78,14 @@ Windows PowerShell：
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.8'
+    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.9'
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1" -OutFile .\install.ps1
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1.sha256" -OutFile .\install.ps1.sha256
     $expected = ((Get-Content .\install.ps1.sha256 -Raw).Trim() -split '\s+')[0]
     if ((Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
         throw 'Installer script SHA-256 verification failed'
     }
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.8
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.9
 }
 ```
 
@@ -108,7 +108,7 @@ Windows PowerShell：
 <details>
 <summary>可選：從 Actions 元件安裝</summary>
 
-1. 登入 GitHub，開啟[v0.1.8 發行版建置](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.8)，
+1. 登入 GitHub，開啟[v0.1.9 發行版建置](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.9)，
    在頁面底部 Artifacts 下載 **`online-support`** 和上表中與你的系統對應的一組元件。
    建置產物保留 14 天；若已過期，請從 [Actions](https://github.com/coanor/k3/actions/workflows/dist.yml)
    選擇較新的成功六平台建置，並從同一次建置下載兩組檔案。
@@ -138,6 +138,33 @@ Python、第三方相依套件和模型仍需連線下載。選擇新的空目�
 磁碟選擇、指定目錄／版本、解除安裝及可選離線套件見[安裝說明](docs/install-packages.md)，
 GUI 加歌、播放和錄音的操作見[繁體中文使用者指南](docs/user-manual.zh-Hant.md)。
 其他安裝說明與技術文件目前使用簡體中文。
+
+## 快速鍵一覽
+
+以下快速鍵適用於桌面 GUI 的練唱視窗。macOS 欄適用於從原始碼建置的 GUI，
+官方 macOS 發行套件僅提供 CLI/TUI。
+
+| 操作 | Windows / Linux | macOS |
+| --- | --- | --- |
+| 移至專案搜尋欄 | `Ctrl + F` | `⌘ + F` |
+| 重新整理專案清單 | `Ctrl + R` | `⌘ + R` |
+| 播放或暫停 | `Space` | `Space` |
+| 倒轉或快轉 5 秒 | `←` / `→` | `←` / `→` |
+| 音量提高或降低 5 個百分點 | `↑` / `↓` | `↑` / `↓` |
+| 依序對應原唱、伴奏、人聲、錄音 | `1` / `2` / `3` / `4` | `1` / `2` / `3` / `4` |
+| 降半音或升半音 | `,` / `.` | `,` / `.` |
+| 還原原調 | `/` | `/` |
+| 尋找歌詞 | `L` | `L` |
+| 開始或停止錄音 | `R` | `R` |
+| 切換麥克風耳返 | `M` | `M` |
+| 捨棄正在錄製的內容（需確認） | `Shift + Delete` | `Shift + Fn + Delete` |
+| 刪除選取的錄音（需確認） | `Delete` | `Fn + Delete` |
+| 在網易雲音樂歌曲清單中翻頁 | `Page Up` / `Page Down` | `Fn + ↑` / `Fn + ↓` |
+| 按下目前取得焦點的按鈕 | `Enter` | `Return` |
+| 關閉目前的面板或對話框 | `Esc` | `Esc` |
+
+Mac 上的 `⌘` 代表 Command 鍵，`Fn` 組合鍵以 MacBook 鍵盤為例。
+在輸入欄位或對話框中，空白鍵和左右方向鍵由目前的控制項處理。
 
 ## 從原始碼建置
 

@@ -21,7 +21,7 @@ A full CPU/MPS installation reserves **12 GiB** of free space; CUDA setup requir
 The installation directory uses about **2–10 GiB** afterward. Retained dependency caches use additional space.
 The minimal CLI installation on Windows ARM64 and Intel macOS needs **512 MiB** of free space.
 
-**Current release: [v0.1.8](https://github.com/coanor/k3/releases/tag/v0.1.8).
+**Current release: [v0.1.9](https://github.com/coanor/k3/releases/tag/v0.1.9).
 Use the one-line installation command for your system below.**
 
 System requirements: Linux needs glibc ≥ 2.39 (for example, Ubuntu 24.04); macOS needs version
@@ -39,22 +39,22 @@ install the JACK and ALSA adapters on a desktop already running PipeWire.
 sudo pacman -S --needed pipewire-jack pipewire-alsa
 ```
 
-### One-line installation: v0.1.8
+### One-line installation: v0.1.9
 
 Copy the one-line command for your system to start installation. You do not need to sign in
 to GitHub or download platform components manually. These commands select the stable
-`v0.1.8` release explicitly.
+`v0.1.9` release explicitly.
 
 Linux/macOS:
 
 ```bash
-curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.8/install.sh | bash -s -- --version v0.1.8
+curl -fsSL https://github.com/coanor/k3/releases/download/v0.1.9/install.sh | bash -s -- --version v0.1.9
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.8/get.ps1 | iex
+irm -ErrorAction Stop https://github.com/coanor/k3/releases/download/v0.1.9/get.ps1 | iex
 ```
 
 The script reads disk selection and confirmation from the terminal. The Windows bootstrap
@@ -70,7 +70,7 @@ steps below to inspect and verify the entry script before running it.
 Linux/macOS:
 
 ```bash
-release_url='https://github.com/coanor/k3/releases/download/v0.1.8'
+release_url='https://github.com/coanor/k3/releases/download/v0.1.9'
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh" -o install.sh &&
 curl --proto '=https' --proto-redir '=https' -fL "$release_url/install.sh.sha256" -o install.sh.sha256 &&
 if command -v sha256sum >/dev/null; then
@@ -78,7 +78,7 @@ if command -v sha256sum >/dev/null; then
 else
     shasum -a 256 --check install.sh.sha256
 fi &&
-bash ./install.sh --version v0.1.8
+bash ./install.sh --version v0.1.9
 ```
 
 Windows PowerShell:
@@ -86,14 +86,14 @@ Windows PowerShell:
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.8'
+    $releaseUrl = 'https://github.com/coanor/k3/releases/download/v0.1.9'
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1" -OutFile .\install.ps1
     Invoke-WebRequest -UseBasicParsing "$releaseUrl/install.ps1.sha256" -OutFile .\install.ps1.sha256
     $expected = ((Get-Content .\install.ps1.sha256 -Raw).Trim() -split '\s+')[0]
     if ((Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
         throw 'Installer script SHA-256 verification failed'
     }
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.8
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version v0.1.9
 }
 ```
 
@@ -117,7 +117,7 @@ On Linux and Windows x64, launch `k3-gui` / `k3-gui.exe`. On all platforms, use
 <details>
 <summary>Optional: install from Actions components</summary>
 
-1. Sign in to GitHub and open the [v0.1.8 release build](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.8).
+1. Sign in to GitHub and open the [v0.1.9 release build](https://github.com/coanor/k3/actions/workflows/dist.yml?query=branch%3Av0.1.9).
    Under Artifacts at the bottom of the page, download **`online-support`** and the component
    group for your system from the table above. Artifacts are retained for 14 days. If they have
    expired, find a newer successful six-platform build in
@@ -164,6 +164,33 @@ GUI/TUI check for new stable releases in the background. See the [user manual](d
 for the GUI workflow, playback, and recording. The user guide is available in English,
 Simplified Chinese and Traditional Chinese. The installation guide is in English with a
 Simplified Chinese translation; older technical documents may still be in Simplified Chinese.
+
+## Keyboard shortcuts
+
+Use these shortcuts in the desktop rehearsal window. The macOS column applies to a GUI
+built from source. Official macOS downloads include only the CLI and TUI.
+
+| Action | Windows / Linux | macOS |
+| --- | --- | --- |
+| Focus the project search box | `Ctrl + F` | `⌘ + F` |
+| Refresh the project list | `Ctrl + R` | `⌘ + R` |
+| Play or pause | `Space` | `Space` |
+| Skip back or forward 5 seconds | `←` / `→` | `←` / `→` |
+| Raise or lower the volume by 5 percentage points | `↑` / `↓` | `↑` / `↓` |
+| Select Original, Backing, Vocals or Take, respectively | `1` / `2` / `3` / `4` | `1` / `2` / `3` / `4` |
+| Lower or raise the key by one semitone | `,` / `.` | `,` / `.` |
+| Reset to the original key | `/` | `/` |
+| Find lyrics | `L` | `L` |
+| Start or stop recording | `R` | `R` |
+| Toggle microphone monitoring | `M` | `M` |
+| Discard a recording in progress after confirmation | `Shift + Delete` | `Shift + Fn + Delete` |
+| Delete the selected take after confirmation | `Delete` | `Fn + Delete` |
+| Page through the NetEase Cloud Music song list | `Page Up` / `Page Down` | `Fn + ↑` / `Fn + ↓` |
+| Activate the focused button | `Enter` | `Return` |
+| Close the current panel or dialog | `Esc` | `Esc` |
+
+On a Mac, `⌘` means Command. The `Fn` combinations assume a MacBook keyboard.
+In a text field or dialog, Space and the left and right arrow keys stay with that control.
 
 ## Building from source
 
