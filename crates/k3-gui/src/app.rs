@@ -421,7 +421,7 @@ fn install_preference_callbacks(
         let language = GuiLanguage::from_index(index).unwrap_or_default();
         i18n::message(source.as_str(), language).into()
     });
-    ui.on_recording_format_name(|label| recording_format_name(&label).into());
+    install_recording_preferences(ui, data, settings_writer);
     updates_gui::install(ui);
     {
         let data = Arc::clone(data);
@@ -431,34 +431,6 @@ fn install_preference_callbacks(
                 && let Ok(mut data) = data.lock()
             {
                 data.settings.theme = theme;
-                if data.settings_writable {
-                    writer.persist(data.settings.clone());
-                }
-            }
-        });
-    }
-    {
-        let data = Arc::clone(data);
-        let writer = settings_writer.clone();
-        ui.on_select_recording_format(move |index| {
-            if let Ok(index) = usize::try_from(index)
-                && let Some(&format) = RECORDING_FORMATS.get(index)
-                && let Ok(mut data) = data.lock()
-            {
-                data.settings.recording.format = format;
-                if data.settings_writable {
-                    writer.persist(data.settings.clone());
-                }
-            }
-        });
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let data = Arc::clone(data);
-        let writer = settings_writer.clone();
-        ui.on_select_pipewire_mode(move |index| {
-            if let Ok(mut data) = data.lock() {
-                data.settings.recording.pipewire_stable = index == 1;
                 if data.settings_writable {
                     writer.persist(data.settings.clone());
                 }
@@ -527,6 +499,42 @@ fn install_preference_callbacks(
                 data.settings.separation_quality_model = model;
                 if data.settings_writable {
                     settings_writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
+}
+
+fn install_recording_preferences(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    ui.on_recording_format_name(|label| recording_format_name(&label).into());
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_recording_format(move |index| {
+            if let Ok(index) = usize::try_from(index)
+                && let Some(&format) = RECORDING_FORMATS.get(index)
+                && let Ok(mut data) = data.lock()
+            {
+                data.settings.recording.format = format;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let data = Arc::clone(data);
+        let writer = settings_writer.clone();
+        ui.on_select_pipewire_mode(move |index| {
+            if let Ok(mut data) = data.lock() {
+                data.settings.recording.pipewire_stable = index == 1;
+                if data.settings_writable {
+                    writer.persist(data.settings.clone());
                 }
             }
         });
