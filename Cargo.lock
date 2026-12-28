@@ -3600,7 +3600,7 @@ dependencies = [
 
 [[package]]
 name = "k3"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "k3-app"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "chrono",
  "hound",
@@ -3654,7 +3654,7 @@ dependencies = [
 
 [[package]]
 name = "k3-audio"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "rodio",
  "rodio-wsola",
@@ -3662,7 +3662,7 @@ dependencies = [
 
 [[package]]
 name = "k3-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "hound",
  "image",
@@ -3676,7 +3676,7 @@ dependencies = [
 
 [[package]]
 name = "k3-gui"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "chrono",
  "directories",
