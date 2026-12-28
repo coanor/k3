@@ -1,17 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="K3">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="K3">
   <defs>
-    <linearGradient id="stage" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#181b21"/>
-      <stop offset="1" stop-color="#0b0c0f"/>
+    <linearGradient id="stage" x1=".24" y1="0" x2=".76" y2="1">
+      <stop stop-color="#ff7661"/>
+      <stop offset=".5" stop-color="#ff304e"/>
+      <stop offset="1" stop-color="#ba094f"/>
     </linearGradient>
-    <linearGradient id="light" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#f4a94e" stop-opacity="0"/>
-      <stop offset=".5" stop-color="#f4a94e"/>
-      <stop offset="1" stop-color="#f4a94e" stop-opacity="0"/>
+    <radialGradient id="light" cx="0" cy="0" r=".95">
+      <stop stop-color="#ffae44" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#ffae44" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".42"/>
+      <stop offset=".6" stop-color="#fff" stop-opacity=".03"/>
+      <stop offset="1" stop-color="#110525" stop-opacity=".32"/>
     </linearGradient>
+    <linearGradient id="ivory" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#ffefea"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#fff399"/>
+      <stop offset="1" stop-color="#ffb328"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="4" result="blur"/>
+      <feFlood flood-color="#88052c" flood-opacity=".27"/>
+      <feComposite in2="blur" operator="in"/>
+    </filter>
+    <path id="tile" d="M128 2 C174 2 197 2 213 9 C229 15 241 27 247 43 C254 59 254 82 254 128
+      S254 197 247 213 C241 229 229 241 213 247 C197 254 174 254 128 254
+      S59 254 43 247 C27 241 15 229 9 213 C2 197 2 174 2 128
+      S2 59 9 43 C15 27 27 15 43 9 C59 2 82 2 128 2Z"/>
+    <g id="mark">
+      <path fill="url(#ivory)" d="M63 60 a20 20 0 0 1 39.7 5 L95 120 l17 -17 a4 4 0 0 1 5.7 0
+        l28.5 28.5 a4 4 0 0 1 -.4 6 l-6.1 4.9 38 36.2 a20 20 0 0 1 -27.6 29
+        l-42 -41.2 -22.3 17.8 -1.6 11.4 a20 20 0 0 1 -39.7 -5Z"/>
+      <path transform="translate(169 82) rotate(45)" fill="url(#gold)"
+        d="M-41 -11 a41 41 0 0 1 82 0 h-21 a5.5 5.5 0 0 0 0 11 h21 v10 h-21
+          a5.5 5.5 0 0 0 0 11 h19 q-3 13 -17 20 h-44 q-14 -7 -17 -20 h19
+          a5.5 5.5 0 0 0 0 -11 h-21 v-10 h21 a5.5 5.5 0 0 0 0 -11Z"/>
+    </g>
   </defs>
-  <rect width="256" height="256" rx="54" fill="url(#stage)"/>
-  <path d="M42 132h172" stroke="url(#light)" stroke-width="20" stroke-linecap="round"/>
-  <path d="M70 64v128M70 128l62-64M70 128l64 64" fill="none" stroke="#f4efe7" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M154 77c11-13 48-10 48 14 0 13-10 21-23 24 17 2 28 12 28 29 0 29-43 37-58 17" fill="none" stroke="#f4efe7" stroke-width="16" stroke-linecap="round"/>
+  <use xlink:href="#tile" fill="url(#stage)" stroke="url(#rim)" stroke-width="2"/>
+  <use xlink:href="#tile" fill="url(#light)"/>
+  <use xlink:href="#mark" transform="translate(0 7)" filter="url(#shadow)"/>
+  <use xlink:href="#mark"/>
 </svg>
