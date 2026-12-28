@@ -44,6 +44,12 @@ export struct ProjectDetails {
     model: string,
 }
 
+component SettingsCloseButton inherits Button {
+    width: 104px;
+    height: 36px;
+    text: Strings.close;
+}
+
 component SettingsRow inherits Rectangle {
     in property <string> label;
     out property <length> button-width: (fields.width - fields.spacing) / 2;
@@ -490,7 +496,8 @@ export component K3Window inherits Window {
             if (root.overlay == Overlay.lyrics-search) {
                 root.dismiss-lyrics-search();
             } else {
-                if (root.overlay == Overlay.levels || root.overlay == Overlay.confirm-root-change) {
+                if (root.overlay == Overlay.levels || root.overlay == Overlay.backgrounds
+                    || root.overlay == Overlay.confirm-root-change) {
                     root.overlay = Overlay.settings;
                     return true;
                 }
@@ -2266,9 +2273,7 @@ export component K3Window inherits Window {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
-                    Button {
-                        width: 104px;
-                        text: Strings.close;
+                    SettingsCloseButton {
                         clicked => { root.close-top-layer(); }
                     }
                     ActionButton {
@@ -2320,12 +2325,14 @@ export component K3Window inherits Window {
                 }
                 Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {
+                    height: 36px;
                     spacing: 12px;
-                    ActionButton {
-                        label: Strings.close;
-                        clicked => { root.overlay = Overlay.settings; }
+                    Rectangle { horizontal-stretch: 1; }
+                    SettingsCloseButton {
+                        clicked => { root.close-top-layer(); }
                     }
                     ActionButton {
+                        width: 190px;
                         primary: true;
                         label: root.filling-backgrounds ? Strings.stop-filling : Strings.fill-backgrounds;
                         enabled: root.filling-backgrounds || (root.project-count > 0 && !root.background-busy && !root.loading && !root.recording-active && !root.take-busy && !root.separation-running);
