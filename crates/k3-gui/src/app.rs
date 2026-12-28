@@ -379,7 +379,13 @@ fn install_window_events(
             return EventResult::PreventDefault;
         }
         if let winit::event::WindowEvent::Focused(focused) = event {
-            if *focused && !was_focused {
+            // Returning from the picker must not supersede the new folder's scan.
+            if *focused
+                && !was_focused
+                && ui
+                    .upgrade()
+                    .is_some_and(|ui| !ui.get_choosing_projects_root() && !ui.get_loading())
+            {
                 let root = data
                     .lock()
                     .ok()
@@ -1441,22 +1447,45 @@ fn install_library_callbacks(
 }
 
 fn install_choose_root_callback(ui: &K3Window) {
-    {
-        let ui = ui.as_weak();
-        ui.unwrap().on_choose_projects_root(move || {
-            let ui = ui.clone();
-            thread::spawn(move || {
-                let Some(path) = rfd::FileDialog::new().pick_folder() else {
+    let weak = ui.as_weak();
+    ui.on_choose_projects_root(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_choosing_projects_root() {
+            return;
+        }
+        let overlay = ui.get_overlay();
+        let dialog = ui
+            .window()
+            .with_winit_window(|window| rfd::AsyncFileDialog::new().set_parent(window))
+            .unwrap_or_default()
+            .set_directory(ui.get_projects_root().as_str())
+            .set_can_create_directories(true);
+        ui.set_choosing_projects_root(true);
+        let weak = ui.as_weak();
+        if let Err(error) = slint::spawn_local(async move {
+            let selected = dialog.pick_folder().await;
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_choosing_projects_root(false);
+            let Some(folder) = selected else { return };
+            if ui.get_overlay() != overlay {
+                return;
+            }
+            let path = path_text(folder.path());
+            if overlay == Overlay::Settings {
+                if ui.get_view_mode() == ViewMode::Rehearsal && ui.get_projects_root() == path {
                     return;
-                };
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.set_projects_root(path_text(&path));
-                    }
-                });
-            });
-        });
-    }
+                }
+                ui.set_overlay(Overlay::None);
+                ui.invoke_save_projects_root(path);
+            } else {
+                ui.set_projects_root(path);
+            }
+        }) {
+            ui.set_choosing_projects_root(false);
+            ui.set_overlay(Overlay::None);
+            show_error(&ui, error.to_string());
+        }
+    });
 }
 
 fn install_save_root_callback(

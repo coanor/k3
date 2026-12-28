@@ -131,8 +131,12 @@ a `K3` folder in your system Music folder for prepared songs, lyrics and recordi
 If the system does not specify a Music folder, K3 uses `Music/K3` in your home folder.
 If K3 cannot create or read the default folder, select another folder when prompted.
 
-The **gear button** opens Settings. Change the projects folder, volume, default separation
-profile and interface language there. Under **Appearance**, choose **Follow system**
+The **gear button** opens Settings. Select **Change folder** to open the system folder
+picker. If a song is playing, confirm first. K3 scans the selected folder before saving
+the change. Cancel to keep the current folder and return to Settings.
+
+You can also set the volume, default separation profile and interface language.
+Under **Appearance**, choose **Follow system**
 (the default), **Always dark** or **Always light**. The theme changes immediately.
 K3 saves your settings automatically and reopens your last project paused at startup.
 

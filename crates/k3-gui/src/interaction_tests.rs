@@ -517,7 +517,7 @@ fn escape_closes_only_the_topmost_transient_layer() {
 
     ui.set_overlay(Overlay::ConfirmRootChange);
     press_key(&ui, Key::Escape);
-    assert_eq!(ui.get_overlay(), Overlay::None);
+    assert_eq!(ui.get_overlay(), Overlay::Settings);
     assert_eq!(ui.get_view_mode(), ViewMode::Setup);
 
     let closed_lyrics = Rc::new(Cell::new(0));
