@@ -5,9 +5,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-from k3_separator.cloud.content import Changed, Conflict, Invalid
+from k3_separator.cloud.content import Changed, Conflict, Invalid, snapshot
 from k3_separator.cloud.providers import Bucket, profile
-from k3_separator.cloud.session import Session
+from k3_separator.cloud.session import Session, status
 from k3_separator.cloud.transfer import Library
 
 
@@ -112,6 +112,42 @@ class Transfers(unittest.TestCase):
         self.assertNotIn("mix_audio", take)
         self.assertEqual(95, take["vocal_level_percent"])
         self.assertEqual(b"takes/t1-dry.wav", (self.other / take["dry_audio"]).read_bytes())
+
+    def test_local_mix_render_does_not_create_a_pending_change(self):
+        self.a.upload(self.pid, self.local, ["t1"])
+        self.b.download(self.pid, self.other)
+        path = self.other / "project.json"
+        doc = json.loads(path.read_bytes())
+        take = doc["takes"][0]
+        take.update(mix_audio="takes/mix.wav", rendered_key_semitones=0, rendered_latency_ms=0)
+        path.write_text(json.dumps(doc))
+        remote = self.a.remote(self.pid)[1]["items"]
+        base = self.b.base(self.pid)
+        self.assertEqual(status(snapshot(self.pid, self.other)[1], remote, base), "same")
+        self.b.upload(self.pid, self.other, ["t1"])
+        self.assertEqual(self.a.remote(self.pid)[0], 1)
+        take["vocal_level_percent"] = 70
+        path.write_text(json.dumps(doc))
+        self.assertEqual(status(snapshot(self.pid, self.other)[1], remote, base), "local")
+
+    def test_reapply_cloud_lyrics_after_editing_a_restored_file(self):
+        self.a.upload(self.pid, self.local)
+        self.b.download(self.pid, self.other)
+        (self.local / "lyrics/song.lrc").write_bytes(b"cloud revision")
+        self.a.upload(self.pid, self.local)
+        self.b.download(self.pid, self.other)
+        path = self.other / "project.json"
+        edited = self.other / json.loads(path.read_bytes())["lyrics"]
+        edited.write_bytes(b"new local lyrics")
+        # A fresh read-only profile has no common revision for this project.
+        reader = Library(self.store, self.root / "read-only")
+        with self.assertRaises(Conflict):
+            reader.download(self.pid, self.other)
+        reader.download(self.pid, self.other, choices={"lyrics": "cloud"})
+        actual = self.other / json.loads(path.read_bytes())["lyrics"]
+        self.assertEqual(actual.read_bytes(), b"cloud revision")
+        self.assertEqual(edited.read_bytes(), b"new local lyrics")
+        self.assertEqual(snapshot(self.pid, self.other)[1], reader.remote(self.pid)[1]["items"])
 
     def test_merge_and_conflicts(self):
         self.a.upload(self.pid, self.local)

@@ -202,6 +202,9 @@ msgstr "已跳过云端已删除的工程。"
 msgid "Remaining"
 msgstr "剩余"
 
+msgid "Transfers paused"
+msgstr "传输已暂停"
+
 msgid "K3 — Karaoke stage"
 msgstr "K3 — 卡拉 OK 排练室"
 

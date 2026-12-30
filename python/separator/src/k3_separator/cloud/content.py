@@ -19,11 +19,11 @@ TYPES = {
     "take": ("wav", "flac"),
 }
 FIELDS = ("title", "latency_compensation_ms", "key_shift_semitones", "effects_schema_version")
+# The project key and recording timing are authoritative. The rendered_* fields
+# describe the disposable local mix and change on first playback.
 RENDER = (
     "effect_preset",
-    "rendered_key_semitones",
     "recording_timing",
-    "rendered_latency_ms",
     "vocal_level_percent",
     "keep_backing_outro",
 )
@@ -131,7 +131,8 @@ def snapshot(pid, root, selected=None, check=lambda: None):
         item = describe(path, kind, check)
         key = kind
         if kind in ("source", "lyrics"):
-            item["filename"] = path.name.removeprefix(f"k3-{item['sha'][:12]}-")
+            prefix = rf"^k3-{item['sha'][:12]}(?:~[a-f0-9]{{8}})?-"
+            item["filename"] = re.sub(prefix, "", path.name, count=1)
         if kind == "take":
             tid = take["id"].removesuffix("-" + item["sha"][:12])
             key = f"take:{tid}:{item['sha']}"
@@ -155,6 +156,15 @@ def snapshot(pid, root, selected=None, check=lambda: None):
     require("source" in items)
     validate(items)
     return doc, items, paths
+
+
+def discard_render_cache(items):
+    """Accept the earlier draft manifest without comparing local mix metadata."""
+    for key, item in items.items():
+        if key.startswith("take:"):
+            item["render"].pop("rendered_key_semitones", None)
+            item["render"].pop("rendered_latency_ms", None)
+    return items
 
 
 def validate(items):

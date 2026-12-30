@@ -13,6 +13,7 @@ from .content import (
     Changed,
     Invalid,
     digest,
+    discard_render_cache,
     encode,
     merge,
     require,
@@ -72,7 +73,7 @@ class Library:
 
     def base(self, pid):
         path = self.state / (uuid(pid) + ".json")
-        return json.loads(path.read_bytes()) if path.exists() else {}
+        return discard_render_cache(json.loads(path.read_bytes())) if path.exists() else {}
 
     def index(self):
         return revisions(self.store.keys("projects/"))
@@ -85,7 +86,7 @@ class Library:
         doc = json.loads(self.store.read(f"{prefix}{rev:016}.json", MAX_METADATA))
         require(doc["version"] == 1 and isinstance(doc["removed"], list))
         if not doc["deleted"]:
-            validate(doc["items"])
+            validate(discard_render_cache(doc["items"]))
         else:
             require(not doc["items"])
         require(set(doc["locations"]) == blocks(doc["items"]))

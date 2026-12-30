@@ -10,6 +10,7 @@ from .content import (
     Conflict,
     Invalid,
     digest,
+    discard_render_cache,
     document,
     encode,
     require,
@@ -137,7 +138,7 @@ class Session:
     def rows(self, cached=False, fast=False):
         rows = []
         for pid, entry in self.cache.items():
-            remote = entry["items"]
+            remote = discard_render_cache(entry["items"])
             name = "only"
             if pid in self.local:
                 name = entry.get("status", "same")
@@ -223,6 +224,8 @@ class Session:
             self.paused = op == "pause"
             if op == "cancel" and self.pending:
                 self.pending.pop(0)
+                if not self.offline:
+                    self.send("status", code="connected")
             if op == "resolve" and self.pending:
                 self.pending[0]["choices"] = cmd["choices"]
             if op == "retry":

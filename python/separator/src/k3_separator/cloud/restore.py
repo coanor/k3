@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
 from .content import FIELDS, Changed, document, encode, require, safe_file
 
@@ -69,7 +70,12 @@ def restore(pid, root, previous, local, paths, merged, fetch, verify, check):
                 name = key + "/" + item["filename"]
                 if previous and safe_file(root, name).exists():
                     # Keep existing files in place until the new manifest commits.
-                    name = f"{key}/k3-{item['sha'][:12]}-{item['filename']}"
+                    prefix = f"{key}/k3-{item['sha'][:12]}"
+                    name = f"{prefix}-{item['filename']}"
+                    # A previous restore of these bytes may have since been edited.
+                    # Reserve a distinct path without replacing that local copy.
+                    if safe_file(root, name).exists():
+                        name = f"{prefix}~{uuid4().hex[:8]}-{item['filename']}"
                 doc[key] = name
             if key not in paths or paths[key] != root / name or local[key]["sha"] != item["sha"]:
                 jobs[key] = (stage / name, item)

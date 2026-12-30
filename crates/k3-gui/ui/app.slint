@@ -301,7 +301,9 @@ export component K3Window inherits Window {
     property <bool> cloud-batch: root.cloud-page == "batch-up" || root.cloud-page == "batch-down";
     property <bool> cloud-resolve: root.cloud-page == "conflict";
     property <bool> cloud-selecting: root.cloud-batch || root.cloud-page == "upload" || root.cloud-page == "download" || root.cloud-resolve;
-    property <string> cloud-message: root.cloud-status == "connected" ? Strings.cloud-ready :
+    property <string> cloud-message: root.cloud-resolve ? "" :
+        root.cloud-page == "queue" && root.cloud-paused ? Strings.cloud-paused-label :
+        root.cloud-status == "connected" ? Strings.cloud-ready :
         root.cloud-status == "deleted" ? Strings.cloud-deleted :
         root.cloud-status == "saved" ? Strings.cloud-saved : root.cloud-status == "offline" ? Strings.cloud-offline :
         root.cloud-status == "working" ? Strings.cloud-working : root.cloud-status == "credentials" ? Strings.cloud-credentials :
@@ -2533,6 +2535,7 @@ export component K3Window inherits Window {
                         vertical-stretch: 1;
                         for choice[i] in root.cloud-choices: HorizontalLayout {
                             height: 38px;
+                            spacing: 8px;
                             if !root.cloud-resolve: CheckBox {
                                 checked: choice.checked;
                                 toggled => { root.cloud-choices[i].checked = self.checked; }
