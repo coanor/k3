@@ -19,7 +19,7 @@ Preconditions: The helper has created `silence.wav` and `cues.lrc`. The director
 - **Create.** Run `k3 new --root project --song silence.wav --lyrics cues.lrc --title "K3 rehearsal"`. Expect the absolute project path.
 - **Inspect.** Run `k3 show --project project`. Check the title, project ID, source, zero takes, and zero key shift.
 - **Retry.** Repeat the creation command with `--title Replacement`. Expect exit code 1 and a directory conflict. Compare the manifest with `before.json`.
-- **Check the copies.** Compare both files byte for byte with `source/silence.wav` and `lyrics/cues.lrc` under the project. Remove the fixture inputs before [opening the TUI](lyrics.md).
+- **Check the copies.** Compare both files byte for byte with `source/silence.wav` and `lyrics/cues.lrc` under the project. Remove the fixture inputs before opening the [TUI](lyrics.md) or [GUI](gui.md).
 
 ## Gotchas
 

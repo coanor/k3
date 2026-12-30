@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Drive a fresh K3 song project through the CLI and a private tmux server."""
+"""Verify a fresh K3 project through the CLI and one isolated interface."""
 
+import argparse
 import json
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 import wave
@@ -14,10 +16,15 @@ ROOT = Path(__file__).resolve().parents[4]
 K3 = ROOT / "target/debug/k3"
 
 
-def verify(work, proof):
-    def run(*args, expected=0, log=True):
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def verify(work, proof, gui):
+    def run(*args, expected=0, log=True, timeout=15):
         command = [str(arg) for arg in args]
-        result = subprocess.run(command, cwd=work, text=True, capture_output=True, timeout=15)
+        result = subprocess.run(command, cwd=work, text=True, capture_output=True, timeout=timeout)
         if log or result.returncode != expected:
             with (proof / "commands.txt").open("a", encoding="utf-8") as output:
                 print("$", shlex.join(command), file=output)
@@ -25,15 +32,13 @@ def verify(work, proof):
                 print(result.stderr, end="", file=output)
                 print(f"[exit {result.returncode}]", file=output)
         if result.returncode != expected:
-            raise RuntimeError(f"{command[0]} exited {result.returncode}: {result.stderr.strip()}")
+            detail = (result.stderr.strip() or result.stdout.strip() or "See commands.txt").splitlines()[-1]
+            raise RuntimeError(f"{command[0]} exited {result.returncode}: {detail}")
         return result.stderr if expected else result.stdout
 
-    def require(condition, message):
-        if not condition:
-            raise RuntimeError(message)
-
     run(K3, "--version")
-    run("tmux", "-V")
+    if not gui:
+        run("tmux", "-V")
     song = work / "silence.wav"
     cues = work / "cues.lrc"
     with wave.open(str(song), "wb") as audio:
@@ -65,7 +70,24 @@ def verify(work, proof):
         source.unlink()
     (proof / "cues.lrc").write_bytes((project / "lyrics/cues.lrc").read_bytes())
 
-    mux = ("tmux", "-u", "-S", work / "socket")
+    if gui:
+        driver = Path(__file__).resolve().with_name("drive-gui")
+        run("xvfb-run", "-a", "-s", "-screen 0 1440x900x24",
+            driver, K3.with_name("k3-gui"), proof, timeout=None)
+    else:
+        drive_tui(project, proof, run, identity)
+
+    after = run(K3, "show", "--project", project)
+    saved = manifest.read_bytes()
+    (proof / "after.json").write_bytes(saved)
+    require(f"id: {identity}" in after.splitlines(), "Different project after quit")
+    require("key shift: +1 semitones" in after.splitlines(), "Key did not persist")
+    require(json.loads(saved)["key_shift_semitones"] == 1, "Wrong key in manifest")
+
+
+def drive_tui(project, proof, run, identity):
+    socket = project.parent / "socket"
+    mux = ("tmux", "-u", "-S", socket)
 
     def capture(name, *markers):
         deadline = time.monotonic() + 10
@@ -103,22 +125,23 @@ def verify(work, proof):
         code = run(*mux, "display-message", "-pt", "k3", "#{pane_dead_status}")
         require(code.strip() == "0", "K3 exited with an error")
     finally:
-        if (work / "socket").exists():
+        if socket.exists():
             run(*mux, "kill-server")
-
-    after = run(K3, "show", "--project", project)
-    saved = manifest.read_bytes()
-    (proof / "after.json").write_bytes(saved)
-    require(f"id: {identity}" in after.splitlines(), "Different project after quit")
-    require("key shift: +1 semitones" in after.splitlines(), "Key did not persist")
-    require(json.loads(saved)["key_shift_semitones"] == 1, "Wrong key in manifest")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gui", action="store_true", help="Drive the Linux GUI under Xvfb instead of tmux")
+    args = parser.parse_args()
+    if args.gui and not sys.platform.startswith("linux"):
+        parser.error("--gui requires Linux with Xvfb. See the GUI doctor in SKILL.md.")
     base = ROOT / "target/verify-k3"
     base.mkdir(parents=True, exist_ok=True)
-    evidence = Path(tempfile.mkdtemp(prefix="run-", dir=base))
+    evidence = Path(tempfile.mkdtemp(prefix="gui-" if args.gui else "run-", dir=base))
     print(f"Evidence: {evidence}", flush=True)
     with tempfile.TemporaryDirectory(prefix="verify-k3-", dir="/tmp") as scratch:
-        verify(Path(scratch), evidence)
-    print("PASS: project import, duplicate protection, lyric seek, and saved key shift")
+        verify(Path(scratch), evidence, args.gui)
+    if args.gui:
+        print("Saved key and volume verified. Review the GUI screenshots against features/gui.md.")
+    else:
+        print("PASS: project import, duplicate protection, lyric seek, and saved key shift")
