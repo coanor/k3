@@ -857,7 +857,14 @@ print(json.dumps({"id": r["id"], "ok": True, "result": {
         let SeparationState::Ready(manifest) = project.separation() else {
             unreachable!()
         };
-        assert!(manifest.vocals.resolve(&project_path).is_file());
+        assert!(
+            manifest
+                .vocals
+                .as_ref()
+                .unwrap()
+                .resolve(&project_path)
+                .is_file()
+        );
         assert!(
             manifest
                 .backing_vocals
@@ -940,7 +947,11 @@ print(json.dumps({{"id": r["id"], "ok": True, "result": {{
         let SeparationState::Ready(original_manifest) = original.separation() else {
             panic!("expected ready separation")
         };
-        let original_vocals = original_manifest.vocals.resolve(&project_path);
+        let original_vocals = original_manifest
+            .vocals
+            .as_ref()
+            .unwrap()
+            .resolve(&project_path);
         fs::write(project_path.join("takes/keep.wav"), b"keep").unwrap();
 
         write_worker("voice-v2", false);
@@ -957,7 +968,7 @@ print(json.dumps({{"id": r["id"], "ok": True, "result": {{
             panic!("expected ready separation")
         };
         assert_eq!(manifest.provenance.checkpoint_id, "model-v2");
-        let replaced_vocals = manifest.vocals.resolve(&project_path);
+        let replaced_vocals = manifest.vocals.as_ref().unwrap().resolve(&project_path);
         assert_eq!(fs::read(&replaced_vocals).unwrap(), b"voice-v2");
         assert!(!original_vocals.exists());
 

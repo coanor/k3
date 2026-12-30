@@ -1,6 +1,7 @@
 //! Domain modules for K3.
 
 pub mod background;
+pub use project::storage::{CleanupResult, StemCleanup};
 mod lyrics;
 mod project;
 mod recording;

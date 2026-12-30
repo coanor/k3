@@ -5,7 +5,7 @@ import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum BackgroundAction { choose, album, clear }
 export enum ViewMode { setup, rehearsal }
-export enum Overlay { none, about, settings, backgrounds, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-discard-recording, confirm-project-delete, confirm-project-separation, project-details }
+export enum Overlay { none, about, settings, storage, backgrounds, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-discard-recording, confirm-project-delete, confirm-project-separation, project-details }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
@@ -260,6 +260,26 @@ export component K3Window inherits Window {
     in property <bool> original-available: false;
     in property <bool> accompaniment-available: false;
     in property <bool> vocals-available: false;
+    in-out property <bool> save-vocal-track;
+    property <bool> show-vocals: root.save-vocal-track && root.vocals-available;
+    callback save-vocals-changed(bool);
+    callback scan-storage();
+    callback clean-storage(bool, bool);
+    in property <bool> storage-busy;
+    in property <bool> storage-done;
+    in property <int> storage-projects;
+    in property <string> storage-total;
+    in property <int> storage-failures;
+    in property <int> storage-leads;
+    in property <int> storage-backs;
+    in property <string> lead-size;
+    in property <string> back-size;
+    in property <string> both-size;
+    in property <string> removed-size;
+    in-out property <bool> confirm-cleanup;
+    in-out property <bool> clean-leads;
+    in-out property <bool> clean-backs;
+    property <int> cleanup-count: (root.clean-leads ? root.storage-leads : 0) + (root.clean-backs ? root.storage-backs : 0);
     in property <bool> take-available: false;
     in property <int> active-lyric: -1;
     in property <int> lyric-countdown-index: -1;
@@ -482,7 +502,12 @@ export component K3Window inherits Window {
     }
 
     public function close-top-layer() -> bool {
-        if (root.project-deleting) { return true; }
+        if (root.project-deleting || root.storage-busy) { return true; }
+        if (root.overlay == Overlay.storage) {
+            if (root.confirm-cleanup) { root.confirm-cleanup = false; }
+            else { root.overlay = Overlay.settings; }
+            return true;
+        }
         if (root.overlay == Overlay.calibration) {
             root.leave-calibration();
             return true;
@@ -582,8 +607,8 @@ export component K3Window inherits Window {
             }
             if (event.text == "1" && root.original-available) { root.switch-track(TrackSelection.original); return accept; }
             if (event.text == "2" && root.accompaniment-available) { root.switch-track(TrackSelection.accompaniment); return accept; }
-            if (event.text == "3" && root.vocals-available) { root.switch-track(TrackSelection.vocals); return accept; }
-            if (event.text == "4" && root.take-available && !root.take-busy) { root.switch-track(TrackSelection.take); return accept; }
+            if (event.text == "3" && root.show-vocals) { root.switch-track(TrackSelection.vocals); return accept; }
+            if ((event.text == "4" || (event.text == "3" && !root.show-vocals)) && root.take-available && !root.take-busy) { root.switch-track(TrackSelection.take); return accept; }
             if (event.text == Key.Delete && event.modifiers.shift) {
                 if (root.recording-state == RecordingState.recording && !event.repeat
                     && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
@@ -1721,7 +1746,7 @@ export component K3Window inherits Window {
                                 enabled: root.accompaniment-available;
                                 selected => { root.switch-track(TrackSelection.accompaniment); }
                             }
-                            TrackPill {
+                            if root.show-vocals: TrackPill {
                                 width: 70px;
                                 label: Strings.vocals;
                                 unavailable-reason: Strings.vocals-unavailable;
@@ -2343,6 +2368,73 @@ export component K3Window inherits Window {
         }
     }
 
+    if root.overlay == Overlay.storage: Rectangle {
+        background: Tokens.overlay;
+        Rectangle {
+            width: min(530px, parent.width - 60px);
+            height: 368px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Tokens.panel;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 10px;
+                Text { text: Strings.storage; color: Tokens.ink; font-size: 22px; }
+                Text {
+                    text: root.storage-busy ? Strings.storage-working :
+                        root.storage-done ? Strings.removed + " " + root.removed-size :
+                        Strings.projects + "  " + root.storage-projects + "   ·   " + root.storage-total;
+                    color: Tokens.muted;
+                }
+                SettingsDivider {}
+                if !root.storage-done: SettingsRow {
+                    label: Strings.lead-stems;
+                    Switch { accessible-label: Strings.lead-stems; checked <=> root.clean-leads;
+                        enabled: !root.storage-busy && !root.confirm-cleanup && root.storage-leads > 0; }
+                    Text { text: root.lead-size; color: Tokens.ink; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                if !root.storage-done: SettingsRow {
+                    label: Strings.back-stems;
+                    Switch { accessible-label: Strings.back-stems; checked <=> root.clean-backs;
+                        enabled: !root.storage-busy && !root.confirm-cleanup && root.storage-backs > 0; }
+                    Text { text: root.back-size; color: Tokens.ink; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                if !root.storage-done: Text {
+                    text: Strings.selected-files + " " + root.cleanup-count + "   ·   " +
+                        (root.clean-leads && root.clean-backs ? root.both-size : root.clean-leads ? root.lead-size : root.clean-backs ? root.back-size : "0 MiB");
+                    color: Tokens.ink;
+                }
+                Text {
+                    text: root.storage-done ? Strings.cleanup-finished : root.confirm-cleanup ? Strings.cleanup-warning : Strings.cleanup-hint;
+                    color: root.confirm-cleanup ? Tokens.danger : Tokens.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                Text { text: Strings.skipped-failed + " " + root.storage-failures; color: Tokens.muted; font-size: 12px; }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { width: 104px; text: root.confirm-cleanup ? Strings.cancel : Strings.close;
+                        enabled: !root.storage-busy; clicked => { root.close-top-layer(); } }
+                    if !root.storage-done: ActionButton {
+                        width: 196px;
+                        label: root.confirm-cleanup ? Strings.delete-permanent : Strings.cleanup;
+                        primary: true;
+                        enabled: !root.storage-busy && root.cleanup-count > 0;
+                        clicked => {
+                            if (root.confirm-cleanup) { root.clean-storage(root.clean-leads, root.clean-backs); }
+                            else { root.confirm-cleanup = true; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if root.overlay == Overlay.settings: Rectangle {
         background: Tokens.overlay;
         Rectangle {
@@ -2357,7 +2449,7 @@ export component K3Window inherits Window {
 
             VerticalLayout {
                 padding: 24px;
-                spacing: root.show-pipewire ? 6px : 9px;
+                spacing: root.show-pipewire ? 4px : 6px;
                 HorizontalLayout {
                     height: 36px;
                     Text {
@@ -2492,6 +2584,33 @@ export component K3Window inherits Window {
                     }
                 }
 
+                storage-row := SettingsRow {
+                    label: Strings.save-vocal-track;
+                    vocal-switch := Switch {
+                        accessible-label: Strings.save-vocal-track;
+                        checked <=> root.save-vocal-track;
+                        enabled: !root.recording-active;
+                        toggled => {
+                            if (!self.checked && root.active-track == TrackSelection.vocals) {
+                                root.switch-track(TrackSelection.accompaniment);
+                            }
+                            root.save-vocals-changed(self.checked);
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        width: storage-row.button-width;
+                        text: Strings.storage;
+                        enabled: root.project-count > 0 && !root.loading && !root.playing && !root.recording-active && !root.take-busy && !root.background-busy && !root.separation-running && !root.netease-busy;
+                        clicked => {
+                            root.confirm-cleanup = false;
+                            root.clean-leads = false;
+                            root.clean-backs = false;
+                            root.overlay = Overlay.storage;
+                            root.scan-storage();
+                        }
+                    }
+                }
                 SettingsDivider {}
                 SettingsRow {
                     label: Strings.settings-language;

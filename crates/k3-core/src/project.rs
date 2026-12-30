@@ -1,3 +1,5 @@
+pub mod storage;
+
 use std::{
     fmt,
     fs::{self, File, OpenOptions},
@@ -179,10 +181,11 @@ pub struct BackingVocalModelProvenance {
     pub checkpoint_sha256: CheckpointSha256,
 }
 
-/// Files produced by a two-stem separation run.
+/// Retained files and model provenance from a separation run.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SeparationManifest {
-    pub vocals: ProjectPath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocals: Option<ProjectPath>,
     pub accompaniment: ProjectPath,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backing_vocals: Option<ProjectPath>,
@@ -191,8 +194,8 @@ pub struct SeparationManifest {
 
 impl SeparationManifest {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        for path in [&self.vocals, &self.accompaniment]
-            .into_iter()
+        for path in std::iter::once(&self.accompaniment)
+            .chain(self.vocals.iter())
             .chain(self.backing_vocals.iter())
         {
             if !path.as_str().starts_with("stems/") {
@@ -219,8 +222,8 @@ impl SeparationManifest {
                 }
             }
         }
-        if self.backing_vocals.is_some() != self.provenance.backing_vocals_model.is_some() {
-            return Err("backing-vocal stem and model provenance must both be present".into());
+        if self.backing_vocals.is_some() && self.provenance.backing_vocals_model.is_none() {
+            return Err("backing-vocal stem requires model provenance".into());
         }
         Ok(())
     }

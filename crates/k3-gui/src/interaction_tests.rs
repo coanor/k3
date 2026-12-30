@@ -116,6 +116,7 @@ fn recording_shortcuts_keep_all_rehearsal_controls_available() {
     ui.set_position_seconds(5.0);
     ui.set_original_available(true);
     ui.set_accompaniment_available(true);
+    ui.set_save_vocal_track(true);
     ui.set_vocals_available(true);
     ui.set_take_available(true);
 

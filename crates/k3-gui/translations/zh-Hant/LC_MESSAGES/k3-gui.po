@@ -4,6 +4,45 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "Save vocal track"
+msgstr "儲存人聲音軌"
+
+msgid "Storage management"
+msgstr "儲存空間管理"
+
+msgid "Checking project files…"
+msgstr "正在檢查專案檔案…"
+
+msgid "Removed"
+msgstr "已刪除"
+
+msgid "Lead vocal tracks"
+msgstr "獨立主唱音軌"
+
+msgid "Backing vocal tracks"
+msgstr "獨立和聲音軌"
+
+msgid "Selected files"
+msgstr "選取檔案數"
+
+msgid "Cleanup complete. Original songs, accompaniment and recordings are unchanged."
+msgstr "清理完成。原曲、伴奏和個人錄音均已保留。"
+
+msgid "Permanently delete these tracks from all listed projects? This cannot be undone."
+msgstr "永久刪除清單中所有專案的這些音軌？此操作無法復原。"
+
+msgid "Select separate vocal tracks to remove across the entire library. This keeps the backing mix and your recordings."
+msgstr "選擇要從整個曲庫清理的獨立音軌。伴奏和個人錄音將會保留。"
+
+msgid "Skipped or failed"
+msgstr "略過或失敗"
+
+msgid "Delete permanently"
+msgstr "永久刪除"
+
+msgid "Clean up…"
+msgstr "清理…"
+
 msgid "K3 — Karaoke stage"
 msgstr "K3 — 卡拉 OK 排練室"
 

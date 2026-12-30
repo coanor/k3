@@ -64,12 +64,12 @@ class SeparationServiceTests(unittest.TestCase):
                     self.assertEqual("fast", provenance["profile"])
                     self.assertEqual(128, provenance["runtime_options"]["segment_size"])
                     self.assertFalse(provenance["runtime_options"]["autocast"])
-                    self.assertEqual(b"backing vocals", Path(result["backing_vocals"]).read_bytes())
+                    self.assertIn("backing_vocals_model", provenance)
                 elif name == "explicit":
                     self.assertEqual("mel-band-roformer-kim-vocal-2", provenance["checkpoint_id"])
                     self.assertEqual(64, provenance["runtime_options"]["segment_size"])
                     self.assertTrue(provenance["runtime_options"]["autocast"])
-                    self.assertIn("backing_vocals", result)
+                    self.assertIn("backing_vocals_model", provenance)
                 else:
                     self.assertEqual(128, provenance["runtime_options"]["segment_size"])
                     self.assertNotIn("backing_vocals", result)
@@ -128,10 +128,9 @@ class SeparationServiceTests(unittest.TestCase):
                 }
             )
 
-            self.assertEqual(b"lead vocals", Path(result["vocals"]).read_bytes())
-            self.assertEqual(
-                b"backing vocals", Path(result["backing_vocals"]).read_bytes()
-            )
+            self.assertNotIn("vocals", result)
+            self.assertNotIn("backing_vocals", result)
+            self.assertEqual([Path(result["accompaniment"])], list((root / "stems").iterdir()))
             self.assertEqual(
                 b"accompaniment + backing vocals",
                 Path(result["accompaniment"]).read_bytes(),
@@ -154,14 +153,13 @@ class SeparationServiceTests(unittest.TestCase):
                         "profile": "quality",
                         "model_id": "mel-band-roformer-kim-vocal-2",
                         "preserve_backing_vocals": True,
+                        "save_vocal_track": True,
                     },
                 }
             )
 
             self.assertEqual(b"lead vocals", Path(result["vocals"]).read_bytes())
-            self.assertEqual(
-                b"backing vocals", Path(result["backing_vocals"]).read_bytes()
-            )
+            self.assertNotIn("backing_vocals", result)
             self.assertEqual(
                 b"accompaniment + backing vocals",
                 Path(result["accompaniment"]).read_bytes(),
@@ -188,6 +186,7 @@ class SeparationServiceTests(unittest.TestCase):
                         "output_dir": str(stems),
                         "profile": "quality",
                         "preserve_backing_vocals": False,
+                        "save_vocal_track": True,
                     },
                 }
             )

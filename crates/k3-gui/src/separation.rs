@@ -125,6 +125,7 @@ impl Profile {
 
 pub(crate) struct SeparationRequest {
     pub(crate) device: GuiSeparationDevice,
+    pub(crate) save_vocal_track: bool,
     /// Audio file for imports, or the exact project folder when `project_id` is set.
     pub(crate) source: PathBuf,
     pub(crate) project_id: Option<Uuid>,
@@ -279,6 +280,10 @@ pub(crate) fn run(
         .arg("-d")
         .arg(&request.projects_root)
         .env("K3_PROFILE", request.profile.as_str())
+        .env(
+            "K3_SAVE_VOCAL_TRACK",
+            if request.save_vocal_track { "1" } else { "0" },
+        )
         .env("K3_DEVICE", request.device.as_str())
         .env(
             "K3_NO_OVERWRITE",
@@ -441,6 +446,7 @@ mod tests {
         fs::remove_file(source).unwrap();
         let mut request = SeparationRequest {
             device: GuiSeparationDevice::Auto,
+            save_vocal_track: false,
             source: folder.clone(),
             project_id: Some(project.id()),
             projects_root: projects.clone(),
@@ -503,6 +509,7 @@ mod tests {
         let request = SeparationRequest {
             project_id: None,
             device: GuiSeparationDevice::Auto,
+            save_vocal_track: false,
             source,
             projects_root: projects,
             profile: Profile::Balanced,
@@ -533,6 +540,7 @@ mod tests {
         let request = SeparationRequest {
             project_id: None,
             device: GuiSeparationDevice::Auto,
+            save_vocal_track: false,
             source: source.clone(),
             projects_root: projects.clone(),
             profile: Profile::Quality,
@@ -613,6 +621,7 @@ PY
         let request = SeparationRequest {
             project_id: None,
             device: GuiSeparationDevice::Auto,
+            save_vocal_track: false,
             source,
             projects_root: projects.clone(),
             profile: Profile::Quality,
@@ -650,6 +659,7 @@ PY
         let request = SeparationRequest {
             project_id: None,
             device: GuiSeparationDevice::Auto,
+            save_vocal_track: false,
             source,
             projects_root: sandbox.path().into(),
             profile: Profile::Quality,

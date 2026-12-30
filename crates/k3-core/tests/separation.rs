@@ -19,7 +19,7 @@ impl StemSeparator for SuccessfulSeparator {
         assert!(input.ends_with("source/song.wav"));
         assert_eq!(profile, SeparationProfile::Quality);
         Ok(SeparationManifest {
-            vocals: ProjectPath::new("stems/vocals.wav").unwrap(),
+            vocals: Some(ProjectPath::new("stems/vocals.wav").unwrap()),
             accompaniment: ProjectPath::new("stems/accompaniment.wav").unwrap(),
             backing_vocals: None,
             provenance: ModelProvenance {
@@ -45,7 +45,7 @@ impl StemSeparator for VersionedSeparator {
         profile: SeparationProfile,
     ) -> Result<SeparationManifest, SeparationFailure> {
         Ok(SeparationManifest {
-            vocals: ProjectPath::new("stems/vocals-new.wav").unwrap(),
+            vocals: Some(ProjectPath::new("stems/vocals-new.wav").unwrap()),
             accompaniment: ProjectPath::new("stems/accompaniment-new.wav").unwrap(),
             backing_vocals: None,
             provenance: ModelProvenance {
@@ -79,7 +79,7 @@ impl StemSeparator for InvalidManifestSeparator {
         profile: SeparationProfile,
     ) -> Result<SeparationManifest, SeparationFailure> {
         Ok(SeparationManifest {
-            vocals: ProjectPath::new("stems/vocals.wav").unwrap(),
+            vocals: Some(ProjectPath::new("stems/vocals.wav").unwrap()),
             accompaniment: ProjectPath::new("exports/not-a-stem.wav").unwrap(),
             backing_vocals: None,
             provenance: ModelProvenance {
@@ -158,7 +158,7 @@ fn preparation_rejects_incomplete_model_provenance() {
             profile: SeparationProfile,
         ) -> Result<SeparationManifest, SeparationFailure> {
             Ok(SeparationManifest {
-                vocals: ProjectPath::new("stems/vocals.wav").unwrap(),
+                vocals: Some(ProjectPath::new("stems/vocals.wav").unwrap()),
                 accompaniment: ProjectPath::new("stems/accompaniment.wav").unwrap(),
                 backing_vocals: None,
                 provenance: ModelProvenance {
@@ -274,10 +274,18 @@ fn concurrent_project_change_cannot_pair_old_manifest_with_replaced_stems() {
     let SeparationState::Ready(manifest) = reopened.separation() else {
         panic!("expected previous ready separation")
     };
-    assert_eq!(manifest.vocals.as_str(), "stems/vocals.wav");
+    assert_eq!(
+        manifest.vocals.as_ref().unwrap().as_str(),
+        "stems/vocals.wav"
+    );
     assert_eq!(reopened.key_shift_semitones(), 2);
     assert_eq!(
-        fs::read(reopened.root().join(manifest.vocals.as_str())).unwrap(),
+        fs::read(
+            reopened
+                .root()
+                .join(manifest.vocals.as_ref().unwrap().as_str())
+        )
+        .unwrap(),
         b"old vocals"
     );
 }

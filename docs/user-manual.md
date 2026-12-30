@@ -208,6 +208,17 @@ Click Play and select a track:
 | **Vocals** | The separated lead vocal |
 | **Take** | Your selected saved recording mixed with accompaniment |
 
+**Settings → Save vocal track** is off by default. Turn it on before separation to keep
+the lead vocal. If a song has no vocal track, separate it again. The switch leaves existing
+files and microphone recordings intact. K3 mixes backing vocals into the accompaniment
+by default and discards the separate backing-vocal file.
+
+Use **Settings → Storage management** to review and permanently remove old vocal tracks.
+Check the file count and size before you confirm. Cleanup bypasses the trash.
+Older K3 versions require standalone tracks. Upgrade all devices before cleanup.
+Press `1` for Original, `2` for Backing, and `4` for Take. Press `3` for Vocals when
+visible or Take when hidden.
+
 Use the progress bar to seek, the volume slider to adjust sound, and the key controls to
 raise or lower the song's pitch.
 

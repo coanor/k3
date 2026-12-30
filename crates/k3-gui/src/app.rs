@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 mod netease_gui;
 mod project_actions;
+mod storage;
 mod updates_gui;
 
 slint::include_modules!();
@@ -316,6 +317,7 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
             .unwrap_or_default(),
     );
     ui.set_separation_profile(settings.separation_profile.index());
+    ui.set_save_vocal_track(settings.save_vocal_track);
     ui.set_quality_model_index(settings.separation_quality_model.index());
     ui.set_separation_device_index(settings.separation_device.index());
     if let Ok(path) = GuiSettings::path() {
@@ -428,6 +430,7 @@ fn install_preference_callbacks(
         i18n::message(source.as_str(), language).into()
     });
     install_recording_preferences(ui, data, settings_writer);
+    storage::install(ui, data, settings_writer);
     updates_gui::install(ui);
     {
         let data = Arc::clone(data);
@@ -1093,6 +1096,7 @@ fn separation_request(
     let profile = Profile::from_index(profile_index);
     let quality_model = GuiQualityModel::from_index(model_index).unwrap_or_default();
     SeparationRequest {
+        save_vocal_track: ui.get_save_vocal_track(),
         device: GuiSeparationDevice::from_index(ui.get_separation_device_index())
             .unwrap_or_default(),
         source: PathBuf::from(source),

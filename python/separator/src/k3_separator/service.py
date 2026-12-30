@@ -97,14 +97,12 @@ class SeparationService:
         )
         output_dir.mkdir(parents=True, exist_ok=True)
         version = uuid.uuid4().hex
-        destinations = {
-            "vocals": output_dir / f"vocals-{version}.wav",
-            "accompaniment": output_dir / f"accompaniment-{version}.wav",
-        }
-        if preserve_backing_vocals:
-            destinations["backing_vocals"] = (
-                output_dir / f"backing-vocals-{version}.wav"
-            )
+        save_vocal_track = params.get("save_vocal_track", False)
+        if not isinstance(save_vocal_track, bool):
+            raise WorkerError("invalid_request", "save_vocal_track must be a boolean")
+        destinations = {"accompaniment": output_dir / f"accompaniment-{version}.wav"}
+        if save_vocal_track:
+            destinations["vocals"] = output_dir / f"vocals-{version}.wav"
         existing_patterns = ["vocals*.wav", "accompaniment*.wav"]
         if preserve_backing_vocals:
             existing_patterns.append("backing-vocals*.wav")
@@ -133,12 +131,7 @@ class SeparationService:
                 "vocals": result.vocals,
                 "accompaniment": result.accompaniment,
             }
-            if preserve_backing_vocals:
-                if result.backing_vocals is None:
-                    raise WorkerError(
-                        "separation_failed", "runtime did not produce backing vocals"
-                    )
-                sources["backing_vocals"] = result.backing_vocals
+            # Only the final mix and requested lead track leave scratch storage.
             self._progress.stage("saving_project")
             for name, destination in destinations.items():
                 source = sources[name]
@@ -176,14 +169,8 @@ class SeparationService:
                     **options,
                 },
             }
-        response = {
-            "vocals": str(destinations["vocals"]),
-            "accompaniment": str(destinations["accompaniment"]),
-            "provenance": provenance,
-        }
-        if preserve_backing_vocals:
-            response["backing_vocals"] = str(destinations["backing_vocals"])
-        return response
+        return {**{name: str(path) for name, path in destinations.items()},
+                "provenance": provenance}
 
 
 def _required_path(params: dict[str, Any], name: str) -> Path:

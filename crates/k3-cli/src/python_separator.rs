@@ -116,6 +116,7 @@ impl PythonStemSeparator {
                 model_id: self.config.model_id.as_deref(),
                 overwrite: self.config.overwrite,
                 preserve_backing_vocals: self.config.preserve_backing_vocals,
+                save_vocal_track: std::env::var_os("K3_SAVE_VOCAL_TRACK").is_some_and(|v| v == "1"),
                 options: WorkerOptions {
                     autocast: self.config.autocast,
                     segment_size: self.config.segment_size,
@@ -199,51 +200,34 @@ impl PythonStemSeparator {
         if result.provenance.profile != requested_profile {
             return Err("worker returned a different separation profile".into());
         }
-        let vocals = validated_project_path(
-            &result.vocals,
-            &self.config.project_root.join("stems"),
-            "vocals",
-        )?;
-        let accompaniment = validated_project_path(
-            &result.accompaniment,
-            &self.config.project_root.join("stems"),
-            "accompaniment",
-        )?;
-        let backing_vocals = match (
+        let stems = self.config.project_root.join("stems");
+        let vocals = result
+            .vocals
+            .as_deref()
+            .map(|path| validated_project_path(path, &stems, "vocals"))
+            .transpose()?;
+        let accompaniment = validated_project_path(&result.accompaniment, &stems, "accompaniment")?;
+        // Legacy workers can still return the standalone backing track.
+        let backing_vocals = result
+            .backing_vocals
+            .as_deref()
+            .map(|path| validated_project_path(path, &stems, "backing vocals"))
+            .transpose()?;
+        let backing_vocals_model = match (
             self.config.preserve_backing_vocals,
-            result.backing_vocals,
             result.provenance.backing_vocals_model,
         ) {
-            (true, Some(path), Some(model)) => {
-                let project_path = validated_project_path(
-                    &path,
-                    &self.config.project_root.join("stems"),
-                    "backing vocals",
-                )?;
-                Some((
-                    project_path,
-                    Box::new(BackingVocalModelProvenance {
-                        provider: model.provider,
-                        architecture: model.architecture,
-                        checkpoint_id: model.checkpoint_id,
-                        checkpoint_sha256: CheckpointSha256::new(model.checkpoint_sha256)
-                            .map_err(|error| error.to_string())?,
-                    }),
-                ))
-            }
-            (true, _, _) => {
-                return Err(
-                    "worker omitted backing-vocal output or model provenance for preserve mode"
-                        .into(),
-                );
-            }
-            (false, None, None) => None,
-            (false, _, _) => {
-                return Err("worker returned unexpected backing-vocal data".into());
-            }
+            (true, Some(model)) => Some(Box::new(BackingVocalModelProvenance {
+                provider: model.provider,
+                architecture: model.architecture,
+                checkpoint_id: model.checkpoint_id,
+                checkpoint_sha256: CheckpointSha256::new(model.checkpoint_sha256)
+                    .map_err(|error| error.to_string())?,
+            })),
+            (true, None) => return Err("worker omitted backing-vocal model provenance".into()),
+            (false, None) if backing_vocals.is_none() => None,
+            (false, _) => return Err("worker returned unexpected backing-vocal data".into()),
         };
-        let (backing_vocals, backing_vocals_model) =
-            backing_vocals.map_or((None, None), |(path, model)| (Some(path), Some(model)));
         Ok(SeparationManifest {
             vocals,
             accompaniment,
@@ -288,8 +272,8 @@ pub fn separation_output_paths(project: &Project) -> Vec<PathBuf> {
     let SeparationState::Ready(manifest) = project.separation() else {
         return Vec::new();
     };
-    [&manifest.vocals, &manifest.accompaniment]
-        .into_iter()
+    std::iter::once(&manifest.accompaniment)
+        .chain(manifest.vocals.iter())
         .chain(manifest.backing_vocals.iter())
         .map(|path| path.resolve(project.root()))
         .collect()
@@ -641,6 +625,7 @@ struct WorkerParameters<'a> {
     model_id: Option<&'a str>,
     overwrite: bool,
     preserve_backing_vocals: bool,
+    save_vocal_track: bool,
     options: WorkerOptions,
 }
 
@@ -660,7 +645,7 @@ struct WorkerResponse {
 
 #[derive(Debug, Deserialize)]
 struct WorkerResult {
-    vocals: PathBuf,
+    vocals: Option<PathBuf>,
     accompaniment: PathBuf,
     backing_vocals: Option<PathBuf>,
     provenance: WorkerProvenance,
