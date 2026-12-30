@@ -260,6 +260,22 @@ class Transfers(unittest.TestCase):
         self.assertEqual(take["effect_preset"], "clean")
         self.assertTrue((self.local / take["dry_audio"]).exists())
 
+    def test_keep_original_filename_and_reject_remote_paths(self):
+        song = "source/蔡琴-愛斷情傷.mp3"
+        (self.local / self.doc["source"]).rename(self.local / song)
+        self.doc["source"] = song
+        self.save()
+        self.a.upload(self.pid, self.local)
+        self.b.download(self.pid, self.other)
+        self.assertEqual((self.other / song).read_bytes(), b"source/song.mp3")
+        (key,) = [k for k in self.store.objects if "/revisions/" in k]
+        doc = json.loads(self.store.objects[key])
+        doc["items"]["source"]["filename"] = "../../outside.mp3"
+        self.store.objects[key] = json.dumps(doc).encode()
+        with self.assertRaises(Invalid):
+            self.b.download(self.pid, self.other)
+        self.assertFalse((self.root / "outside.mp3").exists())
+
     def test_skip_and_restore_take(self):
         self.a.upload(self.pid, self.local, ["t1"])
         self.b.download(self.pid, self.other, selected=[])

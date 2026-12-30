@@ -130,6 +130,8 @@ def snapshot(pid, root, selected=None, check=lambda: None):
             require(IDENTIFIER.fullmatch(take["id"]) and path.stem == take["id"] + "-dry")
         item = describe(path, kind, check)
         key = kind
+        if kind in ("source", "lyrics"):
+            item["filename"] = path.name.removeprefix(f"k3-{item['sha'][:12]}-")
         if kind == "take":
             tid = take["id"].removesuffix("-" + item["sha"][:12])
             key = f"take:{tid}:{item['sha']}"
@@ -179,6 +181,13 @@ def validate(items):
             require(set(item["render"]) <= set(RENDER))
         else:
             require(key == kind)
+        if kind in ("source", "lyrics"):
+            name = item["filename"]
+            require(isinstance(name, str) and 0 < len(name.encode()) <= 255)
+            require(not re.search(r'[<>:"/\\|?*\x00-\x1f]', name))
+            require(name.lower().endswith("." + item["ext"]))
+            require(not re.match(r"(?i)^(?:con|prn|aux|nul|com\d|lpt\d)\.", name))
+            require(not name.lower().startswith(("vocals-", "backing-vocals-")))
         if kind == "accompaniment":
             require(HASH.fullmatch(item["model"]["checkpoint_sha256"]))
     require(size <= MAX_PROJECT)

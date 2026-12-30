@@ -66,7 +66,10 @@ def restore(pid, root, previous, local, paths, merged, fetch, verify, check):
                 name = f"takes/{tid}-dry.{item['ext']}"
                 takes[tid] = dict(id=tid, dry_audio=name, **item["render"])
             else:
-                name = key + "/" + suffix
+                name = key + "/" + item["filename"]
+                if previous and safe_file(root, name).exists():
+                    # Keep existing files in place until the new manifest commits.
+                    name = f"{key}/k3-{item['sha'][:12]}-{item['filename']}"
                 doc[key] = name
             if key not in paths or paths[key] != root / name or local[key]["sha"] != item["sha"]:
                 jobs[key] = (stage / name, item)
