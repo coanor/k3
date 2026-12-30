@@ -404,6 +404,10 @@ fn finish_delete(
         show_error(ui, format!("Cannot move project to trash: {error}"));
         return;
     }
+    if ui.get_cloud_also() && ui.get_cloud_writable() {
+        ui.invoke_cloud_command("delete-project".into(), row.id.to_string().into());
+    }
+    ui.invoke_cloud_command("scan".into(), SharedString::default());
     if unloaded.is_some() {
         let empty = PlaybackSnapshot {
             volume: ui.get_volume(),

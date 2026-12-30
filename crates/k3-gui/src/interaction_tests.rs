@@ -314,6 +314,7 @@ fn custom_buttons_activate_on_first_click() {
         title: SharedString::from("Project one"),
         path: SharedString::from("/tmp/project-1"),
         status: ProjectState::Ready,
+        cloud_state: SharedString::default(),
         selected: false,
     }])));
 
@@ -804,6 +805,7 @@ fn window_and_thousand_project_first_frame_stay_within_budget() {
                 title: format!("Project {index:04}").into(),
                 path: format!("/tmp/project-{index:04}").into(),
                 status: ProjectState::Ready,
+                cloud_state: SharedString::default(),
                 selected: index == 0,
             })
             .collect::<Vec<_>>(),

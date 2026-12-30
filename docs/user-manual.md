@@ -232,6 +232,40 @@ A YRC line fills in as you sing, following the timing of
 each character or word. LRC keeps the whole line highlighted. Both formats keep
 the three-second countdown. Saving a YRC version keeps the original LRC file.
 
+### Cloud storage
+
+Open **Settings → Cloud storage**. Enter a profile name, provider, HTTPS endpoint,
+region, bucket and prefix (default `k3/`). Supply an access key ID and secret.
+Choose **Read only** to prevent writes. S3 endpoints can use path-style addressing.
+**Save profile** stores the configuration. **Test and activate** checks permissions
+and connects. A writable bucket must support conditional writes. K3 writes and
+removes a small test object in the prefix.
+
+K3 uses the system keychain when available. If you choose session storage or the
+keychain is unavailable, enter the keys again after restarting K3. K3 inherits
+bucket encryption. Anyone with read access can retrieve your uploaded recordings.
+Use a private prefix and grant only the required list, read, write and delete permissions.
+
+- Right-click a local project and open **Project details → Upload**. Choose any
+  dry recordings to include. Previously uploaded recordings stay in the cloud.
+  K3 excludes separate vocal stems, mixes and exports.
+- Click a cloud-only project to download and open it. Right-click and choose
+  **Download selected files…** to omit recordings. For a local project, use
+  **Project details → Download**. K3 rebuilds mixes locally from the dry recording
+  and current accompaniment. Replacing the accompaniment can change the sound.
+- Open **Transfers** above search to select multiple projects, pause, retry or cancel
+  the current task. Batch uploads exclude recordings. Batch downloads include them.
+  Closing the panel leaves the queue running. Refresh the library for updated status.
+- Resolve conflicts per item. Picking the destination copy skips that change.
+  Cancelling the conflict dialog leaves both versions intact. Transfers are manual.
+- Deleting a local copy leaves the cloud copy unless you select **Also delete from
+  cloud**. Cloud deletion leaves a marker that prevents stale uploads. A bucket
+  with versioning may retain old data under its own retention policy.
+
+For a source build, install the dependencies from `python/separator/requirements-runtime.txt`
+in the worker environment and set `K3_CLOUD_PYTHON` to its Python executable.
+The GUI uses the packaged runtime automatically when present.
+
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.

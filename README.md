@@ -7,6 +7,9 @@ CLI/TUI. It saves song projects, imports LRC lyrics, runs a local stem-separatio
 plays Original, Accompaniment, and optional Vocals tracks. The desktop GUI also records the default
 microphone, provides live monitoring, and searches for synchronized lyrics.
 
+The desktop GUI can transfer projects manually to your own S3-compatible bucket or
+Alibaba Cloud OSS. Cloud storage is off by default. See [Cloud storage](docs/user-manual.md#cloud-storage).
+
 <a href="https://slint.dev/"><img src="docs/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" width="120"></a>
 
 <a id="快速安装"></a>
