@@ -12,7 +12,7 @@ use k3_core::{
 };
 use rodio::{ChannelCount, Decoder, SampleRate, Source, source::UniformSourceIterator};
 
-use crate::effects::VocalEffect;
+use crate::{RecordingSaveStage, effects::VocalEffect};
 
 const LEGACY_VOICE_GAIN: f32 = 4.0;
 const BACKING_GAIN: f32 = 0.65;
@@ -36,7 +36,22 @@ pub fn render_and_save_take(
     take_id: &str,
     preset: VocalEffectPreset,
 ) -> Result<RenderedTake, Box<dyn Error>> {
-    prepare_take_render(project, take_id, preset)?.commit(project, take_id, preset)
+    render_and_save_take_with_progress(project, take_id, preset, &mut |_| {})
+}
+
+/// Rebuild a take, reporting progress through the final project commit.
+///
+/// # Errors
+/// Returns an error if rendering or committing the new mix fails.
+pub fn render_and_save_take_with_progress(
+    project: &mut Project,
+    take_id: &str,
+    preset: VocalEffectPreset,
+    progress: &mut dyn FnMut(RecordingSaveStage),
+) -> Result<RenderedTake, Box<dyn Error>> {
+    let rendered = prepare_take_render(project, take_id, preset, progress)?;
+    progress(RecordingSaveStage::SavingProject);
+    rendered.commit(project, take_id, preset)
 }
 
 /// 播放前根据当前工程的效果、调号和文件状态检查混音，必要时重新渲染并保存。
@@ -48,6 +63,19 @@ pub fn ensure_take_render(
     project: &mut Project,
     take_id: &str,
     preset: VocalEffectPreset,
+) -> Result<Option<RenderedTake>, Box<dyn Error>> {
+    ensure_take_render_with_progress(project, take_id, preset, &mut |_| {})
+}
+
+/// Report progress only when the cached mix needs rebuilding.
+///
+/// # Errors
+/// Returns an error for a missing take or a failed render or commit.
+pub fn ensure_take_render_with_progress(
+    project: &mut Project,
+    take_id: &str,
+    preset: VocalEffectPreset,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<Option<RenderedTake>, Box<dyn Error>> {
     let take = project
         .take(take_id)
@@ -61,7 +89,7 @@ pub fn ensure_take_render(
     {
         return Ok(None);
     }
-    render_and_save_take(project, take_id, preset).map(Some)
+    render_and_save_take_with_progress(project, take_id, preset, progress).map(Some)
 }
 
 struct PreparedTakeRender {
@@ -103,6 +131,7 @@ fn prepare_take_render(
     project: &Project,
     take_id: &str,
     preset: VocalEffectPreset,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<PreparedTakeRender, Box<dyn Error>> {
     let take = project
         .take(take_id)
@@ -143,11 +172,12 @@ fn prepare_take_render(
             keep_backing_outro: take.keep_backing_outro(),
             timing: None,
         },
-        &mut |_| {},
+        progress,
     )?;
     if extension == "wav" {
         staged.persist_noclobber(&rendered.path)?;
     } else {
+        progress(RecordingSaveStage::CompressingMix);
         crate::take_audio::encode(&staged, &rendered.path)?;
     }
     Ok(rendered)
@@ -291,8 +321,9 @@ pub(crate) fn render_mix(
     project_ms: i32,
     key_shift_semitones: i8,
     options: MixOptions<'_>,
-    vocal_progress: &mut dyn FnMut(u8),
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<(), Box<dyn Error>> {
+    progress(RecordingSaveStage::PreparingMix);
     let (dry_samples, dry_channels, sample_rate) = read_dry(dry_path)?;
     let rate = sample_rate.get();
     let frames = dry_samples.len() / dry_channels;
@@ -350,7 +381,7 @@ pub(crate) fn render_mix(
         if frame == next_progress {
             let total = output_frames as u128;
             let percent = frame as u128 * 100 / total;
-            vocal_progress(u8::try_from(percent)?);
+            progress(RecordingSaveStage::MixingVocals(u8::try_from(percent)?));
             next_progress = usize::try_from(((percent + 1) * total).div_ceil(100))?;
         }
         let backing_left = backing.next();
@@ -370,7 +401,7 @@ pub(crate) fn render_mix(
             writer.write_sample(sample)?;
         }
     }
-    vocal_progress(100);
+    progress(RecordingSaveStage::FinishingMix);
     for sample in backing {
         let sample = sample * BACKING_GAIN;
         peak = peak.max(sample.abs());
@@ -426,7 +457,11 @@ fn dry_sample(samples: &[f32], channels: usize, frames: usize, frame: i64, chann
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_take_render, prepare_take_render, render_and_save_take, render_take_mix};
+    use super::{
+        ensure_take_render, ensure_take_render_with_progress, prepare_take_render,
+        render_and_save_take, render_take_mix,
+    };
+    use crate::RecordingSaveStage::{FinishingMix, MixingVocals, PreparingMix, SavingProject};
     use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
     use std::fs;
 
@@ -921,7 +956,8 @@ mod tests {
         assert!(ktv.cleanup_warning.is_none());
 
         // 渲染期间另一前端提交，不能覆盖旧文件或留下未提交的新文件。
-        let failed = prepare_take_render(project, "take-1", VocalEffectPreset::Church).unwrap();
+        let failed =
+            prepare_take_render(project, "take-1", VocalEffectPreset::Church, &mut |_| {}).unwrap();
         let failed_path = failed.path.clone();
         let mut concurrent = repository.open(&root).unwrap();
         concurrent.set_latency_compensation_ms(50);
@@ -947,7 +983,8 @@ mod tests {
 
         // 真实写入错误也必须保留原混音和内存状态。
         fs::create_dir(root.join("project.json.tmp")).unwrap();
-        let failed = prepare_take_render(project, "take-1", VocalEffectPreset::Church).unwrap();
+        let failed =
+            prepare_take_render(project, "take-1", VocalEffectPreset::Church, &mut |_| {}).unwrap();
         let failed_path = failed.path.clone();
         assert!(
             failed
@@ -975,9 +1012,14 @@ mod tests {
         assert_eq!(fs::read_dir(root.join("takes")).unwrap().count(), 2);
 
         assert!(
-            ensure_take_render(project, "take-1", VocalEffectPreset::Theater)
-                .unwrap()
-                .is_none()
+            ensure_take_render_with_progress(
+                project,
+                "take-1",
+                VocalEffectPreset::Theater,
+                &mut |_| panic!("cached mix reported progress")
+            )
+            .unwrap()
+            .is_none()
         );
         project.set_key_shift_semitones(-12).unwrap();
         let shifted = ensure_take_render(project, "take-1", VocalEffectPreset::Theater)
@@ -995,11 +1037,20 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+        let mut stages = Vec::new();
         assert!(
-            ensure_take_render(project, "take-1", VocalEffectPreset::Clean)
-                .unwrap()
-                .is_some()
+            ensure_take_render_with_progress(
+                project,
+                "take-1",
+                VocalEffectPreset::Clean,
+                &mut |stage| stages.push(stage)
+            )
+            .unwrap()
+            .is_some()
         );
+        assert_eq!(stages.first(), Some(&PreparingMix));
+        assert!(stages.contains(&MixingVocals(50)));
+        assert!(stages.ends_with(&[FinishingMix, SavingProject]));
         assert_eq!(fs::read_dir(root.join("takes")).unwrap().count(), 2);
     }
 

@@ -39,7 +39,10 @@ pub use lyrics_download::{
     default_project_lyrics_query, find_lyrics_again, find_missing_lyrics, find_project_lyrics,
     save_lyrics_choice, save_project_lyrics,
 };
-pub use mix::{ensure_take_render, render_and_save_take, render_recorded_take, render_take_mix};
+pub use mix::{
+    ensure_take_render, ensure_take_render_with_progress, render_and_save_take,
+    render_and_save_take_with_progress, render_recorded_take, render_take_mix,
+};
 pub use playback::{
     AudioCommand, AudioSnapshot, PlaybackBackend, PlaybackCommand, PlaybackEngine, PlaybackService,
     PlaybackServiceError, PlaybackSnapshot, PlaybackStatus,

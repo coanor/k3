@@ -313,7 +313,8 @@ optional correlation report on standard error when a new recording is mixed. It 
 not change the saved timing.
 
 Change **Effect** to rebuild the selected recording's mix; the original microphone recording
-is preserved. Wait for processing to finish before switching takes or recording again.
+is preserved. The progress bar shows the vocal mix percentage, followed by finishing,
+compression when needed, saving and loading. K3 skips the progress window for a cached mix.
 
 ## 6. Share or delete a recording
 

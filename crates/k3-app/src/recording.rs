@@ -47,7 +47,7 @@ pub struct GuiRecordingStarted {
     pub device: String,
 }
 
-/// Current work while saving a new take. Only the vocal pass has a known length.
+/// Current work while saving or remixing a take. Only the vocal pass has a known length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordingSaveStage {
     Aligning,
@@ -510,7 +510,6 @@ fn save_mix(
     };
     let root = project.root();
     let staged = tempfile::NamedTempFile::new_in(root.join("takes"))?.into_temp_path();
-    progress(RecordingSaveStage::PreparingMix);
     render_mix(
         &manifest.accompaniment.resolve(root),
         &take.dry_audio().resolve(root),
@@ -518,13 +517,7 @@ fn save_mix(
         project.latency_compensation_ms(),
         project.key_shift_semitones(),
         MixOptions::recorded(take, timing),
-        &mut |percent| {
-            progress(if percent == 100 {
-                RecordingSaveStage::FinishingMix
-            } else {
-                RecordingSaveStage::MixingVocals(percent)
-            });
-        },
+        progress,
     )?;
     if format != RecordingFormat::Original {
         progress(RecordingSaveStage::CompressingMix);

@@ -25,8 +25,8 @@ use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
     PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectOrder,
     ProjectRevision, ProjectSummary, RecordingFormat, RecordingSaveStage, RodioBackend, TrackKind,
-    default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_countdown,
-    save_project_lyrics,
+    default_project_lyrics_query, ensure_take_render_with_progress, find_project_lyrics,
+    lyric_countdown, save_project_lyrics,
 };
 use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -2460,7 +2460,11 @@ fn show_save_stage(ui: &K3Window, stage: RecordingSaveStage) {
         RecordingSaveStage::CompressingMix => ("Compressing mix…", -1),
         RecordingSaveStage::SavingProject => ("Saving project…", -1),
     };
-    ui.set_recording_message(message.into());
+    if ui.get_take_busy() {
+        ui.set_take_effect_message(message.into());
+    } else {
+        ui.set_recording_message(message.into());
+    }
     ui.set_recording_mix_percent(percent);
 }
 
@@ -2891,6 +2895,14 @@ fn open_project(
             &project.path,
             preferred_take,
             take_playback,
+            &mut |stage| {
+                let data = Arc::clone(&data);
+                let _ = ui.upgrade_in_event_loop(move |window| {
+                    if window.get_take_busy() && is_current_open(&data, generation) {
+                        show_save_stage(&window, stage);
+                    }
+                });
+            },
         );
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
@@ -2902,6 +2914,10 @@ fn open_project(
             if take_playback.is_some() {
                 if let Ok(mut state) = data.lock() {
                     state.take_operation_running = false;
+                }
+                if !ui.get_take_effect_message().is_empty() {
+                    ui.set_opening_saved_take(loaded.is_ok());
+                    ui.set_take_effect_message(SharedString::default());
                 }
                 ui.set_take_busy(false);
             }
@@ -2970,6 +2986,7 @@ fn render_selected_take(
     project: &mut k3_core::Project,
     take_id: &str,
     action: TakePlayback,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<(), String> {
     let staged = match action {
         TakePlayback::ApplyVocalLevel(percent) => {
@@ -2992,7 +3009,7 @@ fn render_selected_take(
             .take(take_id)
             .ok_or("The selected take is no longer available")?
             .effect_preset();
-        k3_app::render_and_save_take(project, take_id, effect).map(Some)
+        k3_app::render_and_save_take_with_progress(project, take_id, effect, progress).map(Some)
     } else {
         let effect = data
             .lock()
@@ -3000,7 +3017,7 @@ fn render_selected_take(
             .settings
             .recording
             .default_effect;
-        ensure_take_render(project, take_id, effect)
+        ensure_take_render_with_progress(project, take_id, effect, progress)
     }
     .map_err(|error| error.to_string())?;
     if let Some(warning) = rendered.and_then(|rendered| rendered.cleanup_warning)
@@ -3024,6 +3041,7 @@ fn load_project_for_playback(
     root: &Path,
     preferred_take: Option<String>,
     take_playback: Option<TakePlayback>,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<PreparedPlayback, String> {
     // Capture transport before releasing the old audio for take rendering.
     let resume = if take_playback == Some(TakePlayback::SavedPaused) {
@@ -3079,7 +3097,7 @@ fn load_project_for_playback(
     if let Some(action) = take_playback
         && let Some(take_id) = selected.as_deref()
     {
-        render_selected_take(data, &mut project, take_id, action)?;
+        render_selected_take(data, &mut project, take_id, action, progress)?;
     }
     let loaded = match selected.as_deref() {
         Some(take_id) => LoadedProject::from_project_with_lyrics_for_take(&project, take_id)
@@ -3280,7 +3298,7 @@ fn apply_published_snapshot(
         }
         // The paused backing still publishes snapshots while the new take loads
         // for the same project. Only the new generation can finish this load.
-        if ui.get_opening_saved_take()
+        if (ui.get_opening_saved_take() || data.take_operation_running)
             && ui.get_loading()
             && snapshot.project_generation == data.presented_project_generation
         {

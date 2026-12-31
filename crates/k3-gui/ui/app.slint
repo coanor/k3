@@ -283,7 +283,8 @@ export component K3Window inherits Window {
     in property <string> recording-message;
     in property <int> recording-mix-percent: -1;
     in-out property <bool> opening-saved-take;
-    property <bool> processing-recording: root.recording-state == RecordingState.stopping || (root.loading && root.opening-saved-take);
+    property <bool> remixing: root.take-busy && root.take-effect-message != "";
+    property <bool> processing-recording: root.recording-state == RecordingState.stopping || root.remixing || (root.loading && root.opening-saved-take);
     changed loading => {
         if (!root.loading) { root.opening-saved-take = false; }
     }
@@ -1905,14 +1906,7 @@ export component K3Window inherits Window {
                             }
                         }
                     }
-                    Text {
-                        text: root.localize-message(root.take-effect-message, root.language-index);
-                        color: Tokens.faint;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                    }
+                    Rectangle { horizontal-stretch: 1; }
                 }
             }
         }
@@ -2823,7 +2817,7 @@ export component K3Window inherits Window {
                 HorizontalLayout {
                     spacing: 10px;
                     Text {
-                        text: root.opening-saved-take ? Strings.loading-audio : root.localize-message(root.recording-message, root.language-index);
+                        text: root.opening-saved-take ? Strings.loading-audio : root.localize-message(root.remixing ? root.take-effect-message : root.recording-message, root.language-index);
                         color: Tokens.ink;
                         font-size: 17px;
                         font-weight: 600;
