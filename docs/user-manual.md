@@ -90,6 +90,11 @@ from the K3 directory. This setting lasts for one launch.
 
 ### Upgrade an existing installation
 
+In an online installation with GUI upgrades, open **About** and choose **Prepare upgrade**.
+K3 checks the latest stable release and tells you whether it can keep the installed
+runtime and models. Finish active tasks and close other K3 sessions, then choose
+**Upgrade and restart**. Cancel to discard the prepared update.
+
 Close K3, then paste one command to upgrade an **online installation** to the latest
 stable release, including older versions such as v0.1.1 that have no `update` script.
 

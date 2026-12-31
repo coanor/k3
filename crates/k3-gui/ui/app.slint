@@ -6,6 +6,7 @@ import "../assets/fonts/SourceHanSansCN-Regular.otf";
 export enum BackgroundAction { choose, album, clear }
 export enum ViewMode { setup, rehearsal }
 export enum Overlay { none, about, settings, backgrounds, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-discard-recording, confirm-project-delete, confirm-project-separation, project-details }
+export enum UpgradePhase { idle, preparing, programs, full }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
@@ -353,6 +354,14 @@ export component K3Window inherits Window {
     in property <string> update-status;
     in property <string> release-url;
     in property <bool> update-checking;
+    in property <string> upgrade-version;
+    in property <UpgradePhase> upgrade-phase: UpgradePhase.idle;
+    property <bool> upgrade-ready: root.upgrade-phase == UpgradePhase.programs || root.upgrade-phase == UpgradePhase.full;
+    out property <bool> upgrade-blocked: root.recording-active || root.take-busy || root.loading
+        || root.separation-running || root.show-download-status || root.netease-busy
+        || root.background-busy || root.measuring;
+    callback prepare-upgrade;
+    callback finish-upgrade(bool);
     callback check-updates;
     callback open-release;
 
@@ -2519,7 +2528,7 @@ export component K3Window inherits Window {
 
     if root.overlay == Overlay.about: Rectangle {
         background: Tokens.overlay;
-        TouchArea { clicked => { root.overlay = Overlay.none; } }
+        TouchArea { clicked => { if !root.upgrade-ready { root.overlay = Overlay.none; } } }
         Rectangle {
             width: 430px;
             height: min(about-content.preferred-height, parent.height - 48px);
@@ -2546,7 +2555,7 @@ export component K3Window inherits Window {
                     wrap: word-wrap;
                     horizontal-alignment: center;
                 }
-                HorizontalLayout {
+                if root.upgrade-phase == UpgradePhase.idle: HorizontalLayout {
                     spacing: 8px;
                     ActionButton {
                         label: Strings.check-updates;
@@ -2558,7 +2567,25 @@ export component K3Window inherits Window {
                         clicked => { root.open-release(); }
                     }
                 }
-                if root.release-url != "": Text {
+                if root.upgrade-version != "": Text {
+                    text: root.upgrade-blocked ? Strings.upgrade-busy :
+                        root.upgrade-phase == UpgradePhase.full ? Strings.upgrade-full :
+                        root.upgrade-phase == UpgradePhase.programs ? Strings.upgrade-programs :
+                        root.upgrade-phase == UpgradePhase.preparing ? Strings.upgrade-preparing : Strings.upgrade-hint;
+                    color: Tokens.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                if root.upgrade-phase == UpgradePhase.preparing: StageProgressBar { progress: -1; }
+                if root.upgrade-version != "" && root.upgrade-phase != UpgradePhase.preparing: ActionButton {
+                    label: root.upgrade-phase == UpgradePhase.idle ? Strings.upgrade-now : Strings.upgrade-restart;
+                    enabled: !root.update-checking && !root.upgrade-blocked;
+                    clicked => {
+                        if root.upgrade-phase == UpgradePhase.idle { root.prepare-upgrade(); }
+                        else { root.finish-upgrade(true); }
+                    }
+                }
+                if root.release-url != "" && root.upgrade-version == "": Text {
                     text: Strings.update-instructions;
                     color: Tokens.muted;
                     font-size: 12px;
@@ -2572,8 +2599,11 @@ export component K3Window inherits Window {
                     overflow: elide;
                 }
                 ActionButton {
-                    label: Strings.close;
-                    clicked => { root.overlay = Overlay.none; }
+                    label: root.upgrade-ready ? Strings.cancel : Strings.close;
+                    clicked => {
+                        if root.upgrade-ready { root.finish-upgrade(false); }
+                        root.overlay = Overlay.none;
+                    }
                 }
             }
         }

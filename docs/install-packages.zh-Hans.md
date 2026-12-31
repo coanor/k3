@@ -130,6 +130,7 @@ irm -ErrorAction Stop https://github.com/coanor/k3/releases/latest/download/upgr
 运行前先保存录音并关闭 K3，默认要求确认。旧版安装使用新版安装入口的
 `--update --prefix` / `-Update -InstallDir`，升级后保留完整旧目录备份。
 GUI 的 About 与 TUI 顶部会提示最新正式发行版，GUI 可手动检查。
+Linux 和 Windows 在线安装版可在“关于”中选择“准备升级”。运行环境和维护脚本兼容且模型与 FFmpeg 校验通过时，只下载新程序和校验文件。确认“升级并重启”后，K3 会保留现有运行环境和模型。缺少兼容性信息或运行环境有变化时，K3 会提示需要完整更新。更换显卡后请使用完整更新脚本。
 完整用法见[英文维护说明](install-packages.md#update-or-uninstall-an-online-installation)。
 
 安装后在所选目录运行 `k3` / `k3.exe`，GUI 平台运行 `k3-gui` / `k3-gui.exe`。

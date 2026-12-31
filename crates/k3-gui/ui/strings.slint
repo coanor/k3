@@ -1,6 +1,13 @@
 export global Strings {
     out property <string> update-available: @tr("Update available — open About");
     out property <string> check-updates: @tr("Check for updates");
+    out property <string> upgrade-now: @tr("Prepare upgrade");
+    out property <string> upgrade-restart: @tr("Upgrade and restart");
+    out property <string> upgrade-busy: @tr("Finish active tasks before upgrading.");
+    out property <string> upgrade-hint: @tr("K3 will check whether your installed models and runtime can be reused.");
+    out property <string> upgrade-preparing: @tr("Checking compatibility and preparing the update…");
+    out property <string> upgrade-programs: @tr("Ready to update programs only. Your models and runtime will stay in place.");
+    out property <string> upgrade-full: @tr("A full update is needed. K3 will close while it prepares the runtime and reuses verified models. This may take several minutes.");
     out property <string> open-release: @tr("Open release page");
     out property <string> update-instructions: @tr("Save your recording and close K3, then run update.sh or update.ps1 from your installation folder. System packages use their package manager.");
     out property <string> stage-progress: @tr("Stage progress");

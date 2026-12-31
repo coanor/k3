@@ -4,11 +4,11 @@ import base64
 import hashlib
 import importlib.util
 import itertools
+import io
 import json
 import shutil
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,6 +137,62 @@ ConvertTo-Json -Compress -InputObject @{state=$global:fixtureState; failed=$fail
                 self.assertIn("python/separator/src/k3_separator/bundle.py", names)
                 self.assertFalse(any(name.startswith(("runtime/", "models/")) for name in names))
             self.assertLess(archive.stat().st_size, 1024**2)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Uses Linux program fixtures")
+    def test_gui_upgrade_preserves_runtime_and_requires_handoff(self):
+        with tempfile.TemporaryDirectory(prefix="K3 upgrade ") as directory:
+            base = Path(directory)
+            root = base / "installed"
+            root.mkdir()
+            for name in ("k3", "k3-gui", "k3-separator"):
+                (root / name).write_text("old program")
+                source = base / name
+                source.write_text(f'#!/bin/sh\nprintf "k3 {producer.VERSION}\\n"\n')
+                source.chmod(0o755)
+            assets = base / "assets"
+            manifest_path = producer.programs("linux", "x86_64", base / "k3", assets)
+            manifest = json.loads(manifest_path.read_text())
+            installed = dict(manifest, version="0.0.1")
+            (root / "install-manifest.json").write_text(json.dumps(installed))
+            artifacts = {}
+            for name in ("models/default.ckpt", "runtime/bin/ffmpeg"):
+                path = root / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"unchanged")
+                artifacts[name.removeprefix("runtime/")] = installer.signature(path)["sha256"]
+            (root / "bundle-manifest.json").write_text(json.dumps({"artifacts": artifacts}))
+            installer.write_state(root, "org/repo", "0.0.1")
+            model = root / "models/default.ckpt"
+            (root / "models/extra").write_bytes(b"personal")
+            fetch = installer.fetch
+
+            def local_fetch(name, destination, base_url, unused, maximum):
+                fetch(name, destination, base_url, assets, maximum)
+
+            with (patch.object(installer, "SUPPORT", root),
+                  patch.object(installer.platform, "machine", return_value="x86_64"),
+                  patch.object(installer, "fetch", side_effect=local_fetch),
+                  patch.object(sys, "stdin", io.StringIO("\napply\n"))):
+                installer.gui_upgrade(root, "org/repo", producer.VERSION)
+                self.assertEqual((root / "k3-gui").read_text(), "old program")
+                self.assertEqual(list(base.glob(".k3-upgrade-*")), [])
+                state = installer.load_state(root)
+                self.assertFalse(installer.compatible_runtime(root, state, dict(manifest, runtime_sha256="a" * 64)))
+                model.unlink()
+                self.assertFalse(installer.compatible_runtime(root, state, manifest))
+                model.write_bytes(b"unchanged")
+                original = model.stat().st_ino
+                with patch.object(installer, "restart_gui") as restart:
+                    installer.gui_upgrade(root, "org/repo", producer.VERSION)
+                    restart.assert_called_once_with(root / "k3-gui")
+            updated = installer.load_state(root)
+            self.assertEqual(updated["version"], producer.VERSION)
+            self.assertEqual(updated["files"]["models/default.ckpt"], state["files"]["models/default.ckpt"])
+            self.assertEqual(model.stat().st_ino, original)
+            self.assertEqual((root / "runtime/bin/ffmpeg").read_bytes(), b"unchanged")
+            self.assertNotIn("models/extra", updated["files"])
+            for entry in manifest["files"]:
+                self.assertEqual(installer.signature(root / entry["path"]), {"sha256": entry["sha256"]})
 
     def test_manifest_rejects_traversal_missing_binary_wrong_version_and_wrong_capability(self):
         valid = {"format": 1, "version": producer.VERSION, "platform": "windows", "machine": "aarch64",

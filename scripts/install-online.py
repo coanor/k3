@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -193,8 +194,120 @@ def copy_maintenance_files(root: Path, system: str) -> None:
         (root / f"{name}.{extension}").chmod(0o755)
     scripts = root / "scripts"
     scripts.mkdir()
-    for name in ("installation_state.py", "uninstall-online.py"):
+    for name in ("installation_state.py", "uninstall-online.py", "install-online.py", "install_shortcuts.py"):
         shutil.copy2(SUPPORT / "scripts" / name, scripts / name)
+
+
+def stage_programs(root: Path, manifest: dict, base: str, assets: Path | None) -> None:
+    for entry in manifest["files"]:
+        print(f"Downloading program: {entry['path']}", flush=True)
+        destination = root / entry["path"]
+        download(entry["asset"], destination, base, assets, entry["sha256"], entry["size"])
+        destination.chmod(0o755)
+
+
+def compatible_runtime(prefix: Path, state: dict, manifest: dict) -> bool:
+    fingerprint = manifest.get("runtime_sha256")
+    if not isinstance(fingerprint, str) or not re.fullmatch("[a-f0-9]{64}", fingerprint):
+        return False
+    path = prefix / "install-manifest.json"
+    if signature(path) != state["files"].get(path.name):
+        raise ValueError("The installed program manifest has been modified")
+    installed = json.loads(path.read_text(encoding="utf-8"))
+    if installed.get("version") != state["version"] or installed.get("runtime_sha256") != fingerprint:
+        return False
+    validate_manifest(installed, state["version"], manifest["platform"], manifest["machine"])
+    # Check the small bundle index and the installed artifacts in place. Never
+    # treat a missing model as a valid cache hit just because the versions match.
+    bundle = prefix / "bundle-manifest.json"
+    if not bundle.is_file() or signature(bundle) != state["files"].get(bundle.name):
+        return False
+    artifacts = json.loads(bundle.read_text(encoding="utf-8"))["artifacts"]
+    for name, digest in artifacts.items():
+        name = name.replace("\\", "/")
+        if name.startswith("bin/"):
+            name = "runtime/" + name
+        expected = {"sha256": digest}
+        if state["files"].get(name) != expected:
+            return False
+        if not (prefix / name).is_file() or signature(prefix / name) != expected:
+            return False
+    return bool(artifacts)
+
+
+def prepare_upgrade(prefix: Path, repo: str, version: str, root: Path,
+                    assets: Path | None = None) -> bool:
+    """Prepare a program-only update, or request a full runtime upgrade."""
+    state = load_state(prefix)
+    if repo != state["repo"] or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Invalid upgrade repository or version")
+    if tuple(map(int, version.split("."))) <= tuple(map(int, state["version"].split("."))):
+        raise ValueError("The selected release is not newer than this installation")
+    system = {"Linux": "linux", "Windows": "windows"}[platform.system()]
+    machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+    base = f"https://github.com/{repo}/releases/download/v{version}"
+    path = root / "install-manifest.json"
+    download(f"k3-{system}-{machine}.json", path, base, assets)
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    validate_manifest(manifest, version, system, machine)
+    if not compatible_runtime(prefix, state, manifest):
+        return False
+    stage_programs(root, manifest, base, assets)
+    check(root, version, runtime=False)
+    manifest["repo"] = repo
+    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    write_state(root, repo, version)
+    return True
+
+
+def restart_gui(gui: Path) -> None:
+    subprocess.Popen([gui], cwd=gui.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+def gui_upgrade(prefix: Path, repo: str, version: str) -> None:
+    """Stage while the GUI runs. Only an explicit handoff authorizes replacement."""
+    if prefix.resolve() != SUPPORT or not (prefix / "installation-state.json").is_file():
+        raise ValueError("Upgrade requires the current online installation")
+    windows = os.name == "nt"
+    gui = prefix / ("k3-gui.exe" if windows else "k3-gui")
+    with tempfile.TemporaryDirectory(prefix=".k3-upgrade-", dir=prefix.parent) as directory:
+        staged = Path(directory)
+        previous = signature(prefix / "installation-state.json")
+        programs_only = prepare_upgrade(prefix, repo, version, staged)
+        print("READY" if programs_only else "FULL", flush=True)
+        if sys.stdin.readline().strip() != "apply":
+            return
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    ensure_installation_idle(prefix)
+                    break
+                except RuntimeError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.3)
+            with installation_lock(prefix):
+                ensure_installation_idle(prefix)
+                if signature(prefix / "installation-state.json") != previous:
+                    raise RuntimeError("The installation changed during download")
+                if programs_only:
+                    replace_installation(prefix, staged, programs_only=True)
+            if not programs_only:
+                # The full installer must run outside the Python tree it replaces.
+                if windows:
+                    command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                               "-File", prefix / "update.ps1", "-Version", "v" + version,
+                               "-Repo", repo, "-Yes", "-RestartGui"]
+                else:
+                    command = ["bash", prefix / "update.sh", "--restart-gui", "--version",
+                               "v" + version, "--repo", repo, "--yes"]
+                subprocess.Popen(command, cwd=prefix.parent, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+                return
+        except Exception as error:
+            print(f"Upgrade failed: {error}", file=sys.stderr, flush=True)
+            os.environ["K3_UPGRADE_FAILED"] = "1"
+        restart_gui(gui)
 
 
 def install(prefix: Path, repo: str, uv: Path, assets: Path | None,
@@ -243,11 +356,7 @@ def install(prefix: Path, repo: str, uv: Path, assets: Path | None,
         download(f"k3-{system}-{machine}.json", manifest_path, base, assets)
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         validate_manifest(manifest, version, system, machine)
-        for entry in manifest["files"]:
-            print(f"Downloading program: {entry['path']}", flush=True)
-            destination = root / entry["path"]
-            download(entry["asset"], destination, base, assets, entry["sha256"], entry["size"])
-            destination.chmod(0o755)
+        stage_programs(root, manifest, base, assets)
         shutil.copytree(SUPPORT / "docs", root / "docs")
         shutil.copy2(SUPPORT / "LICENSE", root / "LICENSE")
         if gui:
@@ -334,7 +443,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, required=True)
     parser.add_argument("--repo", required=True)
-    parser.add_argument("--uv", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--uv", type=Path)
+    mode.add_argument("--gui-upgrade", metavar="VERSION", help="Prepare an online GUI upgrade")
     parser.add_argument("--assets-dir", type=Path, help="Use local platform release assets with checksum verification")
     parser.add_argument("--model-cache", type=Path, help="Reuse downloaded models with integrity checks")
     parser.add_argument("--desktop-shortcut", action="store_true", help="Create a desktop shortcut on GUI platforms")
@@ -342,8 +453,11 @@ if __name__ == "__main__":
     parser.add_argument("--management-python", type=Path, help="Standalone bootstrap Python to retain for CLI maintenance")
     args = parser.parse_args()
     try:
-        install(args.prefix, args.repo, args.uv, args.assets_dir, args.model_cache, args.desktop_shortcut,
-                args.update, args.management_python)
+        if args.gui_upgrade is not None:
+            gui_upgrade(args.prefix, args.repo, args.gui_upgrade)
+        else:
+            install(args.prefix, args.repo, args.uv, args.assets_dir, args.model_cache, args.desktop_shortcut,
+                    args.update, args.management_python)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Installation failed: {error}", file=sys.stderr)
         sys.exit(1)

@@ -72,6 +72,25 @@ def support(output: Path) -> Path:
     return archive
 
 
+def runtime_fingerprint() -> str:
+    """Identify inputs to the bundled worker, dependencies and model registry."""
+    worker = REPO / "python/separator"
+    paths = [REPO / "scripts/build-runtime.py", REPO / "scripts/check-runtime.py",
+             REPO / "scripts/install-online.py", REPO / "scripts/installation_state.py",
+             REPO / "update.sh", REPO / "update.ps1", REPO / "install.sh", REPO / "install.ps1",
+             worker / "requirements-runtime.txt", worker / "pyproject.toml",
+             *sorted((worker / "src").rglob("*.py"))]
+    digest = hashlib.sha256()
+    for path in paths:
+        content = path.read_text(encoding="utf-8")
+        if path.name == "pyproject.toml":
+            # A release-only version bump does not change worker compatibility.
+            content = content.replace(f'version = "{VERSION}"', 'version = ""', 1)
+        digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
+        digest.update(content.encode() + b"\0")
+    return digest.hexdigest()
+
+
 def programs(platform: str, machine: str, binary: Path, output: Path,
              gui_binary: Path | None = None) -> Path:
     gui, runtime = CAPABILITIES[platform, machine]
@@ -96,6 +115,7 @@ def programs(platform: str, machine: str, binary: Path, output: Path,
     manifest = output / f"k3-{platform}-{machine}.json"
     manifest.write_text(json.dumps({"format": 1, "version": VERSION, "platform": platform,
                                    "machine": machine, "gui": gui, "runtime": runtime,
+                                   "runtime_sha256": runtime_fingerprint(),
                                    "files": files}, ensure_ascii=False, indent=2) + "\n",
                         encoding="utf-8")
     checksum(manifest)

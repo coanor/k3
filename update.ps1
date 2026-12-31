@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([string]$InstallDir, [string]$Repo,
-      [string]$Version = 'latest', [string]$SourceDir, [string]$ModelCache, [switch]$Yes)
+      [string]$Version = 'latest', [string]$SourceDir, [string]$ModelCache, [switch]$Yes,
+      [switch]$RestartGui)
 $ErrorActionPreference = 'Stop'
 if (-not $InstallDir) { $InstallDir = $PSScriptRoot }
 if (-not $Repo) {
@@ -16,4 +17,11 @@ if (-not $Repo) {
 $arguments = @{ InstallDir = $InstallDir; Repo = $Repo; Version = $Version; Update = $true; Yes = $Yes }
 if ($SourceDir) { $arguments.SourceDir = $SourceDir }
 if ($ModelCache) { $arguments.ModelCache = $ModelCache }
-& (Join-Path $PSScriptRoot 'install.ps1') @arguments
+try {
+    & (Join-Path $PSScriptRoot 'install.ps1') @arguments
+} catch {
+    if (-not $RestartGui) { throw }
+    [Console]::Error.WriteLine($_.Exception.Message)
+    $env:K3_UPGRADE_FAILED = '1'
+}
+if ($RestartGui) { Start-Process -FilePath (Join-Path $InstallDir 'k3-gui.exe') -WorkingDirectory $InstallDir }
