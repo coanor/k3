@@ -4,14 +4,12 @@ use std::{
     io::{self, Write},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AccountProfile, AudioSource, AuthorizedLogin, LoginPoll, LoginTicket, NeteaseError, Quality,
-    Song, SongPage, weapi, write_bytes,
+    AccountProfile, AudioSource, NeteaseError, Quality, Song, SongPage, weapi, write_bytes,
 };
 
 pub(super) const NETEASE_BASE_URL: &str = "https://music.163.com";
@@ -23,8 +21,6 @@ appver=3.0.12; os=osx; osver=15.3.2; mode=MacBookPro16,1; _iuqxldmzr_=33; \
 __remember_me=true";
 
 pub(super) trait NeteaseProvider: Send + Sync {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError>;
-    fn poll_login(&self, key: &str) -> Result<LoginPoll, NeteaseError>;
     fn account(&self, cookie: &str) -> Result<AccountProfile, NeteaseError>;
     fn search(
         &self,
@@ -101,19 +97,6 @@ impl WebNeteaseProvider {
             base_url: base_url.into(),
         }
     }
-}
-
-#[derive(Deserialize)]
-struct UniqueKeyResponse {
-    code: i32,
-    unikey: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct LoginPollResponse {
-    code: i32,
-    cookie: Option<String>,
-    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -268,63 +251,6 @@ impl From<WebSong> for Song {
 }
 
 impl NeteaseProvider for WebNeteaseProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        let timestamp = now_millis().to_string();
-        let mut response = self
-            .agent
-            .get(format!("{NETEASE_BASE_URL}/api/login/qrcode/unikey"))
-            .header("User-Agent", NETEASE_USER_AGENT)
-            .header("Referer", NETEASE_BASE_URL)
-            .query("type", "1")
-            .query("timestamp", &timestamp)
-            .call()
-            .map_err(http_error)?;
-        let body: UniqueKeyResponse = response.body_mut().read_json().map_err(body_error)?;
-        if body.code != 200 {
-            return Err(NeteaseError::Protocol(format!(
-                "QR login initialization returned code {}",
-                body.code
-            )));
-        }
-        let key = body
-            .unikey
-            .ok_or_else(|| NeteaseError::Protocol("QR login key is missing".into()))?;
-        let qr_url = format!("{NETEASE_BASE_URL}/login?codekey={key}");
-        Ok(LoginTicket::new(key, qr_url))
-    }
-
-    fn poll_login(&self, key: &str) -> Result<LoginPoll, NeteaseError> {
-        let timestamp = now_millis().to_string();
-        let mut response = self
-            .agent
-            .get(format!("{NETEASE_BASE_URL}/api/login/qrcode/client/login"))
-            .header("User-Agent", NETEASE_USER_AGENT)
-            .header("Referer", NETEASE_BASE_URL)
-            .query("key", key)
-            .query("type", "1")
-            .query("timestamp", &timestamp)
-            .call()
-            .map_err(http_error)?;
-        let body: LoginPollResponse = response.body_mut().read_json().map_err(body_error)?;
-        match body.code {
-            800 => Ok(LoginPoll::Expired),
-            801 => Ok(LoginPoll::WaitingScan),
-            802 => Ok(LoginPoll::WaitingConfirmation),
-            803 => body.cookie.map_or_else(
-                || {
-                    Err(NeteaseError::Protocol(
-                        "authorized QR login did not return a cookie".into(),
-                    ))
-                },
-                |cookie| Ok(LoginPoll::Authorized(AuthorizedLogin { cookie })),
-            ),
-            code => Err(NeteaseError::Protocol(format!(
-                "QR login returned code {code}: {}",
-                body.message.unwrap_or_else(|| "unknown response".into())
-            ))),
-        }
-    }
-
     fn account(&self, cookie: &str) -> Result<AccountProfile, NeteaseError> {
         let mut response = self
             .agent
@@ -630,13 +556,6 @@ impl WebNeteaseProvider {
         }
         Ok(ids.iter().filter_map(|id| songs_by_id.remove(id)).collect())
     }
-}
-
-fn now_millis() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
 }
 
 fn http_error(error: ureq::Error) -> NeteaseError {

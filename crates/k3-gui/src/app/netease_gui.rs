@@ -6,14 +6,10 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
 };
 
-use k3::netease::{
-    DownloadOutcome, LoginStatus, NeteaseClient, NeteaseError, RiskStore, Song, local_stores,
-};
-use qrcode::{Color, QrCode};
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use k3::netease::{DownloadOutcome, NeteaseClient, NeteaseError, RiskStore, Song, local_stores};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::{AppData, K3Window, NeteaseSongItem, separation};
 
@@ -125,7 +121,6 @@ pub(super) fn install(ui: &K3Window, data: &Arc<Mutex<AppData>>) -> Arc<AtomicBo
 
     install_risk_callback(ui, &net);
     install_chrome_login(ui, &net, data);
-    install_qr_login(ui, &net, data);
     install_logout(ui, &net);
     install_catalog_callbacks(ui, &net, data);
     install_selection_callback(ui, &net);
@@ -195,107 +190,6 @@ fn install_chrome_login(ui: &K3Window, net: &Arc<NetEaseUi>, data: &Arc<Mutex<Ap
     }
 }
 
-fn install_qr_login(ui: &K3Window, net: &Arc<NetEaseUi>, data: &Arc<Mutex<AppData>>) {
-    {
-        let weak = ui.as_weak();
-        let net = Arc::clone(net);
-        let data = Arc::clone(data);
-        ui.on_netease_login_qr(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            if ui.get_netease_busy() || !ui.get_netease_accepted() {
-                return;
-            }
-            let generation = net.next_generation();
-            ui.set_netease_busy(true);
-            ui.set_netease_qr_visible(false);
-            ui.set_netease_message("Requesting NetEase login QR code…".into());
-            let net = Arc::clone(&net);
-            let weak = weak.clone();
-            let data = Arc::clone(&data);
-            thread::spawn(move || {
-                let ticket = match net.client.begin_login() {
-                    Ok(ticket) => ticket,
-                    Err(error) => {
-                        finish_error(net, weak, generation, format!("QR login failed: {error}"));
-                        return;
-                    }
-                };
-                let pixels = match qr_pixels(ticket.qr_url()) {
-                    Ok(pixels) => pixels,
-                    Err(error) => {
-                        finish_error(net, weak, generation, error);
-                        return;
-                    }
-                };
-                show_qr_code(&net, &weak, generation, pixels);
-                while net.current(generation) {
-                    match net.client.poll_login(&ticket) {
-                        Ok(LoginStatus::WaitingScan) => {}
-                        Ok(LoginStatus::WaitingConfirmation) => {
-                            let qr_net = Arc::clone(&net);
-                            let qr_weak = weak.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if qr_net.current(generation)
-                                    && let Some(ui) = qr_weak.upgrade()
-                                {
-                                    ui.set_netease_message(
-                                        "Confirm login in the NetEase app".into(),
-                                    );
-                                }
-                            });
-                        }
-                        Ok(LoginStatus::Expired) => {
-                            finish_error(
-                                net,
-                                weak,
-                                generation,
-                                "QR code expired. Try again.".into(),
-                            );
-                            return;
-                        }
-                        Ok(LoginStatus::LoggedIn) => {
-                            let result = net
-                                .client
-                                .session()
-                                .map(|session| session.map(|value| value.nickname().to_owned()));
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if !net.current(generation) {
-                                    return;
-                                }
-                                let Some(ui) = weak.upgrade() else { return };
-                                ui.set_netease_busy(false);
-                                match result {
-                                    Ok(Some(name)) => {
-                                        signed_in(&ui, &name);
-                                        resume_downloads(&ui, &weak, &net, &data);
-                                    }
-                                    Ok(None) => ui.set_netease_message(
-                                        "Login completed without a saved session".into(),
-                                    ),
-                                    Err(error) => ui.set_netease_message(
-                                        format!("Login failed: {error}").into(),
-                                    ),
-                                }
-                            });
-                            return;
-                        }
-                        Err(error) => {
-                            finish_error(
-                                net,
-                                weak,
-                                generation,
-                                format!("QR login failed: {error}"),
-                            );
-                            return;
-                        }
-                    }
-                    thread::sleep(Duration::from_secs(2));
-                }
-            });
-        });
-    }
-}
-
 fn install_logout(ui: &K3Window, net: &Arc<NetEaseUi>) {
     {
         let weak = ui.as_weak();
@@ -314,7 +208,6 @@ fn install_logout(ui: &K3Window, net: &Arc<NetEaseUi>) {
                     *net.downloads.lock().unwrap() = DownloadQueue::default();
                     ui.set_netease_logged_in(false);
                     ui.set_netease_account("".into());
-                    ui.set_netease_qr_visible(false);
                     ui.set_netease_scroll_y(0.0);
                     ui.set_netease_songs(ModelRc::new(VecModel::default()));
                     ui.set_netease_selected_count(0);
@@ -657,46 +550,7 @@ impl NetEaseUi {
 fn signed_in(ui: &K3Window, name: &str) {
     ui.set_netease_logged_in(true);
     ui.set_netease_account(name.into());
-    ui.set_netease_qr_visible(false);
     ui.set_netease_message(format!("Logged in to NetEase as {name}").into());
-}
-
-fn show_qr_code(
-    net: &Arc<NetEaseUi>,
-    weak: &slint::Weak<K3Window>,
-    generation: u64,
-    pixels: SharedPixelBuffer<Rgb8Pixel>,
-) {
-    let net = Arc::clone(net);
-    let weak = weak.clone();
-    let _ = slint::invoke_from_event_loop(move || {
-        if !net.current(generation) {
-            return;
-        }
-        if let Some(ui) = weak.upgrade() {
-            ui.set_netease_qr(Image::from_rgb8(pixels));
-            ui.set_netease_qr_visible(true);
-            ui.set_netease_message("Scan with the NetEase Cloud Music app".into());
-        }
-    });
-}
-
-fn finish_error(
-    net: Arc<NetEaseUi>,
-    weak: slint::Weak<K3Window>,
-    generation: u64,
-    message: String,
-) {
-    let _ = slint::invoke_from_event_loop(move || {
-        if !net.current(generation) {
-            return;
-        }
-        if let Some(ui) = weak.upgrade() {
-            ui.set_netease_busy(false);
-            ui.set_netease_qr_visible(false);
-            ui.set_netease_message(message.into());
-        }
-    });
 }
 
 fn load_songs(
@@ -769,33 +623,6 @@ fn load_songs(
             }
         });
     });
-}
-
-fn qr_pixels(url: &str) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
-    let code = QrCode::new(url.as_bytes())
-        .map_err(|error| format!("Cannot render login QR code: {error}"))?;
-    let modules = code.width();
-    let width = (modules + 8) * 4;
-    let size = u32::try_from(width).map_err(|_| "Login QR code is too large")?;
-    let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(size, size);
-    for (position, pixel) in pixels
-        .make_mut_bytes()
-        .as_chunks_mut::<3>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
-        let x = position % width / 4;
-        let y = position / width / 4;
-        let dark = x >= 4
-            && y >= 4
-            && x < modules + 4
-            && y < modules + 4
-            && code[(x - 4, y - 4)] == Color::Dark;
-        let value = if dark { 0 } else { 255 };
-        pixel.copy_from_slice(&[value, value, value]);
-    }
-    Ok(pixels)
 }
 
 #[cfg(test)]

@@ -382,11 +382,11 @@ msgstr "使用未公開的網頁接口，可能隨時失效。請僅下載賬號
 msgid "Enable experimental NetEase source"
 msgstr "啓用實驗性網易雲音樂來源"
 
-msgid "Import Chrome login"
-msgstr "導入 Chrome 登入信息"
+msgid "Sign in to music.163.com in Chrome first."
+msgstr "請先用 Chrome 登入 music.163.com。"
 
-msgid "QR login"
-msgstr "掃碼登入"
+msgid "Import Chrome login"
+msgstr "匯入 Chrome 登入資訊"
 
 msgid "Log out"
 msgstr "退出登入"
@@ -706,12 +706,6 @@ msgstr "無法啓用網易雲音樂：{error}"
 msgid "Chrome login failed: {error}"
 msgstr "Chrome 登入失敗：{error}"
 
-msgid "QR login failed: {error}"
-msgstr "掃碼登入失敗：{error}"
-
-msgid "Login failed: {error}"
-msgstr "登入失敗：{error}"
-
 msgid "Log out failed: {error}"
 msgstr "退出登入失敗：{error}"
 
@@ -750,9 +744,6 @@ msgstr "找到 {count} 首歌曲；可選擇多首加入佇列{cache_warning}"
 
 msgid "NetEase catalog failed: {error}"
 msgstr "網易雲音樂曲庫加載失敗：{error}"
-
-msgid "Cannot render login QR code: {error}"
-msgstr "無法生成登入二維碼：{error}"
 
 msgid "Choose a projects folder first"
 msgstr "請先選擇專案資料夾"
@@ -830,19 +821,7 @@ msgid "Experimental NetEase source enabled"
 msgstr "已啓用實驗性網易雲音樂來源"
 
 msgid "Importing NetEase login from Chrome…"
-msgstr "正在從 Chrome 導入網易雲音樂登入信息…"
-
-msgid "Requesting NetEase login QR code…"
-msgstr "正在獲取網易雲音樂登入二維碼…"
-
-msgid "Confirm login in the NetEase app"
-msgstr "請在網易雲音樂 App 中確認登入"
-
-msgid "QR code expired. Try again."
-msgstr "二維碼已過期，請重試。"
-
-msgid "Login completed without a saved session"
-msgstr "登入已完成，但會話未保存"
+msgstr "正在從 Chrome 匯入網易雲音樂登入資訊…"
 
 msgid "Logged out of NetEase"
 msgstr "已退出網易雲音樂"
@@ -856,17 +835,11 @@ msgstr "此賬號或地區無法播放這首歌曲"
 msgid "NetEase session expired. Log in again to resume queued downloads."
 msgstr "網易雲音樂會話已過期。重新登入後繼續下載佇列。"
 
-msgid "Scan with the NetEase Cloud Music app"
-msgstr "請使用網易雲音樂 App 掃碼"
-
 msgid "Searching NetEase songs…"
 msgstr "正在搜尋網易雲音樂歌曲…"
 
 msgid "Loading liked songs…"
 msgstr "正在加載我喜歡的歌曲…"
-
-msgid "Login QR code is too large"
-msgstr "登入二維碼過大"
 
 msgid "No duration-matched synced lyrics found"
 msgstr "未找到時長匹配的同步歌詞"

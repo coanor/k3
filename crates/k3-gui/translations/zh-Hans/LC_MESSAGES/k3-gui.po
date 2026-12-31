@@ -382,11 +382,11 @@ msgstr "使用未公开的网页接口，可能随时失效。请仅下载账号
 msgid "Enable experimental NetEase source"
 msgstr "启用实验性网易云音乐来源"
 
+msgid "Sign in to music.163.com in Chrome first."
+msgstr "请先用 Chrome 登录 music.163.com。"
+
 msgid "Import Chrome login"
 msgstr "导入 Chrome 登录信息"
-
-msgid "QR login"
-msgstr "扫码登录"
 
 msgid "Log out"
 msgstr "退出登录"
@@ -706,12 +706,6 @@ msgstr "无法启用网易云音乐：{error}"
 msgid "Chrome login failed: {error}"
 msgstr "Chrome 登录失败：{error}"
 
-msgid "QR login failed: {error}"
-msgstr "扫码登录失败：{error}"
-
-msgid "Login failed: {error}"
-msgstr "登录失败：{error}"
-
 msgid "Log out failed: {error}"
 msgstr "退出登录失败：{error}"
 
@@ -750,9 +744,6 @@ msgstr "找到 {count} 首歌曲；可选择多首加入队列{cache_warning}"
 
 msgid "NetEase catalog failed: {error}"
 msgstr "网易云音乐曲库加载失败：{error}"
-
-msgid "Cannot render login QR code: {error}"
-msgstr "无法生成登录二维码：{error}"
 
 msgid "Choose a projects folder first"
 msgstr "请先选择项目文件夹"
@@ -832,18 +823,6 @@ msgstr "已启用实验性网易云音乐来源"
 msgid "Importing NetEase login from Chrome…"
 msgstr "正在从 Chrome 导入网易云音乐登录信息…"
 
-msgid "Requesting NetEase login QR code…"
-msgstr "正在获取网易云音乐登录二维码…"
-
-msgid "Confirm login in the NetEase app"
-msgstr "请在网易云音乐 App 中确认登录"
-
-msgid "QR code expired. Try again."
-msgstr "二维码已过期，请重试。"
-
-msgid "Login completed without a saved session"
-msgstr "登录已完成，但会话未保存"
-
 msgid "Logged out of NetEase"
 msgstr "已退出网易云音乐"
 
@@ -856,17 +835,11 @@ msgstr "此账号或地区无法播放这首歌曲"
 msgid "NetEase session expired. Log in again to resume queued downloads."
 msgstr "网易云音乐会话已过期。重新登录后继续下载队列。"
 
-msgid "Scan with the NetEase Cloud Music app"
-msgstr "请使用网易云音乐 App 扫码"
-
 msgid "Searching NetEase songs…"
 msgstr "正在搜索网易云音乐歌曲…"
 
 msgid "Loading liked songs…"
 msgstr "正在加载我喜欢的歌曲…"
-
-msgid "Login QR code is too large"
-msgstr "登录二维码过大"
 
 msgid "No duration-matched synced lyrics found"
 msgstr "未找到时长匹配的同步歌词"

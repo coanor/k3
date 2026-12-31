@@ -13,7 +13,6 @@ k3-core = { path = "../k3-core" }
 k3 = { path = "../k3-cli" }
 lofty = "0.24.0"
 open = "5.4.5"
-qrcode = { version = "0.14.1", default-features = false }
 rfd = "=0.17.2"
 serde.workspace = true
 serde_json.workspace = true

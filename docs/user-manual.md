@@ -336,15 +336,16 @@ K3, install into a new empty folder. If necessary, select your existing projects
 
 ## 7. Optional: songs from NetEase Cloud Music
 
-In **Separate song**, enable the experimental NetEase source. Use **QR login** with the
-NetEase phone app, or **Import Chrome login**. Search or open **Liked songs**, select songs,
+Sign in to `music.163.com` in Chrome. In K3, open **Separate song**, enable the experimental
+NetEase source and click **Import Chrome login**. Search or open **Liked songs**, select songs,
 then click **Queue selected songs**. Only download songs your account is allowed to access.
 
 Scroll over the song list to browse it, or use **Previous** and **Next** or the **Page Up** and **Page Down** keys. Songs stay selected as you browse.
 
 A yellow check means queued; green means the audio has downloaded. **DOWNLOADED** does not
 mean separation has finished. Prepared songs appear in the project list. You can continue
-adding songs while downloads and separation run. Log in again if the session expires.
+adding songs while downloads and separation run. If the session expires, sign in again
+in Chrome and click **Import Chrome login** to resume queued downloads.
 This experimental source may stop working; local audio files remain an alternative.
 
 ## 8. If something goes wrong

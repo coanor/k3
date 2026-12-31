@@ -7,10 +7,9 @@ use std::{
 
 use super::{
     AccountProfile, AudioSource, ChromeCookieSource, DownloadDecision, DownloadIndex,
-    DownloadOutcome, DownloadPaths, LoginPoll, LoginStatus, LoginTicket, NeteaseError,
-    NeteaseProvider, NeteaseSession, Quality, RookieChromeCookieSource, SessionStore, Song,
-    SongPage, WebNeteaseProvider, chrome_cookie_header, commit_download, retry_transient,
-    tag_audio,
+    DownloadOutcome, DownloadPaths, NeteaseError, NeteaseProvider, NeteaseSession, Quality,
+    RookieChromeCookieSource, SessionStore, Song, SongPage, WebNeteaseProvider,
+    chrome_cookie_header, commit_download, retry_transient, tag_audio,
 };
 
 #[derive(Clone)]
@@ -43,23 +42,6 @@ impl NeteaseClient {
         Self {
             provider,
             session_store,
-        }
-    }
-
-    pub fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        self.provider.begin_login()
-    }
-
-    pub fn poll_login(&self, ticket: &LoginTicket) -> Result<LoginStatus, NeteaseError> {
-        match self.provider.poll_login(&ticket.key)? {
-            LoginPoll::WaitingScan => Ok(LoginStatus::WaitingScan),
-            LoginPoll::WaitingConfirmation => Ok(LoginStatus::WaitingConfirmation),
-            LoginPoll::Expired => Ok(LoginStatus::Expired),
-            LoginPoll::Authorized(authorized) => {
-                let profile = self.provider.account(&authorized.cookie)?;
-                self.save_authenticated_session(authorized.cookie, profile)?;
-                Ok(LoginStatus::LoggedIn)
-            }
         }
     }
 

@@ -55,8 +55,8 @@ use self::netease::{
 #[cfg(test)]
 use self::netease::{
     CatalogJob, CatalogResult, ChromeLoginJob, ManagedTask, NeteaseDownloadJob, NeteaseModal,
-    NeteaseView, netease_session_expired_hint, netease_sign_in_hint, netease_song_label,
-    poll_netease_catalog, poll_netease_chrome_login, poll_netease_download,
+    NeteaseView, netease_session_expired_hint, netease_song_label, poll_netease_catalog,
+    poll_netease_chrome_login, poll_netease_download,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2472,9 +2472,9 @@ mod tests {
         effect_preset_for_key, fit_single_line_middle, fit_source_name, format_duration,
         handle_library_key, handle_library_source_key, handle_netease_modal_key,
         handle_netease_source_key, load_lyrics, lyric_countdown, lyric_seek_target, lyric_window,
-        mode_allows_footer_action, netease_sign_in_hint, netease_song_label,
-        playback_command_for_key, poll_import_job, poll_netease_catalog, poll_netease_chrome_login,
-        poll_netease_download, recording_track_for_key, should_handle_key,
+        mode_allows_footer_action, netease_song_label, playback_command_for_key, poll_import_job,
+        poll_netease_catalog, poll_netease_chrome_login, poll_netease_download,
+        recording_track_for_key, should_handle_key,
     };
     use crate::netease::{NeteaseError, NeteaseSession, Quality, RiskStore, SessionStore, Song};
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
@@ -2663,14 +2663,6 @@ mod tests {
         assert_eq!(fit_single_line_middle("abcdef".into(), 5), "a...f");
         assert_eq!(fit_single_line_middle("ｶﾞ".into(), 1), ".");
         assert_eq!(fit_single_line_middle("👨‍👩‍👧‍👦abcde".into(), 6), "👨‍👩‍👧‍👦...e");
-    }
-
-    #[test]
-    fn netease_sign_in_hint_prefers_chrome_and_keeps_qr_as_a_fallback() {
-        assert_eq!(
-            netease_sign_in_hint(),
-            "Press c to import Chrome login · i for QR"
-        );
     }
 
     #[test]
@@ -3225,12 +3217,12 @@ mod tests {
         assert_eq!(panel.download_queue.len(), 1);
         assert_eq!(
             super::netease_session_expired_hint(),
-            "NetEase session expired · press c to import Chrome login · i for QR"
+            "NetEase session expired · press c to import Chrome login"
         );
     }
 
     #[test]
-    fn expired_catalog_job_does_not_open_qr_or_exit_the_tui() {
+    fn expired_catalog_job_prompts_for_chrome_login_without_exiting_the_tui() {
         let sandbox = tempfile::tempdir().unwrap();
         let music = sandbox.path().join("music");
         let projects = sandbox.path().join("projects");
@@ -3267,7 +3259,7 @@ mod tests {
         assert!(library.netease.as_ref().unwrap().modal.is_none());
         assert_eq!(
             library.netease_message.as_deref(),
-            Some("NetEase session expired · press c to import Chrome login · i for QR")
+            Some("NetEase session expired · press c to import Chrome login")
         );
     }
 
@@ -3321,7 +3313,7 @@ mod tests {
         assert_eq!(panel.download_queue.front(), Some(&pending));
         assert_eq!(
             library.netease_message.as_deref(),
-            Some("NetEase session expired · press c to import Chrome login · i for QR")
+            Some("NetEase session expired · press c to import Chrome login")
         );
     }
 

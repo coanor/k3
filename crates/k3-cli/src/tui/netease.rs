@@ -10,14 +10,12 @@ use std::{
         mpsc::{self, Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
 use crossterm::event::KeyCode;
 
 use crate::netease::{
-    DownloadOutcome, LoginStatus, NeteaseClient, NeteaseError, Quality, RiskStore, SessionStore,
-    Song, SongPage,
+    DownloadOutcome, NeteaseClient, NeteaseError, Quality, RiskStore, SessionStore, Song, SongPage,
 };
 
 use super::{MediaLibrary, display_name};
@@ -100,19 +98,15 @@ pub(super) struct ManagedTask<T> {
 
 impl<T: Send + 'static> ManagedTask<T> {
     pub(super) fn spawn(work: impl FnOnce(&AtomicBool) -> T + Send + 'static) -> Self {
-        Self::spawn_stream(move |cancelled, sender| {
-            let result = work(&cancelled);
-            if !cancelled.load(Ordering::Acquire) {
-                let _ = sender.send(result);
-            }
-        })
-    }
-
-    fn spawn_stream(work: impl FnOnce(Arc<AtomicBool>, mpsc::Sender<T>) + Send + 'static) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let (sender, result) = mpsc::channel();
-        let worker = thread::spawn(move || work(worker_cancelled, sender));
+        let worker = thread::spawn(move || {
+            let value = work(&worker_cancelled);
+            if !worker_cancelled.load(Ordering::Acquire) {
+                let _ = sender.send(value);
+            }
+        });
         Self {
             result,
             cancelled,
@@ -131,10 +125,6 @@ impl<T: Send + 'static> ManagedTask<T> {
 
     fn try_recv(&self) -> Result<T, TryRecvError> {
         self.result.try_recv()
-    }
-
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
     }
 }
 
@@ -161,17 +151,8 @@ pub(super) enum NeteaseView {
 
 pub(super) enum NeteaseModal {
     Risk,
-    Login(LoginJob),
     Search(String),
     ConfirmDownload,
-}
-
-pub(super) struct LoginJob {
-    pub(super) qr_lines: Vec<String>,
-    pub(super) status: String,
-    task: ManagedTask<Result<LoginStatus, String>>,
-    pub(super) started: Instant,
-    pub(super) finished: bool,
 }
 
 pub(super) struct ChromeLoginJob {
@@ -277,47 +258,9 @@ impl NeteasePanel {
         self.visible_songs().get(self.selected_row)
     }
 
-    pub(super) fn start_login(&mut self) -> Result<(), NeteaseError> {
-        if self.chrome_login_job.is_some() {
-            return Ok(());
-        }
-        if let Some(NeteaseModal::Login(job)) = &self.modal {
-            job.task.cancel();
-        }
-        let ticket = self.client.begin_login()?;
-        let qr_lines = ticket.qr_lines()?;
-        let client = self.client.clone();
-        let task = ManagedTask::spawn_stream(move |cancelled, sender| {
-            while !cancelled.load(Ordering::Acquire) {
-                let status = client
-                    .poll_login(&ticket)
-                    .map_err(|error| error.to_string());
-                let terminal = matches!(
-                    status,
-                    Ok(LoginStatus::LoggedIn | LoginStatus::Expired) | Err(_)
-                );
-                if sender.send(status).is_err() || terminal {
-                    break;
-                }
-                thread::sleep(Duration::from_secs(1));
-            }
-        });
-        self.modal = Some(NeteaseModal::Login(LoginJob {
-            qr_lines,
-            status: "Waiting for scan".into(),
-            task,
-            started: Instant::now(),
-            finished: false,
-        }));
-        Ok(())
-    }
-
     pub(super) fn start_chrome_login(&mut self) {
         if self.chrome_login_job.is_some() {
             return;
-        }
-        if let Some(NeteaseModal::Login(job)) = &self.modal {
-            job.task.cancel();
         }
         self.modal = None;
         let client = self.client.clone();
@@ -341,9 +284,6 @@ impl NeteasePanel {
     pub(super) fn expire_session(&mut self) -> Result<(), NeteaseError> {
         self.client.logout()?;
         self.auth = AuthState::LoggedOut;
-        if let Some(NeteaseModal::Login(job)) = &self.modal {
-            job.task.cancel();
-        }
         self.modal = None;
         Ok(())
     }
@@ -433,7 +373,6 @@ impl NeteasePanel {
 
 pub(super) fn poll_netease(library: &mut MediaLibrary) -> Result<(), Box<dyn Error>> {
     poll_netease_chrome_login(library)?;
-    poll_netease_login(library)?;
     poll_netease_catalog(library)?;
     poll_netease_download(library)
 }
@@ -473,62 +412,6 @@ pub(super) fn poll_netease_chrome_login(library: &mut MediaLibrary) -> Result<()
             library.netease_message = Some(NeteaseNotice::error(format!(
                 "Chrome login failed: {error}"
             )));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn poll_netease_login(library: &mut MediaLibrary) -> Result<(), Box<dyn Error>> {
-    let Some(panel) = &mut library.netease else {
-        return Ok(());
-    };
-    let login_event = if let Some(NeteaseModal::Login(job)) = &mut panel.modal
-        && !job.finished
-    {
-        match job.task.try_recv() {
-            Ok(status) => Some(status),
-            Err(TryRecvError::Disconnected) => Some(Err("Login task exited unexpectedly".into())),
-            Err(TryRecvError::Empty) => None,
-        }
-    } else {
-        None
-    };
-    if let Some(event) = login_event {
-        match event {
-            Ok(LoginStatus::WaitingScan) => {
-                if let Some(NeteaseModal::Login(job)) = &mut panel.modal {
-                    job.status = "Waiting for scan".into();
-                }
-            }
-            Ok(LoginStatus::WaitingConfirmation) => {
-                if let Some(NeteaseModal::Login(job)) = &mut panel.modal {
-                    job.status = "Scanned · confirm on your phone".into();
-                }
-            }
-            Ok(LoginStatus::Expired) => {
-                if let Some(NeteaseModal::Login(job)) = &mut panel.modal {
-                    job.status = "QR code expired · press r to refresh".into();
-                    job.finished = true;
-                }
-            }
-            Ok(LoginStatus::LoggedIn) => {
-                let session = panel.client.session()?.ok_or_else(|| {
-                    NeteaseError::Protocol("QR login completed without a saved session".into())
-                })?;
-                panel.modal = None;
-                panel.auth = AuthState::LoggedIn;
-                library.netease_message = Some(NeteaseNotice::info(format!(
-                    "Logged in to NetEase as {}",
-                    session.nickname()
-                )));
-                panel.resume_after_login(&library.config.music_root);
-            }
-            Err(error) => {
-                if let Some(NeteaseModal::Login(job)) = &mut panel.modal {
-                    job.status = format!("Login failed: {error} · press c for Chrome · r to retry");
-                    job.finished = true;
-                }
-            }
         }
     }
     Ok(())
@@ -768,21 +651,6 @@ pub(super) fn handle_netease_modal_key(
             }
             _ => panel.modal = Some(NeteaseModal::Risk),
         },
-        NeteaseModal::Login(job) => match key {
-            KeyCode::Esc => {
-                job.task.cancel();
-            }
-            KeyCode::Char('c') => {
-                job.task.cancel();
-                panel.start_chrome_login();
-                library.netease_message = Some("Importing NetEase login from Chrome...".into());
-            }
-            KeyCode::Char('r') => {
-                job.task.cancel();
-                panel.start_login()?;
-            }
-            _ => panel.modal = Some(NeteaseModal::Login(job)),
-        },
         NeteaseModal::Search(mut query) => match key {
             KeyCode::Esc => {}
             KeyCode::Enter => {
@@ -862,9 +730,6 @@ pub(super) fn handle_netease_source_key(
             panel.start_chrome_login();
             library.netease_message = Some("Importing NetEase login from Chrome...".into());
         }
-        KeyCode::Char('i') if !panel.is_logged_in() && panel.chrome_login_job.is_none() => {
-            panel.start_login()?;
-        }
         KeyCode::Char('l') if panel.is_logged_in() => {
             panel.start_liked();
             library.netease_message = Some("Loading liked songs...".into());
@@ -910,7 +775,7 @@ pub(super) fn handle_netease_source_key(
                 panel.modal = Some(NeteaseModal::ConfirmDownload);
             }
         }
-        KeyCode::Char('c' | 'i' | 'l' | '/' | 'r' | ' ') | KeyCode::Enter => {
+        KeyCode::Char('c' | 'l' | '/' | 'r' | ' ') | KeyCode::Enter => {
             library.netease_message = Some(netease_sign_in_hint().into());
         }
         _ => {}
