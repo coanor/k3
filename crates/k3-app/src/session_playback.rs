@@ -124,16 +124,35 @@ impl PlaybackEngine<RodioBackend> {
                 self.backend.player = Some(player);
                 return Ok(recorder);
             }
+            // Without JACK, monitoring shares the CPAL backing output. Open it
+            // with the same short period used by latency calibration.
+            #[cfg(target_os = "linux")]
+            {
+                self.backend.player = None;
+                let player = match crate::AudioPlayer::open_for_recording(path, shift) {
+                    Ok(player) => player,
+                    Err(error) => {
+                        let _ = self.load_track(kind, Duration::ZERO, false);
+                        return Err(error);
+                    }
+                };
+                player.set_volume(self.snapshot.volume);
+                self.backend.player = Some(player);
+            }
         }
-        crate::AudioRecorder::start(destination, self.monitor_player(), monitoring)
+        let result = crate::AudioRecorder::start(destination, self.monitor_player(), monitoring);
+        if result.is_err() {
+            self.end_capture();
+        }
+        result
     }
 
-    /// Restore ordinary playback after the recorder releases its duplex stream.
+    /// Restore ordinary playback after the recorder releases its stream.
     pub fn end_capture(&mut self) {
         if self
             .backend
             .player()
-            .is_some_and(crate::AudioPlayer::is_duplex)
+            .is_some_and(crate::AudioPlayer::recording_output)
         {
             self.backend.player = None;
             if let Some(track) = self.snapshot.track {
