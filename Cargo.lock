@@ -3687,6 +3687,7 @@ dependencies = [
  "lofty",
  "open",
  "rfd",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "slint",
@@ -3696,6 +3697,7 @@ dependencies = [
  "trash",
  "uuid",
  "walkdir",
+ "win32job",
 ]
 
 [[package]]

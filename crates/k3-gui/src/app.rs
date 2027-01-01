@@ -57,6 +57,7 @@ struct AppData {
     lyrics_context: Option<LyricsContext>,
     lyrics_choices: Vec<LyricsChoice>,
     separation_running: bool,
+    separation_task: Option<separation::Task>,
     active_separation_project: Option<PathBuf>,
     reopen_after_separation: Option<Uuid>,
     selected_separation_sources: Vec<SelectedSeparation>,
@@ -216,6 +217,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         lyrics_context: None,
         lyrics_choices: Vec::new(),
         separation_running: false,
+        separation_task: None,
         active_separation_project: None,
         reopen_after_separation: None,
         selected_separation_sources: Vec::new(),
@@ -255,6 +257,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let ui_result = ui.run();
+    shutdown_separation(&data);
     ui.invoke_cancel_calibration();
     netease_cancelled.store(true, Ordering::Release);
     let recording_result = finish_recording_on_close(&ui, &recording);
@@ -283,6 +286,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err(error.into());
     }
     Ok(())
+}
+
+fn shutdown_separation(data: &Mutex<AppData>) {
+    let task = data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .separation_task
+        .take();
+    if let Some(task) = task {
+        task.shutdown();
+    }
 }
 
 fn finish_recording_on_close(
@@ -912,6 +926,26 @@ fn install_separation_callbacks(
     install_choose_separation_source(ui, data);
     install_queue_selected_sources(ui, data);
     install_start_separation(ui, data, playback, settings_writer);
+    let state = Arc::clone(data);
+    ui.on_pause_separation(move |pause| {
+        if let Ok(state) = state.lock()
+            && let Some(task) = &state.separation_task
+        {
+            task.send(if pause {
+                separation::Control::Pause
+            } else {
+                separation::Control::Resume
+            });
+        }
+    });
+    let state = Arc::clone(data);
+    ui.on_stop_separation(move || {
+        if let Ok(state) = state.lock()
+            && let Some(task) = &state.separation_task
+        {
+            task.send(separation::Control::Stop);
+        }
+    });
 }
 
 fn select_separation_sources(
@@ -1204,13 +1238,16 @@ fn install_start_separation(
         }
         show_separation_started(&ui, &request);
         publish_projects(&ui, &data, ui.get_search_query().as_str());
-        run_separation_task(
+        let task = run_separation_task(
             weak.clone(),
             Arc::clone(&data),
             settings_writer.clone(),
             request,
             script,
         );
+        data.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .separation_task = Some(task);
     });
 }
 
@@ -1238,6 +1275,9 @@ fn unload_for_separation(
 
 fn show_separation_started(ui: &K3Window, request: &SeparationRequest) {
     ui.set_separation_state(SeparationState::Running);
+    ui.set_separation_pause_requested(false);
+    ui.set_separation_paused(false);
+    ui.set_separation_stopping(false);
     ui.set_separation_progress(-1.0);
     ui.set_separation_stage(separation::ProgressPhase::Preparing.label().into());
     ui.set_separation_elapsed_seconds(0);
@@ -1255,15 +1295,17 @@ fn run_separation_task(
     settings_writer: SettingsWriterHandle,
     request: SeparationRequest,
     script: PathBuf,
-) {
-    thread::spawn(move || {
+) -> separation::Task {
+    separation::Task::spawn(move |commands| {
         let root = request.projects_root.clone();
         let progress_ui = weak.clone();
-        let result = separation::run(&request, &script, move |progress| {
+        let result = separation::run(&request, &script, &commands, move |progress| {
             let weak = progress_ui.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_separation_stage(progress.phase.label().into());
+                    ui.set_separation_pause_requested(progress.pause_requested);
+                    ui.set_separation_paused(progress.paused);
                     ui.set_separation_progress(progress.fraction.unwrap_or(-1.0));
                     ui.set_separation_elapsed_seconds(
                         i32::try_from(progress.elapsed.as_secs()).unwrap_or(i32::MAX),
@@ -1276,9 +1318,11 @@ fn run_separation_task(
             if let Ok(mut state) = data.lock() {
                 state.separation_running = false;
                 state.active_separation_project = None;
+                state.separation_task = None;
                 reopen_id = state.reopen_after_separation.take();
                 match &result {
-                    Ok(_) => state.separation_completed += 1,
+                    Ok(Some(_)) => state.separation_completed += 1,
+                    Ok(None) => {}
                     Err(error) => state
                         .separation_errors
                         .push(format!("{}: {error}", request.source.display())),
@@ -1289,7 +1333,13 @@ fn run_separation_task(
             };
             publish_projects(&ui, &data, ui.get_search_query().as_str());
             match result {
-                Ok(_) => {
+                Ok(None) => {
+                    ui.set_separation_state(SeparationState::Idle);
+                    ui.set_separation_message(
+                        "Separation stopped. Separate again to retry.".into(),
+                    );
+                }
+                Ok(Some(_)) => {
                     ui.set_separation_state(SeparationState::Success);
                     ui.set_separation_message(
                         "Separation complete. Select the song in the project list.".into(),
@@ -1312,7 +1362,7 @@ fn run_separation_task(
             }
             start_next_queued_separation(&ui, &data);
         });
-    });
+    })
 }
 
 fn queue_netease_separation(

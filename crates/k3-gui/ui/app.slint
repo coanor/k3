@@ -312,6 +312,9 @@ export component K3Window inherits Window {
     in-out property <string> separation-message;
     in property <float> separation-progress: -1;
     in property <string> separation-stage;
+    in property <bool> separation-pause-requested;
+    in property <bool> separation-paused;
+    in-out property <bool> separation-stopping;
     in property <string> separation-current-song;
     in property <int> separation-elapsed-seconds;
     in-out property <bool> netease-accepted: false;
@@ -424,6 +427,8 @@ export component K3Window inherits Window {
     callback choose-separation-source;
     callback queue-selected-sources(int);
     callback start-separation(string, int, int, bool, string);
+    callback pause-separation(bool);
+    callback stop-separation();
     callback accept-netease-risk;
     callback netease-login-chrome;
     callback netease-logout;
@@ -981,6 +986,11 @@ export component K3Window inherits Window {
                         progress: root.separation-progress;
                         elapsed: root.format-time(root.separation-elapsed-seconds);
                         queued: root.separation-queued-count;
+                        pause-requested: root.separation-pause-requested;
+                        paused: root.separation-paused;
+                        stopping: root.separation-stopping;
+                        toggle-pause => { root.pause-separation(!root.separation-pause-requested); }
+                        stop => { root.separation-stopping = true; root.stop-separation(); }
                         clickable: true;
                         activated => { root.separation-panel-open = true; }
                     }
@@ -1359,6 +1369,11 @@ export component K3Window inherits Window {
                                     progress: root.separation-progress;
                                     elapsed: root.format-time(root.separation-elapsed-seconds);
                                     queued: root.separation-queued-count;
+                                    pause-requested: root.separation-pause-requested;
+                                    paused: root.separation-paused;
+                                    stopping: root.separation-stopping;
+                                    toggle-pause => { root.pause-separation(!root.separation-pause-requested); }
+                                    stop => { root.separation-stopping = true; root.stop-separation(); }
                                 }
                                 Text {
                                     text: Strings.separation-copy;

@@ -14,6 +14,22 @@ from k3_separator.worker import serve
 
 
 class ProgressTests(unittest.TestCase):
+    def test_pause_is_acknowledged_until_request_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "progress.json"
+            request = path.with_suffix(".pause")
+            acknowledgement = path.with_suffix(".paused")
+            request.touch()
+
+            def resume(_seconds):
+                self.assertTrue(acknowledgement.is_file())
+                request.unlink()
+
+            with patch("k3_separator.progress.time.sleep", side_effect=resume) as wait:
+                ProgressReporter(path).stage("separating_vocals")
+                wait.assert_called_once()
+            self.assertFalse(acknowledgement.exists())
+
     def test_inference_progress_handles_split_writes_and_preserves_stderr(self):
         chunks = ["\r  0%|          |", "\r 3", "7%|███       | 37/100", "\r100%|██████████|\n"]
         with tempfile.TemporaryDirectory() as directory:

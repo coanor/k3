@@ -6,12 +6,71 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from k3_separator.models import SeparationModel
-from k3_separator.runtime import AudioSeparatorRuntime
+from k3_separator.models import ModelRegistry, SeparationModel
+from k3_separator.runtime import AudioSeparatorRuntime, RuntimeResult
+from k3_separator.service import SeparationService
 from k3_separator.errors import WorkerError
 
 
 class AudioSeparatorRuntimeTests(unittest.TestCase):
+    @patch.dict(os.environ, K3_SEPARATION_SCRATCH_ID="1" * 32)
+    def test_retry_keeps_only_a_verified_complete_primary_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "song.wav"
+            source.write_bytes(b"source")
+            stems = root / "stems"
+            runtime = AudioSeparatorRuntime(root / "models", device="cpu")
+            registry = ModelRegistry.load()
+            service = SeparationService(registry, runtime)
+            params = {"input_path": str(source), "output_dir": str(stems), "profile": "fast"}
+            model = registry.select("fast", None)
+            calls = []
+            interrupted = True
+
+            def separate_once(audio, folder, selected, options, kind="vocals"):
+                calls.append(kind)
+                if kind == "backing_vocals":
+                    self.assertEqual(audio.read_bytes(), b"vocals")
+                    if interrupted:
+                        raise WorkerError("separation_failed", "interrupted")
+                vocals = folder / "vocals.wav"
+                backing = folder / "accompaniment.wav"
+                vocals.write_bytes(b"vocals")
+                backing.write_bytes(b"backing")
+                return RuntimeResult(vocals, backing, "a" * 64)
+
+            request = {"id": 1, "method": "separate", "params": params}
+            with (patch.object(runtime, "_separate_once", side_effect=separate_once),
+                  patch.object(runtime, "_checkpoint_digest", return_value="a" * 64) as digest,
+                  patch.object(runtime, "_sum_audio", side_effect=lambda _, dest: dest.write_bytes(b"mix"))):
+                self.assertRaisesRegex(WorkerError, "interrupted", service.handle, request)
+                self.assertEqual(["vocals", "backing_vocals"], calls)
+                calls.clear()
+                self.assertRaisesRegex(WorkerError, "interrupted", service.handle, request)
+                digest.assert_called_with(model)
+                self.assertEqual(["backing_vocals"], calls)
+                calls.clear()
+                digest.return_value = "b" * 64
+                self.assertRaisesRegex(WorkerError, "interrupted", service.handle, request)
+                self.assertEqual(["vocals", "backing_vocals"], calls)
+                digest.return_value = "a" * 64
+                for change in [
+                    lambda: source.write_bytes(b"changed"),
+                    lambda: params.update(options={"segment_size": 128}),
+                    lambda: (stems / ".k3-primary-vocals.wav").write_bytes(b"broken"),
+                    lambda: (stems / ".k3-primary-v1.json").write_bytes(b"partial"),
+                ]:
+                    change()
+                    calls.clear()
+                    self.assertRaisesRegex(WorkerError, "interrupted", service.handle, request)
+                    self.assertEqual(["vocals", "backing_vocals"], calls)
+                interrupted = False
+                calls.clear()
+                self.assertTrue(Path(service.handle(request)["vocals"]).is_file())
+                self.assertEqual(["backing_vocals"], calls)
+                self.assertFalse(list(stems.glob(".k3-*")))
+
     def test_device_choice_enforces_cpu_or_gpu_and_auto_can_fall_back(self):
         import torch  # Preserve native imports before patch.dict snapshots modules.
 

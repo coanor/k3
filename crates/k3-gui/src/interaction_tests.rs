@@ -241,6 +241,7 @@ fn app_data_with_projects(projects: Vec<ProjectSummary>, selected_id: Uuid) -> A
         lyrics_context: None,
         lyrics_choices: Vec::new(),
         separation_running: false,
+        separation_task: None,
         active_separation_project: None,
         reopen_after_separation: None,
         selected_separation_sources: Vec::new(),

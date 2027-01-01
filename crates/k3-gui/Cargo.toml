@@ -22,6 +22,12 @@ trash = "=5.4.2"
 uuid.workspace = true
 walkdir = "2.5.0"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.4", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2.0.3"
+
 [dev-dependencies]
 slint = { version = "=1.17.1", default-features = false, features = ["renderer-software"] }
 tempfile.workspace = true

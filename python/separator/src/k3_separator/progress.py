@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Iterator, TextIO
 
@@ -54,6 +55,16 @@ class ProgressReporter:
                 encoding="utf-8",
             )
             os.replace(temporary, self._path)
+            # Windows jobs pause cooperatively between stages and inference steps.
+            request = self._path.with_suffix(".pause")
+            if request.is_file():
+                paused = self._path.with_suffix(".paused")
+                paused.touch()
+                try:
+                    while request.is_file():
+                        time.sleep(0.1)
+                finally:
+                    paused.unlink(missing_ok=True)
         except OSError as error:
             # 进度不可写不应中断音轨分离，诊断仍进入原有 stderr 日志。
             self._path = None

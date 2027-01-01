@@ -217,6 +217,24 @@ msgstr "准备就绪"
 msgid "Playing"
 msgstr "播放中"
 
+msgid "Resume"
+msgstr "继续"
+
+msgid "Pausing…"
+msgstr "正在暂停…"
+
+msgid "Stopping…"
+msgstr "正在停止…"
+
+msgid "Stop current separation"
+msgstr "停止当前分离"
+
+msgid "Separation stopped. Separate again to retry."
+msgstr "分离已停止。选择「重新分离」即可重试。"
+
+msgid "Could not control separation: {error}"
+msgstr "无法控制分离任务：{error}"
+
 msgid "Paused"
 msgstr "已暂停"
 

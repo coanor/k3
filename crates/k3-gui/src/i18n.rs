@@ -74,6 +74,7 @@ const TEMPLATES: &[&str] = &[
     "Destination already exists but is not a K3 project: {path}",
     "Separation script is missing: {path}",
     "Could not start the separation script: {error}",
+    "Could not control separation: {error}",
     "{name}: {error}",
 ];
 

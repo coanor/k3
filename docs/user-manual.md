@@ -193,6 +193,16 @@ You can add more songs while K3 works. The progress card shows the current song 
 its percentage is for the current processing stage. Press **Esc** to return to playback:
 preparation continues in the background. Click the progress card to reopen it.
 
+Use **Pause** and **Resume** on either progress card to continue from the same point.
+Pausing keeps the model in memory and holds the queue. On Windows, the worker pauses
+at its next progress update. **Stop** ends the current song and starts the next queued
+song. Closing K3 stops the active job and clears the queue.
+
+To retry after stopping or closing K3, right-click the project and choose **Separate
+again…**. For two-pass separation, K3 saves the completed first pass under `stems`.
+If the source, model, device and settings still match, K3 can skip straight to backing
+vocals. An interrupted pass starts over. K3 removes the temporary tracks on success.
+
 You can play or record another project during preparation. A project whose stems are being
 replaced is temporarily unavailable. **Replace stems** or **Queue & replace** recreates tracks
 from that project's **saved original audio**, keeping lyrics and recordings. A newly selected
