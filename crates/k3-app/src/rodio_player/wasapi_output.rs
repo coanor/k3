@@ -260,6 +260,7 @@ mod tests {
             }],
             lyrics: None,
             key_shift_semitones: 0,
+            take: None,
             document_revision: None,
         };
         playback.execute(PlaybackCommand::Load(project));

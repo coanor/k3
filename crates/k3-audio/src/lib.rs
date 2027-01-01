@@ -130,9 +130,12 @@ fn sample_count(
     sample_rate: SampleRate,
     channels: ChannelCount,
 ) -> Option<usize> {
+    // Decoder timestamps can be a fraction of a nanosecond short of a frame.
+    // Round to the nearest frame before expanding to interleaved samples.
     let frames = duration
         .as_nanos()
         .checked_mul(u128::from(sample_rate.get()))?
+        .checked_add(500_000_000)?
         / 1_000_000_000;
     usize::try_from(frames.checked_mul(u128::from(channels.get()))?).ok()
 }
@@ -151,6 +154,16 @@ mod tests {
             input.clone(),
         );
         assert_eq!(PitchShiftSource::new(source, 0).collect::<Vec<_>>(), input);
+    }
+
+    #[test]
+    fn fractional_decoder_timestamps_keep_the_last_stereo_frame() {
+        let count = super::sample_count(
+            std::time::Duration::from_nanos(6_299_999_999),
+            SampleRate::new(16_000).unwrap(),
+            ChannelCount::new(2).unwrap(),
+        );
+        assert_eq!(count, Some(100_800 * 2));
     }
 
     #[test]

@@ -222,7 +222,9 @@ impl GuiRecordingController {
                 ))
             }
             PlaybackCommand::SetKeyShift(semitones) => {
-                if active.session.set_key_shift_semitones(semitones).is_ok() {
+                if active.playback.selected_track() != SessionTrackKind::Take
+                    && active.session.set_key_shift_semitones(semitones).is_ok()
+                {
                     let _ = active.playback.set_key_shift(semitones);
                 }
                 active.playback.snapshot()

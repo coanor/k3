@@ -31,6 +31,7 @@ mod rodio_backend;
 mod rodio_player;
 mod session_playback;
 mod take_audio;
+mod take_pitch;
 pub mod updates;
 
 pub use audio_config::RecordingRoute;
@@ -279,6 +280,22 @@ impl ProjectTrack {
     }
 }
 
+/// The take whose file is loaded, including the shift already baked into it.
+#[derive(Clone, Debug)]
+pub struct LoadedTake {
+    pub id: String,
+    pub transpose_semitones: i8,
+}
+
+impl From<&k3_core::Take> for LoadedTake {
+    fn from(take: &k3_core::Take) -> Self {
+        Self {
+            id: take.id().to_owned(),
+            transpose_semitones: take.transpose_semitones(),
+        }
+    }
+}
+
 /// Project data prepared for playback without exposing JSON or repository details.
 #[derive(Clone, Debug)]
 pub struct LoadedProject {
@@ -288,6 +305,7 @@ pub struct LoadedProject {
     pub tracks: Vec<ProjectTrack>,
     pub lyrics: Option<LyricsTimeline>,
     pub key_shift_semitones: i8,
+    pub take: Option<LoadedTake>,
     pub document_revision: Option<ProjectRevision>,
 }
 
@@ -332,6 +350,7 @@ impl LoadedProject {
             .take(take_id)
             .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
         let mut loaded = Self::from_project_with_lyrics(project)?;
+        loaded.take = Some(take.into());
         let path = take
             .mix_audio()
             .unwrap_or_else(|| take.dry_audio())
@@ -386,6 +405,7 @@ impl LoadedProject {
             tracks,
             lyrics: None,
             key_shift_semitones: project.key_shift_semitones(),
+            take: project.takes().last().map(Into::into),
             document_revision: project.document_revision().cloned(),
         }
     }

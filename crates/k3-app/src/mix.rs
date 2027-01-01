@@ -82,7 +82,6 @@ pub fn ensure_take_render_with_progress(
         .ok_or_else(|| format!("take is not part of this project: {take_id}"))?;
     if take.effect_preset() == preset
         && !take.latency_changed(project.latency_compensation_ms())
-        && take.rendered_key_semitones() == project.key_shift_semitones()
         && take
             .mix_audio()
             .is_some_and(|path| path.resolve(project.root()).is_file())
@@ -92,14 +91,14 @@ pub fn ensure_take_render_with_progress(
     render_and_save_take_with_progress(project, take_id, preset, progress).map(Some)
 }
 
-struct PreparedTakeRender {
+pub(crate) struct PreparedTakeRender {
     path: PathBuf,
     relative_path: ProjectPath,
     committed: bool,
 }
 
 impl PreparedTakeRender {
-    fn commit(
+    pub(crate) fn commit(
         mut self,
         project: &mut Project,
         take_id: &str,
@@ -127,7 +126,7 @@ impl Drop for PreparedTakeRender {
     }
 }
 
-fn prepare_take_render(
+pub(crate) fn prepare_take_render(
     project: &Project,
     take_id: &str,
     preset: VocalEffectPreset,
@@ -165,7 +164,7 @@ fn prepare_take_render(
         &take.dry_audio().resolve(project.root()),
         &staged,
         take.compensation_ms(project.latency_compensation_ms()),
-        project.key_shift_semitones(),
+        take.rendered_key_semitones(),
         MixOptions {
             preset,
             percent: take.vocal_level_percent(),
@@ -174,6 +173,15 @@ fn prepare_take_render(
         },
         progress,
     )?;
+    // Always start from the dry capture and the original backing key. Shifting
+    // the complete mix keeps both parts on the same time-stretch timeline.
+    let staged = if take.transpose_semitones() == 0 {
+        staged
+    } else {
+        let shifted = tempfile::NamedTempFile::new_in(&takes)?.into_temp_path();
+        transpose_mix(&staged, &shifted, take.transpose_semitones())?;
+        shifted
+    };
     if extension == "wav" {
         staged.persist_noclobber(&rendered.path)?;
     } else {
@@ -181,6 +189,27 @@ fn prepare_take_render(
         crate::take_audio::encode(&staged, &rendered.path)?;
     }
     Ok(rendered)
+}
+
+fn transpose_mix(input: &Path, output: &Path, semitones: i8) -> Result<(), Box<dyn Error>> {
+    let decoder = Decoder::try_from(File::open(input)?)?;
+    let spec = hound::WavSpec {
+        channels: decoder.channels().get(),
+        sample_rate: decoder.sample_rate().get(),
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(output, spec)?;
+    let mut peak = 0.0_f32;
+    for sample in PitchShiftSource::new(decoder, semitones) {
+        peak = peak.max(sample.abs());
+        writer.write_sample(sample)?;
+    }
+    writer.finalize()?;
+    if peak > MIX_PEAK {
+        attenuate_mix(output, MIX_PEAK / peak)?;
+    }
+    Ok(())
 }
 
 /// Renders the recorded interval with the backing at the requested key.
@@ -1007,7 +1036,7 @@ mod tests {
         let reopened = repository.open(&root).unwrap();
         let saved = reopened.take("take-1").unwrap();
         assert_eq!(saved.effect_preset(), VocalEffectPreset::Theater);
-        assert_eq!(saved.rendered_key_semitones(), 2);
+        assert_eq!(saved.rendered_key_semitones(), 0);
         assert_eq!(saved.mix_audio().unwrap().resolve(&root), theater.path);
         assert_eq!(fs::read_dir(root.join("takes")).unwrap().count(), 2);
 
@@ -1022,16 +1051,12 @@ mod tests {
             .is_none()
         );
         project.set_key_shift_semitones(-12).unwrap();
-        let shifted = ensure_take_render(project, "take-1", VocalEffectPreset::Theater)
-            .unwrap()
-            .expect("changed key must rebuild the mix before playback");
-        assert_ne!(shifted.path, theater.path);
-        assert_eq!(
-            project.take("take-1").unwrap().rendered_key_semitones(),
-            -12
+        assert!(
+            ensure_take_render(project, "take-1", VocalEffectPreset::Theater)
+                .unwrap()
+                .is_none()
         );
-        assert!(!theater.path.exists());
-        fs::remove_file(&shifted.path).unwrap();
+        fs::remove_file(&theater.path).unwrap();
         assert!(
             ensure_take_render(project, "take-1", VocalEffectPreset::Theater)
                 .unwrap()

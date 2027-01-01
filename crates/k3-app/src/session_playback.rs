@@ -29,6 +29,11 @@ impl PlaybackEngine<RodioBackend> {
     }
 
     #[must_use]
+    pub fn saving_take_key(&self) -> bool {
+        self.pending_shift.is_some()
+    }
+
+    #[must_use]
     pub fn position(&self) -> Duration {
         self.snapshot.position
     }
@@ -62,7 +67,8 @@ impl PlaybackEngine<RodioBackend> {
     }
 
     pub fn refresh_stream_error(&mut self) {
-        self.execute(PlaybackCommand::Refresh);
+        // The TUI polls take renders separately so it owns the updated document.
+        let _ = self.refresh();
     }
 
     pub fn adjust_volume(&mut self, delta: f32) {
@@ -164,23 +170,12 @@ impl PlaybackEngine<RodioBackend> {
     /// # Errors
     ///
     /// Returns an audio error when the take cannot be opened.
-    pub fn play_take(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
-        let project = self.project.as_mut().ok_or("playback is unavailable")?;
-        if let Some(track) = project
-            .tracks
-            .iter_mut()
-            .find(|track| track.kind == TrackKind::Take)
-        {
-            track.path = Some(path.to_path_buf());
-        } else {
-            project.tracks.push(ProjectTrack {
-                kind: TrackKind::Take,
-                path: Some(path.to_path_buf()),
-            });
+    pub fn play_take(&mut self, project: &Project, take_id: &str) -> Result<(), Box<dyn Error>> {
+        let loaded = LoadedProject::from_project_with_lyrics_for_take(project, take_id)?;
+        let snapshot = self.execute(PlaybackCommand::LoadTake(loaded));
+        if let Some(error) = snapshot.error {
+            return Err(error.into());
         }
-        self.snapshot.tracks.clone_from(&project.tracks);
-        self.load_track(TrackKind::Take, Duration::ZERO, true)?;
-        self.snapshot.track = Some(TrackKind::Take);
         Ok(())
     }
 

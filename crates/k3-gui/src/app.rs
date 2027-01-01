@@ -265,6 +265,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     pump_running.store(false, Ordering::Release);
     let _ = snapshot_listener.join();
+    // Flush the final key edit even if a detached UI task still owns the service.
+    let unloaded = playback.execute(PlaybackCommand::Unload);
     let physical = ui.window().size();
     let logical = physical.to_logical(ui.window().scale_factor());
     if let Ok(mut data) = data.lock() {
@@ -277,6 +279,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     settings_writer.finish();
     ui_result?;
     recording_result?;
+    if let Some(error) = unloaded?.error {
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -1711,7 +1716,7 @@ fn request_project_open(
     };
     if let Some(ui) = ui.upgrade() {
         if take_playback.is_some() {
-            ui.set_take_busy(true);
+            ui.set_take_operation_running(true);
         }
         ui.set_opening_saved_take(take_playback == Some(TakePlayback::SavedPaused));
         if take_playback == Some(TakePlayback::KeepPosition) {
@@ -2127,7 +2132,7 @@ fn install_delete_take_callbacks(
         if !valid {
             return;
         }
-        window.set_take_busy(true);
+        window.set_take_operation_running(true);
         window.set_recording_message("Deleting selected take…".into());
         begin_project_load(&window);
         let data = Arc::clone(&data);
@@ -2183,7 +2188,7 @@ fn delete_selected_take(
                         .map(|take| take.id().to_owned());
                 }
             }
-            window.set_take_busy(false);
+            window.set_take_operation_running(false);
             window.set_take_effect_message(SharedString::default());
             request_project_open(
                 &weak,
@@ -2611,12 +2616,33 @@ fn install_playback_callbacks(
         });
     }
 
+    install_key_callbacks(ui, playback, recording);
+    install_track_switch_callback(ui, data, playback, recording);
+}
+
+fn install_key_callbacks(
+    ui: &K3Window,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+) {
+    {
+        let ui = ui.as_weak();
+        let playback = Arc::clone(playback);
+        ui.unwrap().on_adjust_key(move |delta| {
+            if let Ok(delta) = i8::try_from(delta) {
+                dispatch_playback(&ui, &playback, PlaybackCommand::AdjustKeyShift(delta));
+            }
+        });
+    }
     {
         let ui = ui.as_weak();
         let playback = Arc::clone(playback);
         let recording = Arc::clone(recording);
         ui.unwrap().on_set_key(move |semitones| {
-            if ui.upgrade().is_some_and(|window| window.get_take_busy()) {
+            if ui
+                .upgrade()
+                .is_some_and(|window| window.get_take_operation_running())
+            {
                 return;
             }
             let Ok(semitones) = i8::try_from(semitones) else {
@@ -2629,8 +2655,6 @@ fn install_playback_callbacks(
             dispatch_playback(&ui, &playback, PlaybackCommand::SetKeyShift(semitones));
         });
     }
-
-    install_track_switch_callback(ui, data, playback, recording);
 }
 
 fn install_track_switch_callback(
@@ -2919,7 +2943,7 @@ fn open_project(
                     ui.set_opening_saved_take(loaded.is_ok());
                     ui.set_take_effect_message(SharedString::default());
                 }
-                ui.set_take_busy(false);
+                ui.set_take_operation_running(false);
             }
             let PreparedPlayback {
                 command,
@@ -3404,6 +3428,7 @@ fn apply_transport_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
     ui.set_duration_seconds(snapshot.duration.map_or(0.0, |value| value.as_secs_f32()));
     ui.set_volume(snapshot.volume);
     ui.set_key_shift(i32::from(snapshot.key_shift_semitones));
+    ui.set_saving_take_key(snapshot.saving_take_key);
     ui.set_playback_state(playback_state(snapshot.status));
     if let Some(track) = snapshot.track {
         ui.set_active_track(match track {

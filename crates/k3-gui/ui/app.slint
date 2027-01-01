@@ -256,6 +256,8 @@ export component K3Window inherits Window {
     in property <float> duration-seconds: 0;
     in-out property <float> volume: 1;
     in property <int> key-shift: 0;
+    property <bool> key-ready: root.playback-ready && !root.take-operation-running
+        && !(root.recording-active && root.active-track == TrackSelection.take);
     property <int> min-key-shift: -12;
     in property <TrackSelection> active-track: TrackSelection.original;
     in property <bool> original-available: false;
@@ -269,7 +271,9 @@ export component K3Window inherits Window {
     in-out property <int> effect-index: 0;
     in property <[string]> take-options;
     in-out property <int> selected-take-index: 0;
-    in property <bool> take-busy: false;
+    in property <bool> take-operation-running: false;
+    in property <bool> saving-take-key: false;
+    out property <bool> take-busy: root.take-operation-running || root.saving-take-key;
     in property <string> take-effect-message;
     in-out property <bool> monitoring: true;
     in-out property <int> recording-format;
@@ -381,6 +385,14 @@ export component K3Window inherits Window {
     pure callback localize-message(string, int) -> string;
     localize-message(source, _language) => { return source; }
     callback set-key(int);
+    callback adjust-key(int);
+    function step-key(delta: int) {
+        if (root.recording-active) {
+            root.set-key(clamp(root.key-shift + delta, root.min-key-shift, 6));
+        } else {
+            root.adjust-key(delta);
+        }
+    }
     callback switch-track(TrackSelection);
     callback seek-lyric(float);
     callback recording-command(bool);
@@ -602,9 +614,9 @@ export component K3Window inherits Window {
             if (event.text == Key.Delete && root.take-options.length > 0 && !root.recording-active && !root.take-busy && !root.loading && !root.current-project-separating) {
                 root.begin-delete-take(); return accept;
             }
-            if (event.text == "," && root.playback-ready && root.key-shift > root.min-key-shift) { root.set-key(root.key-shift - 1); return accept; }
-            if (event.text == "." && root.playback-ready && root.key-shift < 6) { root.set-key(root.key-shift + 1); return accept; }
-            if (event.text == "/" && root.playback-ready && root.key-shift != 0) { root.set-key(0); return accept; }
+            if (event.text == "," && root.key-ready) { root.step-key(-1); return accept; }
+            if (event.text == "." && root.key-ready) { root.step-key(1); return accept; }
+            if (event.text == "/" && root.key-ready) { root.set-key(0); return accept; }
             if (event.text == "l" && root.playback-ready && !root.recording-active) {
                 root.begin-lyrics-search(); return accept;
             }
@@ -1797,8 +1809,8 @@ export component K3Window inherits Window {
                             ActionButton {
                                 width: 36px;
                                 label: Strings.decrease-key;
-                                enabled: root.playback-ready && root.key-shift > root.min-key-shift;
-                                clicked => { root.set-key(root.key-shift - 1); }
+                                enabled: root.key-ready && root.key-shift > root.min-key-shift;
+                                clicked => { root.step-key(-1); }
                             }
                             Rectangle {
                                 width: 40px;
@@ -1818,13 +1830,13 @@ export component K3Window inherits Window {
                             ActionButton {
                                 width: 36px;
                                 label: Strings.increase-key;
-                                enabled: root.playback-ready && root.key-shift < 6;
-                                clicked => { root.set-key(root.key-shift + 1); }
+                                enabled: root.key-ready && root.key-shift < 6;
+                                clicked => { root.step-key(1); }
                             }
                             ActionButton {
                                 width: 50px;
                                 label: Strings.reset-key;
-                                enabled: root.playback-ready && root.key-shift != 0;
+                                enabled: root.key-ready && root.key-shift != 0;
                                 clicked => { root.set-key(0); }
                             }
                             Rectangle {
@@ -1905,6 +1917,12 @@ export component K3Window inherits Window {
                                 root.show-take-menu(take-menu-anchor.absolute-position.x, take-menu-anchor.absolute-position.y);
                             }
                         }
+                    }
+                    if root.saving-take-key: Text {
+                        text: Strings.saving;
+                        color: Tokens.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
                     }
                     Rectangle { horizontal-stretch: 1; }
                 }

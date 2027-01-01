@@ -216,6 +216,12 @@ Click Play and select a track:
 Use the progress bar to seek, the volume slider to adjust sound, and the key controls to
 raise or lower the song's pitch.
 
+Select **Take** to shift the recorded voice and backing together without changing playback
+speed. Use `,` to lower the key, `.` to raise it and `/` to return to the recorded pitch.
+Each take remembers its own shift from −12 to +6 semitones. You hear the change immediately.
+Wait for **Saving…** to disappear before sharing the updated mix. The original microphone
+recording stays intact. The other tracks share a separate rehearsal key.
+
 For synchronized lyrics, click **Find lyrics**, search by song title or artist, preview a
 result, then click **Use this version**. Search needs internet access. Existing lyrics stay
 unchanged until you save a result. You can cancel without replacing them.
