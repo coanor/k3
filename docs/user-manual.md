@@ -189,9 +189,11 @@ the folder, K3 reports the error and leaves it in place.
 
 Select **Auto (GPU preferred)**, **CPU only**, or **GPU only** in the separation page or Settings. CPU disables GPU inference. GPU reports an error when no compatible accelerator is available; Auto can fall back to CPU. The choice is saved and applies to new jobs.
 
-You can add more songs while K3 works. The progress card shows the current song and queue;
-its percentage is for the current processing stage. Press **Esc** to return to playback:
-preparation continues in the background. Click the progress card to reopen it.
+After you queue songs, K3 returns to the lyrics and continues preparing them in the
+background. If some files were skipped, the panel stays open so you can review the
+message. Press **Esc** to return to the lyrics. Click the progress card to reopen
+the panel and add more songs. The card shows the current song, the queue and the
+percentage completed for the current stage.
 
 Use **Pause** and **Resume** on either progress card to continue from the same point.
 Pausing keeps the model in memory and holds the queue. On Windows, the worker pauses

@@ -1200,7 +1200,9 @@ fn install_queue_selected_sources(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
         } else {
             format!("{summary}\n{}", skipped.join("\n")).into()
         });
-        start_next_queued_separation(&ui, &data);
+        if added > 0 {
+            start_submitted_separations(&ui, &data, !skipped.is_empty());
+        }
     });
 }
 
@@ -1478,6 +1480,15 @@ fn queue_netease_separation(
             project, id, profile, model, true,
         ));
     state.save_queue()
+}
+
+// Only a user submission should change the panel. Advancing the queue in the
+// background must leave a manually reopened panel alone.
+fn start_submitted_separations(ui: &K3Window, data: &Arc<Mutex<AppData>>, has_warnings: bool) {
+    start_next_queued_separation(ui, data);
+    let failed_to_start = ui.get_separation_state() == SeparationState::Error
+        && ui.get_separation_queued_count() == 0;
+    ui.set_separation_panel_open(has_warnings || failed_to_start);
 }
 
 fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {

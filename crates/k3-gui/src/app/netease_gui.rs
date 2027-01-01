@@ -313,6 +313,9 @@ fn install_download_callback(ui: &K3Window, net: &Arc<NetEaseUi>, data: &Arc<Mut
         net.refresh_song_items(&ui);
         ui.set_netease_message(format!("Queued {added} songs for download and separation").into());
         launch_next_download(&ui, &weak, &net, &data);
+        if added > 0 {
+            ui.set_separation_panel_open(false);
+        }
     });
 }
 

@@ -273,8 +273,7 @@ fn install_reseparation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             show_error(&ui, error);
             return;
         }
-        ui.set_separation_panel_open(true);
-        super::start_next_queued_separation(&ui, &data);
+        super::start_submitted_separations(&ui, &data, false);
     });
 }
 
