@@ -19,6 +19,7 @@ pub(crate) enum Control {
 pub(crate) struct Task {
     commands: Sender<Control>,
     worker: JoinHandle<()>,
+    stopping: bool,
 }
 
 impl Task {
@@ -27,11 +28,21 @@ impl Task {
         Self {
             commands,
             worker: thread::spawn(move || run(receiver)),
+            stopping: false,
         }
     }
 
     pub(crate) fn send(&self, command: Control) {
         let _ = self.commands.send(command);
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping
+    }
+
+    pub(crate) fn stop(&mut self) {
+        self.stopping = true;
+        self.send(Control::Stop);
     }
 
     pub(crate) fn shutdown(self) {

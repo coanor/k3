@@ -370,15 +370,28 @@ fn launch_next_download(
                     .ok_or_else(|| NeteaseError::Protocol("cached audio is missing".into())),
                 DownloadOutcome::Unavailable { reason, .. } => Err(NeteaseError::Protocol(reason)),
             });
-        let retryable = outcome.as_ref().is_ok_and(|path| {
-            separation::retryable_unprepared_destination(path, &job.projects_root)
+        let importing = Arc::clone(&data.lock().unwrap().importing);
+        let _guard = importing.lock().unwrap();
+        if net.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        let outcome = outcome.map(|path| {
+            separation::import_download(&path, &job.projects_root).and_then(|(project, id)| {
+                super::queue_netease_separation(
+                    &data,
+                    project,
+                    id,
+                    job.profile_index,
+                    job.quality_model_index,
+                )
+            })
         });
         let _ = slint::invoke_from_event_loop(move || {
             if net.cancelled.load(Ordering::Acquire) {
                 return;
             }
             let Some(ui) = weak.upgrade() else { return };
-            finish_download(&ui, &weak, &net, &data, &job, outcome, retryable);
+            finish_download(&ui, &weak, &net, &data, &job, outcome);
         });
     });
 }
@@ -389,8 +402,7 @@ fn finish_download(
     net: &Arc<NetEaseUi>,
     data: &Arc<Mutex<AppData>>,
     job: &DownloadJob,
-    outcome: Result<PathBuf, NeteaseError>,
-    retryable: bool,
+    outcome: Result<Result<(), String>, NeteaseError>,
 ) {
     if matches!(outcome, Err(NeteaseError::LoginRequired)) {
         net.downloads.lock().unwrap().pause_active();
@@ -415,66 +427,36 @@ fn finish_download(
         net.downloaded_ids.lock().unwrap().insert(job.song.id);
     }
     match outcome {
-        Ok(path) => match separation::destination(&path, &job.projects_root) {
-            Ok((_, true)) if retryable => {
-                let waiting = super::queue_netease_separation(
-                    ui,
-                    data,
-                    path,
-                    &job.projects_root,
-                    job.profile_index,
-                    job.quality_model_index,
-                    true,
-                );
-                ui.set_netease_message(
-                    format!(
-                        "Retrying separation for {} · {waiting} waiting",
-                        job.song.title
-                    )
-                    .into(),
-                );
+        Ok(imported) => {
+            ui.invoke_refresh_library();
+            super::start_next_queued_separation(ui, data);
+            match imported {
+                Ok(()) => {
+                    let waiting = super::update_separation_queue_count(ui, data);
+                    ui.set_netease_message(
+                        format!(
+                            "Downloaded {} · {waiting} waiting to separate",
+                            job.song.title
+                        )
+                        .into(),
+                    );
+                }
+                Err(error) => {
+                    net.downloads
+                        .lock()
+                        .unwrap()
+                        .issues
+                        .push(format!("{}: {error}", job.song.title));
+                    ui.set_netease_message(
+                        format!(
+                            "Downloaded {} but cannot prepare project: {error}",
+                            job.song.title
+                        )
+                        .into(),
+                    );
+                }
             }
-            Ok((_, true)) => {
-                let issue = format!(
-                    "{}: a same-name project exists; move it before importing this audio",
-                    job.song.title
-                );
-                net.downloads.lock().unwrap().issues.push(issue.clone());
-                ui.set_netease_message(format!("Downloaded, but not separated: {issue}").into());
-            }
-            Ok((_, false)) => {
-                let waiting = super::queue_netease_separation(
-                    ui,
-                    data,
-                    path,
-                    &job.projects_root,
-                    job.profile_index,
-                    job.quality_model_index,
-                    false,
-                );
-                ui.set_netease_message(
-                    format!(
-                        "Downloaded {} · {waiting} waiting to separate",
-                        job.song.title
-                    )
-                    .into(),
-                );
-            }
-            Err(error) => {
-                net.downloads
-                    .lock()
-                    .unwrap()
-                    .issues
-                    .push(format!("{}: {error}", job.song.title));
-                ui.set_netease_message(
-                    format!(
-                        "Downloaded {} but cannot prepare project: {error}",
-                        job.song.title
-                    )
-                    .into(),
-                );
-            }
-        },
+        }
         Err(error) => ui.set_netease_message(
             format!("NetEase download failed for {}: {error}", job.song.title).into(),
         ),

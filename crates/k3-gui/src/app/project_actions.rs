@@ -254,14 +254,19 @@ fn install_reseparation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
                 state.separation_completed = 0;
                 state.separation_errors.clear();
             }
-            state.queued_separations.push_back(super::QueuedSeparation {
-                source: row.path.clone(),
-                project: row.path,
-                project_id: Some(row.id),
-                profile_index: ui.get_separation_profile(),
-                quality_model_index: ui.get_quality_model_index(),
-                allow_replace: true,
-            });
+            state
+                .queued_separations
+                .push_back(super::QueuedSeparation::existing(
+                    row.path,
+                    row.id,
+                    ui.get_separation_profile(),
+                    ui.get_quality_model_index(),
+                    false,
+                ));
+            if state.save_queue().is_err() {
+                state.queued_separations.pop_back();
+                return Err("Cannot save the separation queue");
+            }
             Ok(())
         });
         if let Err(error) = result {

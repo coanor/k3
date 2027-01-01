@@ -11,7 +11,7 @@ export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
 export enum TrackSelection { original, accompaniment, vocals, take }
-export enum ProjectState { ready, repair-needed, separating }
+export enum ProjectState { ready, original, queued, preparing, separating, failed, repair-needed }
 export enum CalibrationState { ready, measuring, success, unreliable, changed, unavailable, read-only }
 export enum RecordingState { idle, starting, recording, stopping, discarding }
 export enum LyricsPanelState { idle, preparing, searching, results, saving }
@@ -878,7 +878,9 @@ export component K3Window inherits Window {
                         vertical-stretch: 1;
                         for project[index] in root.projects: project-row := Rectangle {
                             height: 68px;
-                            property <bool> can-change-background: !root.background-busy && !root.loading && !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
+                            property <bool> processing: project.status == ProjectState.separating || project.status == ProjectState.preparing;
+                            property <bool> busy: processing || project.status == ProjectState.queued;
+                            property <bool> can-change-background: !root.background-busy && !root.loading && !root.recording-active && !root.take-busy && !busy;
                             border-radius: 5px;
                             background: project.selected ? Tokens.raised : project-touch.has-hover ? Tokens.hover : transparent;
                             border-width: project.selected || project-focus.has-focus ? 1px : 0px;
@@ -900,8 +902,13 @@ export component K3Window inherits Window {
                                     overflow: elide;
                                 }
                                 Text {
-                                    text: project.status == ProjectState.separating ? Strings.separating : project.status == ProjectState.ready ? Strings.project-ready : Strings.project-repair-needed;
-                                    color: project.status == ProjectState.separating ? Tokens.cue : project.status == ProjectState.repair-needed ? Tokens.danger : Tokens.faint;
+                                    text: project-row.processing ? Strings.separating
+                                        : project.status == ProjectState.queued ? Strings.queued
+                                        : project.status == ProjectState.failed ? Strings.project-failed
+                                        : project.status == ProjectState.original ? Strings.project-original
+                                        : project.status == ProjectState.ready ? Strings.project-ready : Strings.project-repair-needed;
+                                    color: project-row.processing ? Tokens.cue : project.status == ProjectState.queued ? Tokens.amber
+                                        : project.status == ProjectState.repair-needed || project.status == ProjectState.failed ? Tokens.danger : Tokens.faint;
                                     font-size: 11px;
                                     overflow: elide;
                                 }
@@ -918,7 +925,7 @@ export component K3Window inherits Window {
                                 Menu {
                                     MenuItem {
                                         title: Strings.reseparate-project;
-                                        enabled: project.status == ProjectState.ready && !root.loading && !root.recording-active && !root.take-busy;
+                                        enabled: !project-row.busy && project.status != ProjectState.repair-needed && !root.loading && !root.recording-active && !root.take-busy;
                                         activated => {
                                             root.action-project = project;
                                             root.overlay = Overlay.confirm-project-separation;
@@ -933,7 +940,7 @@ export component K3Window inherits Window {
                                         }
                                         MenuItem {
                                             title: Strings.use-album-cover;
-                                            enabled: project-row.can-change-background && project.status == ProjectState.ready;
+                                            enabled: project-row.can-change-background && project.status != ProjectState.repair-needed;
                                             activated => { root.change-background(project, BackgroundAction.album); }
                                         }
                                         MenuItem {
@@ -957,7 +964,7 @@ export component K3Window inherits Window {
                                     MenuSeparator {}
                                     MenuItem {
                                         title: Strings.delete-project-menu;
-                                        enabled: !root.loading && !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
+                                        enabled: !root.loading && !root.recording-active && !root.take-busy && !project-row.busy;
                                         activated => {
                                             root.action-project = project;
                                             root.overlay = Overlay.confirm-project-delete;

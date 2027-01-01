@@ -196,9 +196,10 @@ preparation continues in the background. Click the progress card to reopen it.
 Use **Pause** and **Resume** on either progress card to continue from the same point.
 Pausing keeps the model in memory and holds the queue. On Windows, the worker pauses
 at its next progress update. **Stop** ends the current song and starts the next queued
-song. Closing K3 stops the active job and clears the queue.
+song. Closing K3 stops the worker and saves the separation queue. When you reopen
+the library, K3 restarts the interrupted job first, then processes the remaining songs in order.
 
-To retry after stopping or closing K3, right-click the project and choose **Separate
+To retry after using **Stop** or after a failure, right-click the project and choose **Separate
 again…**. For two-pass separation, K3 saves the completed first pass under `stems`.
 If the source, model, device and settings still match, K3 can skip straight to backing
 vocals. An interrupted pass starts over. K3 removes the temporary tracks on success.
@@ -358,8 +359,10 @@ then click **Queue selected songs**. Only download songs your account is allowed
 
 Scroll over the song list to browse it, or use **Previous** and **Next** or the **Page Up** and **Page Down** keys. Songs stay selected as you browse.
 
-A yellow check means queued; green means the audio has downloaded. **DOWNLOADED** does not
-mean separation has finished. Prepared songs appear in the project list. You can continue
+A yellow check means queued. A green check means the audio has downloaded. K3 creates
+a project immediately, so you can play the original while the song waits or runs its first
+separation. The project list shows the separation status. K3 saves separation jobs across
+restarts. Downloads that have yet to finish need to be selected again after a restart. You can continue
 adding songs while downloads and separation run. If the session expires, sign in again
 in Chrome and click **Import Chrome login** to resume queued downloads.
 This experimental source may stop working; local audio files remain an alternative.

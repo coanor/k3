@@ -75,6 +75,8 @@ const TEMPLATES: &[&str] = &[
     "Separation script is missing: {path}",
     "Could not start the separation script: {error}",
     "Could not control separation: {error}",
+    "Cannot save the separation queue: {error}",
+    "Cannot open the separation queue: {error}",
     "{name}: {error}",
 ];
 

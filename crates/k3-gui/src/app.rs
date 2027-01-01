@@ -14,7 +14,10 @@ use std::{
 use crate::{
     i18n,
     logging::DiagnosticLog,
-    separation::{self, Profile, SeparationRequest},
+    separation::{
+        self, Profile, SeparationRequest,
+        queue::{QueueStore, QueuedSeparation},
+    },
     settings::{
         GuiLanguage, GuiQualityModel, GuiSeparationDevice, GuiSeparationProfile, GuiSettings,
         GuiTheme, SettingsWriter, SettingsWriterHandle, default_projects_root,
@@ -58,7 +61,10 @@ struct AppData {
     lyrics_choices: Vec<LyricsChoice>,
     separation_running: bool,
     separation_task: Option<separation::Task>,
-    active_separation_project: Option<PathBuf>,
+    active_separation: Option<QueuedSeparation>,
+    queue_store: Option<QueueStore>,
+    importing: Arc<Mutex<()>>,
+    failed_separations: HashSet<PathBuf>,
     reopen_after_separation: Option<Uuid>,
     selected_separation_sources: Vec<SelectedSeparation>,
     queued_separations: VecDeque<QueuedSeparation>,
@@ -68,11 +74,58 @@ struct AppData {
 
 impl AppData {
     fn project_is_separating(&self, id: Uuid) -> bool {
-        self.active_separation_project.as_ref().is_some_and(|path| {
+        self.active_separation.as_ref().is_some_and(|job| {
             self.projects
                 .iter()
-                .any(|project| project.id == id && project.path == *path)
+                .any(|project| project.id == id && project.path == job.project)
         })
+    }
+
+    fn selection_changed(&self, projects: &[ProjectSummary]) -> bool {
+        self.selected_id.as_ref().is_some_and(|id| {
+            projects
+                .iter()
+                .find(|project| project.id == *id)
+                .is_none_or(|project| project.document_revision != self.selected_document_revision)
+        })
+    }
+
+    fn restore_queue(&mut self, root: &Path) {
+        let Some(store) = &mut self.queue_store else {
+            return;
+        };
+        for job in store.restore(root) {
+            if !self.pending(&job.project) {
+                self.queued_separations.push_back(job);
+            }
+        }
+        if let Err(error) = self.save_queue() {
+            self.separation_errors.push(error);
+        }
+    }
+
+    fn pending(&self, path: &Path) -> bool {
+        self.active_separation
+            .iter()
+            .chain(&self.queued_separations)
+            .any(|job| job.project == path)
+    }
+
+    fn save_queue(&self) -> Result<(), String> {
+        if let Some(store) = &self.queue_store {
+            store
+                .save(
+                    self.active_separation.as_ref().filter(|_| {
+                        !self
+                            .separation_task
+                            .as_ref()
+                            .is_some_and(separation::Task::stopping)
+                    }),
+                    &self.queued_separations,
+                )
+                .map_err(|e| format!("Cannot save the separation queue: {e}"))?;
+        }
+        Ok(())
     }
 
     fn project_is_open(&self, path: &Path) -> bool {
@@ -89,15 +142,6 @@ impl AppData {
             })
             .map(|project| project.id)
     }
-}
-
-struct QueuedSeparation {
-    project_id: Option<Uuid>,
-    source: PathBuf,
-    project: PathBuf,
-    profile_index: i32,
-    quality_model_index: i32,
-    allow_replace: bool,
 }
 
 struct SelectedSeparation {
@@ -186,6 +230,21 @@ fn load_settings() -> (GuiSettings, bool) {
     }
 }
 
+fn open_queue_store(ui: &K3Window) -> Option<QueueStore> {
+    GuiSettings::path()
+        .ok()
+        .and_then(|path| match QueueStore::open(&path) {
+            Ok(store) => Some(store),
+            Err(error) => {
+                ui.set_separation_message(
+                    format!("Cannot open the separation queue: {error}").into(),
+                );
+                ui.set_separation_state(SeparationState::Error);
+                None
+            }
+        })
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let (settings, settings_writable) = load_settings();
     let startup = match &settings.projects_root {
@@ -198,6 +257,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let initial_volume = settings.volume;
     let ui = create_window()?;
     configure_window(&ui, &settings)?;
+    let queue_store = open_queue_store(&ui);
 
     let data = Arc::new(Mutex::new(AppData {
         settings,
@@ -218,7 +278,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         lyrics_choices: Vec::new(),
         separation_running: false,
         separation_task: None,
-        active_separation_project: None,
+        active_separation: None,
+        queue_store,
+        importing: Arc::default(),
+        failed_separations: HashSet::new(),
         reopen_after_separation: None,
         selected_separation_sources: Vec::new(),
         queued_separations: VecDeque::new(),
@@ -257,9 +320,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let ui_result = ui.run();
+    netease_cancelled.store(true, Ordering::Release);
     shutdown_separation(&data);
     ui.invoke_cancel_calibration();
-    netease_cancelled.store(true, Ordering::Release);
     let recording_result = finish_recording_on_close(&ui, &recording);
     if let Err(error) = &recording_result
         && let Ok(log) = DiagnosticLog::initialize()
@@ -289,6 +352,9 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn shutdown_separation(data: &Mutex<AppData>) {
+    // Let a local import finish copying and saving its job without waiting on the network.
+    let importing = Arc::clone(&data.lock().unwrap().importing);
+    drop(importing.lock());
     let task = data
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -940,10 +1006,13 @@ fn install_separation_callbacks(
     });
     let state = Arc::clone(data);
     ui.on_stop_separation(move || {
-        if let Ok(state) = state.lock()
-            && let Some(task) = &state.separation_task
+        if let Ok(mut state) = state.lock()
+            && let Some(task) = &mut state.separation_task
         {
-            task.send(separation::Control::Stop);
+            task.stop();
+            if let Err(error) = state.save_queue() {
+                eprintln!("{error}");
+            }
         }
     });
 }
@@ -1086,25 +1155,40 @@ fn install_queue_selected_sources(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
                 ));
                 continue;
             }
-            if state.active_separation_project.as_ref() == Some(&project)
-                || state
-                    .queued_separations
-                    .iter()
-                    .any(|job| job.project == project)
-            {
+            if state.pending(&project) {
                 skipped.push(format!("{name}: already queued or separating"));
                 continue;
             }
             let quality_model_index = state.settings.separation_quality_model.index();
-            state.queued_separations.push_back(QueuedSeparation {
-                project_id: None,
-                source: selected.source,
-                project,
-                profile_index,
-                quality_model_index,
-                allow_replace: selected.allow_replace,
-            });
+            let job = if exists {
+                let Ok(target) = FileProjectRepository.open(&project) else {
+                    skipped.push(format!(
+                        "{name}: destination changed; select the file again"
+                    ));
+                    continue;
+                };
+                QueuedSeparation::existing(
+                    project,
+                    target.id(),
+                    profile_index,
+                    quality_model_index,
+                    false,
+                )
+            } else {
+                QueuedSeparation {
+                    project_id: None,
+                    source: selected.source,
+                    project,
+                    profile_index,
+                    quality_model_index,
+                    initial: true,
+                }
+            };
+            state.queued_separations.push_back(job);
             added += 1;
+        }
+        if let Err(error) = state.save_queue() {
+            skipped.push(error);
         }
         drop(state);
         ui.set_separation_source(SharedString::default());
@@ -1145,6 +1229,38 @@ fn separation_request(
     }
 }
 
+fn prepare_separation(
+    ui: &K3Window,
+    data: &Mutex<AppData>,
+    request: &SeparationRequest,
+) -> Result<(PathBuf, Option<Uuid>), String> {
+    let (project, exists) = request.destination()?;
+    let script = separation::bundled_script()?;
+    let mut state = data
+        .lock()
+        .map_err(|_| "Could not access the project library")?;
+    let job = state
+        .active_separation
+        .as_ref()
+        .ok_or("Could not access the separation queue")?;
+    if state.separation_running || !job.can_start(&request.projects_root) || job.project != project
+    {
+        return Err("The project has changed. Refresh the project list and try again.".into());
+    }
+    if state.take_operation_running && state.project_is_open(&project) {
+        return Err("Wait for take rendering to finish".into());
+    }
+    if ui.get_recording_state() != RecordingState::Idle && state.project_is_open(&project) {
+        return Err("Stop the recording before replacing this project's stems".into());
+    }
+    let reload_id = (exists && !job.initial)
+        .then(|| state.open_project_id(&project))
+        .flatten();
+    state.separation_running = true;
+    state.failed_separations.remove(&project);
+    Ok((script, reload_id))
+}
+
 fn install_start_separation(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -1182,52 +1298,19 @@ fn install_start_separation(
             allow_replace,
             project_id,
         );
-        let (project, exists) = match request.destination() {
-            Ok(destination) => destination,
+        let (script, reload_id) = match prepare_separation(&ui, &data, &request) {
+            Ok(prepared) => prepared,
             Err(error) => {
                 ui.set_separation_state(SeparationState::Error);
                 ui.set_separation_message(error.into());
                 return;
             }
         };
-        let script = match separation::bundled_script() {
-            Ok(script) => script,
-            Err(error) => {
-                ui.set_separation_state(SeparationState::Error);
-                ui.set_separation_message(error.into());
-                return;
-            }
-        };
-        let Ok(mut state) = data.lock() else {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message("Could not access the project library".into());
-            return;
-        };
-        if state.separation_running {
-            return;
-        }
-        if state.take_operation_running && state.project_is_open(&project) {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message("Wait for take rendering to finish".into());
-            return;
-        }
-        if ui.get_recording_state() != RecordingState::Idle && state.project_is_open(&project) {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message(
-                "Stop the recording before replacing this project's stems".into(),
-            );
-            return;
-        }
-        let reload_id = exists.then(|| state.open_project_id(&project)).flatten();
-        state.separation_running = true;
-        state.active_separation_project = Some(project);
-        drop(state);
         if let Some(id) = reload_id
             && let Err(message) = unload_for_separation(&playback, &data, id)
         {
             if let Ok(mut state) = data.lock() {
                 state.separation_running = false;
-                state.active_separation_project = None;
             }
             ui.set_separation_state(SeparationState::Error);
             ui.set_separation_message(message.into());
@@ -1317,7 +1400,14 @@ fn run_separation_task(
             let mut reopen_id = None;
             if let Ok(mut state) = data.lock() {
                 state.separation_running = false;
-                state.active_separation_project = None;
+                if let Some(job) = state.active_separation.take()
+                    && result.is_err()
+                {
+                    state.failed_separations.insert(job.project);
+                }
+                if let Err(error) = state.save_queue() {
+                    state.separation_errors.push(error);
+                }
                 state.separation_task = None;
                 reopen_id = state.reopen_after_separation.take();
                 match &result {
@@ -1366,48 +1456,33 @@ fn run_separation_task(
 }
 
 fn queue_netease_separation(
-    ui: &K3Window,
-    data: &Arc<Mutex<AppData>>,
-    source: PathBuf,
-    projects_root: &Path,
-    profile_index: i32,
-    quality_model_index: i32,
-    allow_replace: bool,
-) -> usize {
-    // The download handler already validated the file and destination.
-    let project = source
-        .file_stem()
-        .map_or_else(|| source.clone(), |name| projects_root.join(name));
-    let Ok(mut state) = data.lock() else {
-        ui.set_separation_message("Could not access the separation queue".into());
-        return 0;
-    };
+    data: &Mutex<AppData>,
+    project: PathBuf,
+    id: Uuid,
+    profile: i32,
+    model: i32,
+) -> Result<(), String> {
+    let mut state = data
+        .lock()
+        .map_err(|_| "Could not access the separation queue")?;
+    if state.pending(&project) {
+        return Ok(());
+    }
     if !state.separation_running && state.queued_separations.is_empty() {
         state.separation_completed = 0;
         state.separation_errors.clear();
     }
-    if state.active_separation_project.as_ref() != Some(&project)
-        && !state
-            .queued_separations
-            .iter()
-            .any(|job| job.project == project)
-    {
-        state.queued_separations.push_back(QueuedSeparation {
-            project_id: None,
-            source,
-            project,
-            profile_index,
-            quality_model_index,
-            allow_replace,
-        });
-    }
-    drop(state);
-    start_next_queued_separation(ui, data);
-    update_separation_queue_count(ui, data)
+    state
+        .queued_separations
+        .push_back(QueuedSeparation::existing(
+            project, id, profile, model, true,
+        ));
+    state.save_queue()
 }
 
 fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
     loop {
+        publish_projects(ui, data, ui.get_search_query().as_str());
         let next = {
             let Ok(mut state) = data.lock() else { return };
             if state.separation_running {
@@ -1429,7 +1504,9 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
                 ui.set_separation_queued_count(i32::try_from(waiting).unwrap_or(i32::MAX));
                 return;
             }
-            state.queued_separations.pop_front()
+            let next = state.queued_separations.pop_front();
+            state.active_separation.clone_from(&next);
+            next
         };
         let Some(next) = next else {
             ui.set_separation_queued_count(0);
@@ -1459,7 +1536,7 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             path_text(&next.source),
             next.profile_index,
             next.quality_model_index,
-            next.allow_replace,
+            next.project_id.is_some(),
             next.project_id
                 .map(|id| id.to_string().into())
                 .unwrap_or_default(),
@@ -1468,6 +1545,11 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             return;
         }
         if let Ok(mut state) = data.lock() {
+            state.active_separation = None;
+            state.failed_separations.insert(next.project.clone());
+            if let Err(error) = state.save_queue() {
+                state.separation_errors.push(error);
+            }
             state.separation_errors.push(format!(
                 "{}: {}",
                 next.source.display(),
@@ -1726,10 +1808,14 @@ fn request_project_open(
     take_id: Option<String>,
     take_playback: Option<TakePlayback>,
 ) {
-    if data
-        .lock()
-        .is_ok_and(|data| data.project_is_separating(id) || data.take_operation_running)
-    {
+    if data.lock().is_ok_and(|data| {
+        (data.project_is_separating(id)
+            && data
+                .active_separation
+                .as_ref()
+                .is_some_and(|job| !job.initial))
+            || data.take_operation_running
+    }) {
         return;
     }
     if recording
@@ -2872,17 +2958,13 @@ fn scan_library(
                             } else {
                                 None
                             };
-                            let project_changed = data.selected_id.as_ref().is_some_and(|id| {
-                                projects
-                                    .iter()
-                                    .find(|project| project.id == *id)
-                                    .is_none_or(|project| {
-                                        project.document_revision != data.selected_document_revision
-                                    })
-                            });
+                            let project_changed = data.selection_changed(&projects);
                             let settings = (intent.adopts_root() && data.settings_writable)
                                 .then(|| data.settings.clone());
                             data.projects = projects;
+                            if !matches!(intent, ScanIntent::Refresh) {
+                                data.restore_queue(&root);
+                            }
                             Some((last_project, project_changed, settings))
                         })
                     else {
@@ -2901,6 +2983,9 @@ fn scan_library(
                     }
                     if let Some(id) = last_project {
                         ui.invoke_open_project(id.into());
+                    }
+                    if !matches!(intent, ScanIntent::Refresh) {
+                        start_next_queued_separation(&ui, &data);
                     }
                 }
                 Err(error) => {
@@ -3334,12 +3419,32 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
             id: project.id.to_string().into(),
             title: project.title.as_str().into(),
             path: path_text(&project.path),
-            status: if data.active_separation_project.as_ref() == Some(&project.path) {
-                ProjectState::Separating
-            } else if project.source_available {
-                ProjectState::Ready
-            } else {
+            status: if !project.source_available {
                 ProjectState::RepairNeeded
+            } else if let Some(active) = data
+                .active_separation
+                .as_ref()
+                .filter(|job| job.project == project.path)
+            {
+                if active.initial {
+                    ProjectState::Preparing
+                } else {
+                    ProjectState::Separating
+                }
+            } else if data
+                .queued_separations
+                .iter()
+                .any(|job| job.project == project.path)
+            {
+                ProjectState::Queued
+            } else if project.separation == k3_app::ProjectSeparation::Failed
+                || data.failed_separations.contains(&project.path)
+            {
+                ProjectState::Failed
+            } else if project.separation == k3_app::ProjectSeparation::Original {
+                ProjectState::Original
+            } else {
+                ProjectState::Ready
             },
             selected: data.selected_id == Some(project.id),
         })

@@ -205,6 +205,24 @@ msgstr "刷新專案"
 msgid "Repair needed"
 msgstr "需要修復"
 
+msgid "Original only"
+msgstr "僅原聲"
+
+msgid "Separation failed"
+msgstr "分離失敗"
+
+msgid "A same-name project already exists. Its audio was kept."
+msgstr "同名專案已存在，已保留原音訊。"
+
+msgid "Cannot save the separation queue"
+msgstr "無法儲存分離佇列"
+
+msgid "Cannot save the separation queue: {error}"
+msgstr "無法儲存分離佇列：{error}"
+
+msgid "Cannot open the separation queue: {error}"
+msgstr "無法開啟分離佇列：{error}"
+
 msgid "Ready"
 msgstr "就緒"
 

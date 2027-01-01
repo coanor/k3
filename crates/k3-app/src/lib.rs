@@ -132,9 +132,18 @@ pub struct ProjectSummary {
     pub title: String,
     pub path: PathBuf,
     pub source_available: bool,
+    pub separation: ProjectSeparation,
     pub created_at: Option<SystemTime>,
     pub last_recorded_at: Option<SystemTime>,
     pub document_revision: Option<ProjectRevision>,
+}
+
+/// Saved state, independent of the current session's work queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectSeparation {
+    Original,
+    Ready,
+    Failed,
 }
 
 /// Presentation order for a scanned project library.
@@ -184,6 +193,13 @@ impl ProjectLibrary {
                 id: project.id(),
                 title: project.title().to_owned(),
                 source_available: source.is_some_and(|metadata| metadata.is_file()),
+                separation: match project.separation() {
+                    SeparationState::Ready(_) => ProjectSeparation::Ready,
+                    SeparationState::Failed { .. } => ProjectSeparation::Failed,
+                    SeparationState::NotRequested | SeparationState::Running => {
+                        ProjectSeparation::Original
+                    }
+                },
                 created_at,
                 last_recorded_at: Self::last_recorded_at(&project),
                 document_revision: project.document_revision().cloned(),

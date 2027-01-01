@@ -9,6 +9,7 @@ use std::{
 };
 
 mod process;
+pub(crate) mod queue;
 pub(crate) use process::{Control, Task};
 
 use crate::logging::DiagnosticLog;
@@ -200,21 +201,41 @@ pub(crate) fn destination(source: &Path, projects_root: &Path) -> Result<(PathBu
     Ok((project, exists))
 }
 
-/// A cached download may resume an unfinished project only when it is the same audio.
-pub(crate) fn retryable_unprepared_destination(source: &Path, projects_root: &Path) -> bool {
-    let Ok((project_path, true)) = destination(source, projects_root) else {
-        return false;
+/// Publish downloaded audio as a playable project before it waits for the separator.
+pub(crate) fn import_download(
+    source: &Path,
+    projects_root: &Path,
+) -> Result<(PathBuf, Uuid), String> {
+    let (path, exists) = destination(source, projects_root)?;
+    let project = if exists {
+        retryable_project(source, &path)
+            .ok_or("A same-name project already exists. Its audio was kept.")?
+    } else {
+        FileProjectRepository
+            .create(k3_core::CreateProject {
+                root: path.clone(),
+                song: source.to_owned(),
+                title: None,
+                lyrics: None,
+            })
+            .map_err(|error| error.to_string())?
     };
-    let Ok(project) = FileProjectRepository.open(&project_path) else {
-        return false;
-    };
-    if !matches!(
+    Ok((path, project.id()))
+}
+
+fn retryable_project(source: &Path, path: &Path) -> Option<k3_core::Project> {
+    if path.is_symlink() {
+        return None;
+    }
+    let project = FileProjectRepository.open(path).ok()?;
+    if matches!(
         project.separation(),
         SeparationState::Failed { .. } | SeparationState::NotRequested
-    ) {
-        return false;
+    ) && same_file_contents(source, &project.source_path()).ok()?
+    {
+        return Some(project);
     }
-    same_file_contents(source, &project.source_path()).unwrap_or(false)
+    None
 }
 
 fn same_file_contents(first: &Path, second: &Path) -> std::io::Result<bool> {
@@ -359,8 +380,7 @@ fn platform_command(script: &Path) -> Command {
 #[cfg(test)]
 mod tests {
     use super::{
-        Profile, ProgressFile, ProgressPhase, SeparationRequest, destination,
-        retryable_unprepared_destination,
+        Profile, ProgressFile, ProgressPhase, SeparationRequest, destination, import_download,
     };
     use crate::settings::GuiSeparationDevice;
     use k3_core::{CreateProject, FileProjectRepository, ProjectRepository};
@@ -466,13 +486,13 @@ mod tests {
         });
         fs::write(&document_path, serde_json::to_vec(&document).unwrap()).unwrap();
 
-        assert!(retryable_unprepared_destination(&source, &projects));
+        assert!(import_download(&source, &projects).is_ok());
         fs::write(&source, b"audix").unwrap();
-        assert!(!retryable_unprepared_destination(&source, &projects));
+        assert!(import_download(&source, &projects).is_err());
         fs::write(&source, b"audio").unwrap();
         document["separation"] = serde_json::json!({ "status": "running" });
         fs::write(&document_path, serde_json::to_vec(&document).unwrap()).unwrap();
-        assert!(!retryable_unprepared_destination(&source, &projects));
+        assert!(import_download(&source, &projects).is_err());
     }
 
     #[test]
