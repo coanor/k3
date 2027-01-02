@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Verify a fresh K3 project through the CLI and one isolated interface."""
+
+import argparse
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+
+
+ROOT = Path(__file__).resolve().parents[4]
+K3 = ROOT / "target/debug/k3"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def verify(work, proof, gui):
+    def run(*args, expected=0, log=True, timeout=15):
+        command = [str(arg) for arg in args]
+        result = subprocess.run(command, cwd=work, text=True, capture_output=True, timeout=timeout)
+        if log or result.returncode != expected:
+            with (proof / "commands.txt").open("a", encoding="utf-8") as output:
+                print("$", shlex.join(command), file=output)
+                print(result.stdout, end="", file=output)
+                print(result.stderr, end="", file=output)
+                print(f"[exit {result.returncode}]", file=output)
+        if result.returncode != expected:
+            detail = (result.stderr.strip() or result.stdout.strip() or "See commands.txt").splitlines()[-1]
+            raise RuntimeError(f"{command[0]} exited {result.returncode}: {detail}")
+        return result.stderr if expected else result.stdout
+
+    run(K3, "--version")
+    if not gui:
+        run("tmux", "-V")
+    song = work / "silence.wav"
+    cues = work / "cues.lrc"
+    with wave.open(str(song), "wb") as audio:
+        audio.setparams((1, 2, 44100, 0, "NONE", ""))
+        audio.writeframes(bytes(8 * 44100 * 2))
+    cues.write_text("[00:00.00]Start here\n[00:04.00]Second cue\n", encoding="utf-8")
+
+    project = work / "project"
+    manifest = project / "project.json"
+    create = (K3, "new", "--root", project, "--song", song, "--lyrics", cues)
+    created = run(*create, "--title", "K3 rehearsal")
+    require(Path(created.strip()) == project.resolve(), "Unexpected project directory")
+    original = manifest.read_bytes()
+    (proof / "before.json").write_bytes(original)
+    before = run(K3, "show", "--project", project)
+    identity = json.loads(original)["id"]
+    for field in (
+        "title: K3 rehearsal", f"id: {identity}", "source: source/silence.wav",
+        "takes: 0", "key shift: +0 semitones",
+    ):
+        require(field in before.splitlines(), f"Missing project field: {field}")
+
+    error = run(*create, "--title", "Replacement", expected=1)
+    require("project directory already exists" in error, f"Unexpected import error: {error}")
+    require(manifest.read_bytes() == original, "Duplicate import changed the manifest")
+    for source, folder in ((song, "source"), (cues, "lyrics")):
+        copied = project / folder / source.name
+        require(copied.read_bytes() == source.read_bytes(), f"Incorrect copy: {copied}")
+        source.unlink()
+    (proof / "cues.lrc").write_bytes((project / "lyrics/cues.lrc").read_bytes())
+
+    if gui:
+        driver = Path(__file__).resolve().with_name("drive-gui")
+        run("xvfb-run", "-a", "-s", "-screen 0 1440x900x24",
+            driver, K3.with_name("k3-gui"), proof, timeout=None)
+    else:
+        drive_tui(project, proof, run, identity)
+
+    after = run(K3, "show", "--project", project)
+    saved = manifest.read_bytes()
+    (proof / "after.json").write_bytes(saved)
+    require(f"id: {identity}" in after.splitlines(), "Different project after quit")
+    require("key shift: +1 semitones" in after.splitlines(), "Key did not persist")
+    require(json.loads(saved)["key_shift_semitones"] == 1, "Wrong key in manifest")
+
+
+def drive_tui(project, proof, run, identity):
+    socket = project.parent / "socket"
+    mux = ("tmux", "-u", "-S", socket)
+
+    def capture(name, *markers):
+        deadline = time.monotonic() + 10
+        while True:
+            screen = run(*mux, "capture-pane", "-pt", "k3", log=False)
+            visible = " ".join(screen.split())
+            missing = [marker for marker in markers if marker not in visible]
+            if not missing:
+                (proof / name).write_text(screen, encoding="utf-8")
+                return
+            if time.monotonic() >= deadline:
+                (proof / "failure.txt").write_text(screen, encoding="utf-8")
+                raise RuntimeError(f"Missing in {name}: {missing}")
+            time.sleep(0.1)
+
+    try:
+        run(
+            *mux, "-f", "/dev/null", "new-session", "-d", "-x", "110", "-y", "28",
+            "-s", "k3", "-e", "K3_RELEASE_REPO=", K3, "tui", "--project", project,
+            "--no-lyrics-download", ";", "set-option", "-p", "remain-on-exit", "on",
+        )
+        capture("ready.txt", identity, "paused", "Key +0", "1/2", "▶ Start here", "Second cue")
+        run(*mux, "send-keys", "-t", "k3", "Right")
+        capture("seek.txt", "00:05", "2/2", "▶ Second cue")
+        run(*mux, "send-keys", "-t", "k3", "-l", ".")
+        capture("raised.txt", "Key +1 · saved")
+        run(*mux, "send-keys", "-t", "k3", "-l", "q")
+        deadline = time.monotonic() + 10
+        while True:
+            status = run(*mux, "display-message", "-pt", "k3", "#{pane_dead}", log=False)
+            if status.strip() == "1":
+                break
+            require(time.monotonic() < deadline, "K3 did not quit")
+            time.sleep(0.1)
+        code = run(*mux, "display-message", "-pt", "k3", "#{pane_dead_status}")
+        require(code.strip() == "0", "K3 exited with an error")
+    finally:
+        if socket.exists():
+            run(*mux, "kill-server")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gui", action="store_true", help="Drive the Linux GUI under Xvfb instead of tmux")
+    args = parser.parse_args()
+    if args.gui and not sys.platform.startswith("linux"):
+        parser.error("--gui requires Linux with Xvfb. See the GUI doctor in SKILL.md.")
+    base = ROOT / "target/verify-k3"
+    base.mkdir(parents=True, exist_ok=True)
+    evidence = Path(tempfile.mkdtemp(prefix="gui-" if args.gui else "run-", dir=base))
+    print(f"Evidence: {evidence}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="verify-k3-", dir="/tmp") as scratch:
+        verify(Path(scratch), evidence, args.gui)
+    if args.gui:
+        print("Saved key and volume verified. Review the GUI screenshots against features/gui.md.")
+    else:
+        print("PASS: project import, duplicate protection, lyric seek, and saved key shift")

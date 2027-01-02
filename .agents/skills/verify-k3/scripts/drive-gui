@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Drive the project's rehearsal window inside the verifier's private X server."""
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from PIL import ImageChops, ImageGrab
+
+
+@contextmanager
+def process(command, log):
+    child = subprocess.Popen([command], stdout=log, stderr=subprocess.STDOUT)
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+def wait_for(check, description):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise TimeoutError(description)
+
+
+def drive(binary, proof):
+    work = Path.cwd()
+    authority = Path(os.environ.get("XAUTHORITY", ""))
+    if not authority.parent.name.startswith("xvfb-run.") or not work.name.startswith("verify-k3-"):
+        raise RuntimeError("Use scripts/verify --gui to create a private display and project")
+    project_id = json.loads((work / "project/project.json").read_bytes())["id"]
+    settings = work / "gui.json"
+    log = proof / "gui.log"
+    settings.write_text(json.dumps({
+        "schema_version": 1, "projects_root": str(work), "last_project_id": project_id,
+        "volume": 0.5, "language": "en", "theme": "light",
+        "window": {"width": 1280, "height": 800},
+    }))
+    (proof / "settings-before.json").write_bytes(settings.read_bytes())
+    (work / ".asoundrc").write_text("pcm.!default { type null }\n")
+    os.environ.update(
+        HOME=str(work), XDG_CONFIG_HOME=str(work / "config"), XDG_CACHE_HOME=str(work / "cache"),
+        XDG_RUNTIME_DIR=str(work), XDG_SESSION_TYPE="x11", K3_GUI_SETTINGS_PATH=str(settings),
+        K3_GUI_LOG_PATH=str(log), K3_RELEASE_REPO="", SLINT_BACKEND="winit-femtovg",
+        LIBGL_ALWAYS_SOFTWARE="1",
+    )
+    for variable in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS", "ALSA_CONFIG_PATH"):
+        os.environ.pop(variable, None)
+
+    def query(*command):
+        return subprocess.run(command, capture_output=True, text=True, timeout=3).stdout.strip()
+
+    with (proof / "desktop.log").open("w") as output, process("openbox", output):
+        wait_for(lambda: "window id" in query("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"),
+                 "Openbox did not start")
+        with process(binary, output) as gui:
+            def focused():
+                if gui.poll() is not None:
+                    raise RuntimeError(f"K3 exited early with status {gui.returncode}. See desktop.log.")
+                return query("xdotool", "getactivewindow", "getwindowpid") == str(gui.pid)
+
+            def key(name):
+                if not focused():
+                    raise RuntimeError("The rehearsal window lost focus")
+                print(f"xdotool key {name}", flush=True)
+                subprocess.run(["xdotool", "key", name], check=True, timeout=3)
+
+            def snapshot(name, previous=None):
+                def changed_frame():
+                    image = ImageGrab.grab()
+                    if previous is None and image.getbbox():
+                        return image
+                    if previous is not None and ImageChops.difference(image, previous).getbbox():
+                        return image
+                    return None
+
+                wait_for(changed_frame, f"No visible change for {name}")
+                time.sleep(0.4)
+                image = ImageGrab.grab()
+                image.save(proof / name)
+                return image
+
+            try:
+                wait_for(
+                    lambda: focused() and log.exists() and "status=paused track=original" in log.read_text(),
+                    "K3 did not focus the paused original track. See gui.log and desktop.log.",
+                )
+                frame = snapshot("ready.png")
+                for action, filename in (("Right", "seek.png"), ("period", "raised.png"),
+                                         ("Down", "volume.png")):
+                    key(action)
+                    frame = snapshot(filename, frame)
+                key("alt+F4")
+                if gui.wait(timeout=10) != 0:
+                    raise RuntimeError(f"K3 exited with status {gui.returncode}")
+                print("K3 GUI exited with status 0")
+            except Exception:
+                ImageGrab.grab().save(proof / "failure.png")
+                raise
+
+    saved = settings.read_bytes()
+    (proof / "settings-after.json").write_bytes(saved)
+    state = json.loads(saved)
+    if state["last_project_id"] != project_id or abs(state["volume"] - 0.45) > 0.0001:
+        raise RuntimeError("K3 did not retain the rehearsal project and 45% volume")
+
+
+if __name__ == "__main__":
+    drive(Path(sys.argv[1]), Path(sys.argv[2]))
