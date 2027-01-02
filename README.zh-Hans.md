@@ -172,22 +172,32 @@ Mac 上的 `⌘` 表示 Command 键，`Fn` 组合键以 MacBook 键盘为例。
 
 ### 构建与测试
 
-仓库通过 `rust-toolchain.toml` 固定 Rust 1.99.0，以及对应的 Clippy 和 rustfmt；
-本地与 GitHub Actions 使用同一版本。使用 rustup 时，在仓库中运行下列命令会自动
-选择并安装该工具链。升级编译器时应同时更新此文件并通过全部门禁。
+每个用户只需安装一次 rustup。如果当前 shell 仍使用系统的 Cargo，请先执行
+`. "$HOME/.cargo/env"`。在仓库根目录执行 `rustup toolchain install`，
+即可安装 `rust-toolchain.toml` 固定的 Rust 1.99.0 及对应的 Clippy 和 rustfmt。
+所有 worktree 可以共用这套工具链。每个 worktree 保留独立的 `target` 目录，
+避免 Cargo 误用其他分支的二进制文件。升级编译器时请更新版本并运行全部检查。
 
 在 Linux 上构建需要 ALSA 和 Fontconfig 开发文件以及 `pkg-config`。
 x86-64 和 ARM64 的 GNU/Linux 版本在录音时动态加载 `libjack.so.0`，无需安装 JACK 开发包。
 
 压缩录音和编解码测试需要支持 FLAC 和 libopus 的 FFmpeg。K3 先查找可执行文件旁的 `runtime/bin`，再查找 `PATH`。
 
+本地运行时，用 `make build` 构建 release 版本，避免额外生成一套 debug 产物。
+如果只用 Cargo，可执行 `cargo build --release --locked --bins`。
+
 ```bash
-rustup show active-toolchain
+make build
+target/release/k3 --help
+target/release/k3-gui
+```
+
+验证改动时，运行与 GitHub Actions 相同的检查。测试和 Clippy 默认使用 `target/debug`。
+
+```bash
 cargo test --workspace --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo run -p k3 -- --help
-cargo run -p k3-gui
 ```
 
 Linux 桌面发行包同时包含 `k3` 和 `k3-gui`。`k3-gui` 使用 Slint 的
@@ -197,15 +207,15 @@ femtovg/OpenGL ES 硬件 renderer，不启用软件 renderer；无法启动桌�
 ### 创建并打开工程
 
 ```bash
-cargo run -p k3 -- new \
+target/release/k3 new \
   --root ./songs/example \
   --song /path/to/song.flac \
   --lyrics /path/to/song.lrc \
   --title "Example"
 
-cargo run -p k3 -- show --project ./songs/example
-cargo run -p k3 -- tui --project ./songs/example
-cargo run -p k3-gui
+target/release/k3 show --project ./songs/example
+target/release/k3 tui --project ./songs/example
+target/release/k3-gui
 ```
 
 如果还没选过工程目录，GUI 会在系统音乐目录下自动创建 `K3` 文件夹。
@@ -222,7 +232,7 @@ worker。它支持质量 profile、明确的 checkpoint、SHA-256 provenance，�
 示例：
 
 ```bash
-cargo run -p k3 -- separate \
+target/release/k3 separate \
   --project ./songs/example \
   --profile quality \
   --model mel-band-roformer-kim-vocal-2 \
