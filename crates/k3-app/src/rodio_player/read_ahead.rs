@@ -32,6 +32,7 @@ pub(super) struct Decoder {
     worker: Option<JoinHandle<()>>,
     position: Mutex<Position>,
     rate: SampleRate,
+    channels: ChannelCount,
 }
 
 #[derive(Clone, Default)]
@@ -46,6 +47,7 @@ impl Decoder {
         position: Duration,
     ) -> Result<(Self, BufferedTrack), Box<dyn Error>> {
         let rate = input.sample_rate();
+        let channels = input.channels();
         let (requests, receiver) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("k3-decode".into())
@@ -53,11 +55,16 @@ impl Decoder {
         let decoder = Self {
             requests,
             rate,
+            channels,
             worker: Some(worker),
             position: Mutex::default(),
         };
         let track = decoder.seek(position)?;
         Ok((decoder, track))
+    }
+
+    pub(super) fn same_format(&self, other: &Self) -> bool {
+        self.rate == other.rate && self.channels == other.channels
     }
 
     pub(super) fn seek(&self, position: Duration) -> Result<BufferedTrack, Box<dyn Error>> {

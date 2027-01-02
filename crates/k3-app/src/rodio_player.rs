@@ -434,15 +434,29 @@ impl AudioPlayer {
         let duration = decoder.total_duration();
         let source = PitchShiftSource::new(decoder, key_shift_semitones);
         let (decoder, track) = read_ahead::Decoder::start(source, position)?;
+        self.player.clear();
+        // Rodio's mixer keeps one converter per queue. Buffered tracks have an
+        // unbounded span, so clearing that queue cannot change its input format.
+        if self
+            .decoder
+            .as_ref()
+            .is_some_and(|old| !old.same_format(&decoder))
+        {
+            let player = Player::connect_new(self.device.mixer());
+            player.set_volume(self.player.volume());
+            self.player = player;
+        }
         self.start = Arc::default();
-        self.replace_source(track, should_play);
+        self.append_source(track, should_play);
         self.decoder = Some(decoder);
         self.duration = duration;
         Ok(())
     }
 
-    fn replace_source(&self, source: read_ahead::BufferedTrack, should_play: bool) {
-        self.player.clear();
+    fn append_source(&self, source: read_ahead::BufferedTrack, should_play: bool) {
+        if !should_play {
+            self.player.pause();
+        }
         if let Output::Timed { clock, .. } = &self.device {
             self.player
                 .append(clock.mark_source(source, Arc::clone(&self.start)));
@@ -493,7 +507,9 @@ impl AudioPlayer {
                 .duration
                 .map_or(position, |duration| duration.min(position));
             let track = decoder.seek(position)?;
-            self.replace_source(track, !self.player.is_paused());
+            let should_play = !self.player.is_paused();
+            self.player.clear();
+            self.append_source(track, should_play);
         } else {
             self.player.try_seek(position)?;
         }
@@ -717,6 +733,54 @@ mod tests {
         sync::{Arc, Mutex},
         time::Duration,
     };
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn switching_track_formats_keeps_playback_at_real_time() {
+        let dir = tempfile::tempdir().unwrap();
+        for output_rate in [44_100, 48_000] {
+            let (mut player, mut output, _) = super::AudioPlayer::duplex(output_rate).unwrap();
+            player.set_volume(0.5);
+            // Count output frames instead of sleeping. The whole clip fits in the
+            // decoder's initial buffer, so scheduling cannot affect this clock.
+            let samples_per_tick = (output_rate / 100 * 2) as usize;
+            for (rate, channels) in [(44_100, 2), (48_000, 2), (44_100, 2), (44_100, 1)] {
+                let path = dir.path().join(format!("{rate}-{channels}.wav"));
+                let spec = hound::WavSpec {
+                    channels,
+                    sample_rate: rate,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                };
+                let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+                for _ in 0..rate / 100 * 7 * u32::from(channels) {
+                    wav.write_sample(16_384_i16).unwrap();
+                }
+                wav.finalize().unwrap();
+
+                player.load(&path, Duration::ZERO, false, 0).unwrap();
+                assert!(player.is_paused());
+                assert!(output.by_ref().take(2 * samples_per_tick).all(|s| s == 0.0));
+                assert_eq!(player.position(), Duration::ZERO);
+                player.play_prepared();
+                output.nth(2 * samples_per_tick - 1).unwrap();
+                let start = player.position();
+                assert!(
+                    output
+                        .by_ref()
+                        .take(3 * samples_per_tick)
+                        .all(|s| (s - 0.25).abs() < 0.001)
+                );
+                let elapsed = player.position() - start;
+                assert!(
+                    elapsed.abs_diff(Duration::from_millis(30)) < Duration::from_micros(100),
+                    "{rate} Hz, {channels} channels on {output_rate} Hz output advanced {elapsed:?}"
+                );
+                output.nth(6 * samples_per_tick - 1).unwrap();
+                assert!(player.is_finished());
+            }
+        }
+    }
 
     #[test]
     fn timestamps_first_unpaused_source_frame_even_during_silence() {
