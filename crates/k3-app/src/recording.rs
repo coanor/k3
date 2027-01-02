@@ -102,6 +102,7 @@ impl RecordingLevels {
 #[derive(Default)]
 pub struct GuiRecordingController {
     active: Option<ActiveRecording>,
+    preview: Option<crate::recorder::MicPreview>,
     levels: RecordingLevels,
     format: RecordingFormat,
     monitor_effect: VocalEffectPreset,
@@ -118,6 +119,31 @@ struct ActiveRecording {
 }
 
 impl GuiRecordingController {
+    /// Replace or close the rehearsal monitor without creating a take.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if recording is active or a device cannot be opened.
+    pub fn set_preview(
+        &mut self,
+        config: Option<crate::MonitorConfig>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.preview = None;
+        if let Some(config) = config {
+            if self.active.is_some() {
+                return Err("a recording is already active".into());
+            }
+            self.preview = Some(crate::recorder::MicPreview::open(config)?);
+        }
+        Ok(())
+    }
+
+    pub fn take_preview_error(&mut self) -> Option<String> {
+        let error = self.preview.as_ref()?.error()?;
+        self.preview = None;
+        Some(error)
+    }
+
     #[must_use]
     pub fn is_recording(&self) -> bool {
         self.active.is_some()
@@ -133,6 +159,9 @@ impl GuiRecordingController {
     }
 
     pub fn set_levels(&mut self, levels: RecordingLevels) {
+        if let Some(preview) = &self.preview {
+            preview.control.set_level(levels.monitor);
+        }
         if let Some(active) = &mut self.active {
             if levels.backing != self.levels.backing {
                 active.playback.execute(PlaybackCommand::SetVolume(
@@ -160,6 +189,7 @@ impl GuiRecordingController {
         if self.active.is_some() {
             return Err("a recording is already active".into());
         }
+        self.preview = None;
         let project = FileProjectRepository.open(project_root)?;
         let paths = RecordingPaths::with_format(&project, self.format)?;
         let mut session = RecordingSession::new(project.clone());

@@ -390,6 +390,12 @@ impl AudioPlayer {
         key_shift_semitones: i8,
         should_play: bool,
     ) -> Result<Self, Box<dyn Error>> {
+        let mut this = Self::open_output()?;
+        this.load(path, Duration::ZERO, should_play, key_shift_semitones)?;
+        Ok(this)
+    }
+
+    pub(crate) fn open_output() -> Result<Self, Box<dyn Error>> {
         let stream_error = Arc::new(Mutex::new(None));
         let device = if let Some(output) = Output::open_timed(&stream_error) {
             output
@@ -406,15 +412,13 @@ impl AudioPlayer {
             Output::Fallback(sink)
         };
         let player = Player::connect_new(device.mixer());
-        let mut this = Self {
+        Ok(Self {
             device,
             start: Arc::default(),
             player,
             duration: None,
             stream_error,
-        };
-        this.load(path, Duration::ZERO, should_play, key_shift_semitones)?;
-        Ok(this)
+        })
     }
 
     /// Replaces the current source while choosing position, state, and key shift.

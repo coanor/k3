@@ -226,7 +226,7 @@ the three-second countdown. Saving a YRC version keeps the original LRC file.
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
 2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
-4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
+4. Live microphone monitoring is on by default while recording. Use **Monitor while recording** in Settings or press **M** during a take to change the saved preference.
 5. Click **Stop**. K3 saves the recording automatically. The progress panel shows the current step, elapsed time, and the percentage of vocals mixed with the backing track.
 6. K3 selects the new **Take** and pauses at 00:00. Press **Space** to listen.
 
@@ -235,7 +235,9 @@ To abandon a recording **before stopping**, press **Shift + Delete** and choose
 to keep recording. Discarding removes the temporary audio, skips mixing and leaves
 all previous takes intact.
 
-Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
+To rehearse without recording, wear headphones, open **Settings → Recording levels** and click **Mic preview**. Adjust **Software monitor** to hear yourself. You can close the panel and play a song. Press **M** in the rehearsal window to start or stop preview. K3 saves no preview audio. Preview ends when you start recording, enter automatic calibration or exit K3.
+
+**Backing track** sets the backing level during recording. Neither headphone level changes the saved mix. If you use hardware direct monitoring, stop preview and turn off **Monitor while recording** in K3.
 
 Before recording, choose **Monitor input** and **Monitor effect** in the same
 panel. **Stereo** keeps both channels. Choose **Input 1** or **Input 2** to

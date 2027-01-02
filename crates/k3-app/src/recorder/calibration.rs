@@ -177,8 +177,14 @@ pub fn calibrate_recording_route(
         pause: Arc::default(),
         stream_error: Arc::clone(&stream_error),
     };
-    let stream = build_stream(&device, &config, supported.sample_format(), state, None)
-        .map_err(|_| Device)?;
+    let stream = build_stream(
+        &device,
+        &config,
+        supported.sample_format(),
+        super::InputMode::Capture(state),
+        None,
+    )
+    .map_err(|_| Device)?;
     let channels = usize::from(config.channels);
     let count = config.sample_rate as usize * CAPTURE_MS / 1000 * channels;
     let mut mic = Vec::with_capacity(count);

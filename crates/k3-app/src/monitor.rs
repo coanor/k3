@@ -175,13 +175,21 @@ pub struct MonitorTap {
 
 impl MonitorTap {
     pub fn send(&mut self, samples: &[f32]) {
+        self.send_typed(samples);
+    }
+
+    pub(crate) fn send_typed<T: Copy>(&mut self, samples: &[T])
+    where
+        f32: rodio::cpal::FromSample<T>,
+    {
+        use rodio::cpal::Sample;
         let generation = self.control.0.generation.load(Relaxed);
         if generation.is_multiple_of(2) {
             return;
         }
         let mut frames = samples.chunks_exact(self.channels);
         while let Some(frame) = frames.next() {
-            let stereo = [frame[0], frame[self.channels.min(2) - 1]];
+            let stereo = [frame[0], frame[self.channels.min(2) - 1]].map(f32::from_sample);
             if self.producer.push((generation, stereo)).is_err() {
                 self.control.0.dropped.fetch_add(1 + frames.len(), Relaxed);
                 break;

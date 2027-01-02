@@ -1,5 +1,5 @@
 //! Use the `PipeWire` JACK interface or an already running JACK server. Only
-//! recording uses this graph. The paused ALSA player stays available until
+//! recording and mic preview use this graph. The paused ALSA player stays available until
 //! the first duplex packet, so a failed connection can safely fall back.
 use std::{
     error::Error,
@@ -137,11 +137,16 @@ impl Render {
     }
 }
 
+enum Job {
+    Record(Box<Render>),
+    Preview(Box<Monitor>),
+}
+
 struct Ports {
     inputs: Vec<Port<AudioIn>>,
     outputs: [Port<AudioOut>; 2],
-    start: Consumer<Render>,
-    render: Option<Render>,
+    start: Consumer<Job>,
+    render: Option<Job>,
 }
 
 impl jack::ProcessHandler for Ports {
@@ -155,7 +160,16 @@ impl jack::ProcessHandler for Ports {
         if let Some(render) = &mut self.render
             && ps.n_frames() as usize <= MAX_FRAMES
         {
-            render.render(ps, &self.inputs, left, right);
+            match render {
+                Job::Record(take) => take.render(ps, &self.inputs, left, right),
+                Job::Preview(monitor) => {
+                    let first = self.inputs[0].as_slice(ps);
+                    let last = self.inputs[self.inputs.len() - 1].as_slice(ps);
+                    for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+                        [*l, *r] = monitor.mix([0.0; 2], [first[i], last[i]]);
+                    }
+                }
+            }
         } else {
             left.fill(0.0);
             right.fill(0.0);
@@ -164,14 +178,41 @@ impl jack::ProcessHandler for Ports {
     }
 }
 
-struct Graph {
+pub(super) struct Graph {
     active: jack::AsyncClient<(), Ports>,
-    start: Producer<Render>,
+    start: Producer<Job>,
     timing: DuplexTiming,
     links: Vec<(String, String)>,
 }
 
 impl Graph {
+    fn open() -> Option<(Self, Route)> {
+        if std::env::var_os("K3_AUDIO_BACKEND").is_some_and(|v| v == "alsa") {
+            return None;
+        }
+        let (client, _) = Client::new("K3", ClientOptions::NO_START_SERVER).ok()?;
+        let route = Route::default_ports(&client)?;
+        Some((Self::connect(client, &route).ok()?, route))
+    }
+
+    pub(super) fn preview(config: crate::MonitorConfig) -> Option<(Self, crate::MonitorControl)> {
+        let (mut graph, _) = Self::open()?;
+        let control = graph.start_preview(config)?;
+        Some((graph, control))
+    }
+
+    fn start_preview(&mut self, config: crate::MonitorConfig) -> Option<crate::MonitorControl> {
+        let rate = rodio::SampleRate::new(self.timing.sample_rate)?;
+        let monitor = Monitor::new(config, rate);
+        let control = monitor.control.clone();
+        self.start.push(Job::Preview(Box::new(monitor))).ok()?;
+        Some(control)
+    }
+
+    pub(super) fn is_connected(&self) -> bool {
+        connected(self.active.as_client(), &self.links)
+    }
+
     fn connect(client: Client, route: &Route) -> Result<Self> {
         let mut inputs = Vec::new();
         let mut links = Vec::new();
@@ -265,7 +306,7 @@ impl Graph {
         let stopped = Arc::clone(&stop);
         let (ready, rx) = mpsc::sync_channel(1);
         self.start
-            .push(Render {
+            .push(Job::Record(Box::new(Render {
                 samples,
                 clock,
                 monitor,
@@ -276,7 +317,7 @@ impl Graph {
                 missed: 0,
                 last: None,
                 position: 0,
-            })
+            })))
             .map_err(|_| "JACK callback unavailable")?;
         let worker = thread::Builder::new()
             .name("K3 JACK".into())
@@ -356,12 +397,7 @@ pub(crate) fn try_start(
     volume: f32,
     monitoring: crate::MonitorConfig,
 ) -> Option<(AudioPlayer, AudioRecorder)> {
-    if std::env::var_os("K3_AUDIO_BACKEND").is_some_and(|v| v == "alsa") {
-        return None;
-    }
-    let (client, _) = Client::new("K3", ClientOptions::NO_START_SERVER).ok()?;
-    let route = Route::default_ports(&client)?;
-    let graph = Graph::connect(client, &route).ok()?;
+    let (graph, route) = Graph::open()?;
     start(graph, &route, destination, path, shift, volume, monitoring).ok()
 }
 
@@ -481,6 +517,75 @@ mod tests {
         );
         assert_eq!(result.timing.compensation_ms(0), 0);
         assert!(result.warning.is_none());
+    }
+
+    #[test]
+    #[ignore = "requires the private PipeWire K3TestSource and K3TestSink nodes"]
+    fn virtual_preview_hears_input_without_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let connect = |name, route: &Route| {
+            let (client, _) = Client::new(name, ClientOptions::NO_START_SERVER).unwrap();
+            Graph::connect(client, route).unwrap()
+        };
+        let route = Route {
+            inputs: vec![
+                "K3TestSink:monitor_FL".into(),
+                "K3TestSink:monitor_FR".into(),
+            ],
+            outputs: [
+                "K3TestSource:playback_FR".into(),
+                "K3TestSource:playback_FL".into(),
+            ],
+        };
+        let (probe, headphones) = start(
+            connect("K3Probe", &route),
+            &route,
+            &dir.path().join("raw.wav"),
+            &test_track(dir.path(), true),
+            0,
+            1.0,
+            crate::MonitorConfig::dry(false),
+        )
+        .unwrap();
+        let mut preview = connect(
+            "K3Preview",
+            &Route {
+                inputs: vec![
+                    "K3TestSource:monitor_FL".into(),
+                    "K3TestSource:monitor_FR".into(),
+                ],
+                outputs: [
+                    "K3TestSink:playback_FL".into(),
+                    "K3TestSink:playback_FR".into(),
+                ],
+            },
+        );
+        preview
+            .start_preview(crate::MonitorConfig {
+                enabled: true,
+                level: 100,
+                input: crate::MonitorInput::Right,
+                preset: k3_core::VocalEffectPreset::Live,
+            })
+            .unwrap();
+        headphones.prime(&probe);
+        probe.toggle();
+        thread::sleep(Duration::from_millis(450));
+        let path = dir.path().join("headphones.wav");
+        headphones.stop_on_timeline(&path).unwrap();
+        let audio = hound::WavReader::open(path)
+            .unwrap()
+            .samples::<f32>()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            audio
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|s| s[0].abs() > 0.001 && s[1].abs() > 0.001),
+            "no microphone signal in headphones before recording"
+        );
     }
 
     #[test]

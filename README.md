@@ -182,7 +182,7 @@ built from source. Official macOS downloads include only the CLI and TUI.
 | Reset to the original key | `/` | `/` |
 | Find lyrics | `L` | `L` |
 | Start or stop recording | `R` | `R` |
-| Toggle microphone monitoring | `M` | `M` |
+| Toggle mic preview, or monitoring during a recording | `M` | `M` |
 | Discard a recording in progress after confirmation | `Shift + Delete` | `Shift + Fn + Delete` |
 | Delete the selected take after confirmation | `Delete` | `Fn + Delete` |
 | Page through the NetEase Cloud Music song list | `Page Up` / `Page Down` | `Fn + ↑` / `Fn + ↓` |
@@ -199,6 +199,11 @@ Choose **Input 1** or **Input 2** for one microphone on a stereo interface.
 Choose **Live** under **Monitor effect** for EQ, compression, de-essing,
 and a short room sound. **Clean** keeps the monitor dry. Select the saved
 mix effect separately in the rehearsal window.
+
+Wear headphones and click **Mic preview** to listen without recording.
+You can close Settings and play a song while listening. Press `M` in the
+rehearsal window to start or stop preview. Starting a take ends preview
+and uses **Monitor while recording**.
 
 In the TUI, press `Shift+M` before recording to cycle monitor effects.
 Press `m` to toggle monitoring. To apply Live to a selected take, press

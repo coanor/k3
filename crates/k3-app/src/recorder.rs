@@ -406,7 +406,13 @@ impl AudioRecorder {
                         audio_config::monitor_prefill_ms(),
                     )
                 });
-                let stream = build_stream(&device, &config, sample_format, state, monitor)?;
+                let stream = build_stream(
+                    &device,
+                    &config,
+                    sample_format,
+                    InputMode::Capture(state),
+                    monitor,
+                )?;
                 stream.play()?;
                 Ok(InputStream::Cpal { _stream: stream })
             },
@@ -631,11 +637,89 @@ impl AudioRecorder {
     }
 }
 
+enum InputMode {
+    Capture(CaptureState),
+    Preview(Arc<Mutex<Option<String>>>),
+}
+
+enum PreviewStream {
+    #[cfg(target_os = "linux")]
+    Jack(linux::Graph),
+    Cpal {
+        _input: cpal::Stream,
+        output: Box<AudioPlayer>,
+        errors: Arc<Mutex<Option<String>>>,
+    },
+}
+
+/// A live mic path independent of song playback. No writer or recording timeline.
+pub(crate) struct MicPreview {
+    stream: PreviewStream,
+    pub(crate) control: MonitorControl,
+}
+
+impl MicPreview {
+    pub(crate) fn open(config: MonitorConfig) -> Result<Self, Box<dyn Error>> {
+        #[cfg(target_os = "linux")]
+        if let Some((graph, control)) = linux::Graph::preview(config) {
+            return Ok(Self {
+                stream: PreviewStream::Jack(graph),
+                control,
+            });
+        }
+        let device = cpal::default_host()
+            .default_input_device()
+            .ok_or("no default audio input device is available")?;
+        let supported = input_config(&device)?;
+        let mut settings = supported.config();
+        settings.buffer_size = audio_config::input_buffer_size(supported.buffer_size());
+        let rate =
+            rodio::SampleRate::new(settings.sample_rate).ok_or("invalid microphone sample rate")?;
+        let monitor = Monitor::new(config, rate);
+        let control = monitor.control.clone();
+        let output = Box::new(AudioPlayer::open_output()?);
+        let tap = output.attach_monitor(
+            settings.channels,
+            monitor,
+            audio_config::monitor_prefill_ms(),
+        );
+        let errors = Arc::default();
+        let input = build_stream(
+            &device,
+            &settings,
+            supported.sample_format(),
+            InputMode::Preview(Arc::clone(&errors)),
+            Some(tap),
+        )?;
+        input.play()?;
+        Ok(Self {
+            stream: PreviewStream::Cpal {
+                _input: input,
+                output,
+                errors,
+            },
+            control,
+        })
+    }
+
+    pub(crate) fn error(&self) -> Option<String> {
+        match &self.stream {
+            #[cfg(target_os = "linux")]
+            PreviewStream::Jack(graph) => {
+                (!graph.is_connected()).then(|| "JACK microphone preview disconnected".into())
+            }
+            PreviewStream::Cpal { output, errors, .. } => output
+                .take_stream_error()
+                .or_else(|| errors.lock().ok()?.take()),
+        }
+    }
+}
+
 fn build_stream(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     format: SampleFormat,
-    state: CaptureState,
+    state: InputMode,
     monitor: Option<MonitorTap>,
 ) -> Result<cpal::Stream, Box<dyn Error>> {
     macro_rules! stream {
@@ -663,23 +747,34 @@ fn build_stream(
 fn build_typed_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    state: CaptureState,
+    state: InputMode,
     mut monitor: Option<MonitorTap>,
 ) -> Result<cpal::Stream, Box<dyn Error>>
 where
     T: Sample + SizedSample + Copy,
     f32: FromSample<T>,
 {
-    let epoch = state.epoch;
     let rate = config.sample_rate;
-    let error_state = Arc::clone(&state.stream_error);
-    let mut submit = packet_sink(state, u64::from(config.channels), rate);
+    let (epoch, error_state, mut submit) = match state {
+        InputMode::Capture(state) => (
+            state.epoch,
+            Arc::clone(&state.stream_error),
+            Some(packet_sink(state, u64::from(config.channels), rate)),
+        ),
+        InputMode::Preview(errors) => (None, errors, None),
+    };
     Ok(device.build_input_stream(
         config,
         move |data: &[T], info| {
             if data.is_empty() {
                 return;
             }
+            let Some(submit) = &mut submit else {
+                if let Some(monitor) = &mut monitor {
+                    monitor.send_typed(data);
+                }
+                return;
+            };
             let arrival = Instant::now();
             let capture = packet_origin(epoch, arrival, info.timestamp(), 0, rate);
             let samples: Vec<f32> = data.iter().copied().map(f32::from_sample).collect();

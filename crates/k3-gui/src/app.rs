@@ -1961,6 +1961,73 @@ fn install_level_callbacks(
     });
 }
 
+fn install_preview_callbacks(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+) {
+    let weak = ui.as_weak();
+    let controller = Arc::clone(recording);
+    ui.on_check_preview(move || {
+        if let Some(window) = weak.upgrade()
+            && let Ok(mut controller) = controller.try_lock()
+            && let Some(error) = controller.take_preview_error()
+        {
+            window.set_preview_active(false);
+            window.set_preview_failed(true);
+            show_error(&window, error);
+        }
+    });
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    let recording = Arc::clone(recording);
+    ui.on_set_preview(move |enabled| {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_preview_busy()
+            || window.get_recording_state() != RecordingState::Idle
+            || window.get_calibration_state() == CalibrationState::Measuring
+        {
+            return;
+        }
+        let config = if enabled {
+            let Ok(state) = data.lock() else { return };
+            let settings = &state.settings.recording;
+            Some(k3_app::MonitorConfig {
+                enabled: true,
+                level: settings.levels.monitor,
+                preset: settings.monitor_effect,
+                input: settings.monitor_input,
+            })
+        } else {
+            None
+        };
+        window.set_preview_busy(true);
+        if window.get_preview_failed() {
+            window.set_preview_failed(false);
+            clear_general_error(&window);
+        }
+        let weak = weak.clone();
+        let recording = Arc::clone(&recording);
+        thread::spawn(move || {
+            let result = recording
+                .lock()
+                .map_err(|_| "recording state is unavailable".to_owned())
+                .and_then(|mut controller| {
+                    controller.set_preview(config).map_err(|e| e.to_string())
+                });
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(window) = weak.upgrade() else { return };
+                window.set_preview_busy(false);
+                window.set_preview_active(enabled && result.is_ok());
+                if let Err(error) = result {
+                    window.set_preview_failed(true);
+                    show_error(&window, format!("Cannot preview microphone: {error}"));
+                }
+            });
+        });
+    });
+}
+
 fn install_recording_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -1968,6 +2035,7 @@ fn install_recording_callbacks(
     recording: &Arc<Mutex<GuiRecordingController>>,
     settings_writer: &SettingsWriterHandle,
 ) {
+    install_preview_callbacks(ui, data, recording);
     install_level_callbacks(ui, data, playback, recording, settings_writer);
     install_calibration_callbacks(ui, data, playback, recording, settings_writer);
     install_automatic_calibration(ui, data);
@@ -2331,7 +2399,9 @@ fn start_gui_recording(
     recording: Arc<Mutex<GuiRecordingController>>,
 ) {
     if ui.upgrade().is_none_or(|window| {
-        window.get_recording_state() != RecordingState::Idle || window.get_loading()
+        window.get_recording_state() != RecordingState::Idle
+            || window.get_loading()
+            || window.get_preview_busy()
     }) {
         return;
     }
@@ -2358,6 +2428,8 @@ fn start_gui_recording(
     let volume = ui.upgrade().map_or(1.0, |ui| ui.get_volume());
     let data = Arc::clone(data);
     if let Some(ui) = ui.upgrade() {
+        ui.set_preview_active(false);
+        ui.set_preview_failed(false);
         ui.set_recording_state(RecordingState::Starting);
         ui.set_recording_message("Opening microphone…".into());
         if ui.get_playback_state() == PlaybackState::Playing {

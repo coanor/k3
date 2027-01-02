@@ -523,8 +523,8 @@ msgstr "人声偏晚时填正数，偏早时填负数。校准值自动用于这
 msgid "Recording levels"
 msgstr "录音音量"
 
-msgid "While recording"
-msgstr "录制时监听"
+msgid "Headphone mix"
+msgstr "耳机混音"
 
 msgid "Backing track"
 msgstr "伴奏音量"
@@ -532,8 +532,17 @@ msgstr "伴奏音量"
 msgid "Software monitor"
 msgstr "软件耳返"
 
-msgid "These levels only affect what you hear. For direct monitoring, turn off microphone monitoring in Settings and use your audio interface."
-msgstr "这两项只影响录制时听到的声音。使用声卡直通时，请在设置里关闭麦克风耳返，并在声卡上调节直通音量。"
+msgid "Use headphones. Mic preview stays on during playback and stops when recording starts. It does not save audio."
+msgstr "请使用耳机。试麦时可以播放伴奏，不会保存音频。开始录音时，试麦会结束。"
+
+msgid "Mic preview"
+msgstr "试麦"
+
+msgid "Stop preview"
+msgstr "停止试麦"
+
+msgid "Mic preview unavailable. Check the input and output devices."
+msgstr "无法试麦，请检查输入和输出设备。"
 
 msgid "Saved mix"
 msgstr "保存的混音"
@@ -556,8 +565,8 @@ msgstr "低延迟 · 128 帧"
 msgid "Stable · 256 frames"
 msgstr "稳定 · 256 帧"
 
-msgid "Microphone monitoring"
-msgstr "麦克风耳返"
+msgid "Monitor while recording"
+msgstr "录音时麦克风耳返"
 
 msgid "Clean"
 msgstr "纯净"

@@ -21,6 +21,11 @@ points for listening tests. The original presets keep their existing sound.
 The design below records the initial proposal. The shipped interface differs
 in these ways.
 
+* Desktop mic preview is opt-in and independent of the saved recording
+  preference. It can run with the transport paused or playing. It owns
+  a JACK graph on Linux when available, otherwise a CPAL input and output.
+  It never creates a recording or starts a disk writer. Changing input or
+  preset reopens preview. Recording and calibration release it first.
 * [`MonitorConfig`](../crates/k3-app/src/monitor.rs) selects an independent
   preset and input for each capture. It defaults to dry stereo monitoring
   in the frontends. The TUI starts with monitoring disabled. The input

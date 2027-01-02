@@ -203,10 +203,13 @@ export global Strings {
     out property <string> format-lossless: @tr("Lossless · FLAC 24-bit · ~13–23 MB/min");
     out property <string> format-original: @tr("Original · WAV 32-bit float · ~35–46 MB/min");
     out property <string> recording-levels: @tr("Recording levels");
-    out property <string> monitor-mix: @tr("While recording");
+    out property <string> monitor-mix: @tr("Headphone mix");
     out property <string> backing-level: @tr("Backing track");
     out property <string> monitor-level: @tr("Software monitor");
-    out property <string> monitor-hint: @tr("These levels only affect what you hear. For direct monitoring, turn off microphone monitoring in Settings and use your audio interface.");
+    out property <string> monitor-hint: @tr("Use headphones. Mic preview stays on during playback and stops when recording starts. It does not save audio.");
+    out property <string> start-preview: @tr("Mic preview");
+    out property <string> stop-preview: @tr("Stop preview");
+    out property <string> preview-error: @tr("Mic preview unavailable. Check the input and output devices.");
     out property <string> saved-mix: @tr("Saved mix");
     out property <string> vocal-level: @tr("Vocal level");
     out property <string> vocal-hint: @tr("100% uses automatic gain for each new take. Apply to update the selected mix and keep the original dry recording.");
@@ -214,7 +217,7 @@ export global Strings {
     out property <string> pipewire-buffer: @tr("PipeWire buffer (restart K3)");
     out property <string> pipewire-low: @tr("Low latency · 128 frames");
     out property <string> pipewire-stable: @tr("Stable · 256 frames");
-    out property <string> microphone-monitoring: @tr("Microphone monitoring");
+    out property <string> microphone-monitoring: @tr("Monitor while recording");
     out property <string> effect-clean: @tr("Clean");
     out property <string> effect-studio: @tr("Studio");
     out property <string> effect-ktv: @tr("KTV");

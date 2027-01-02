@@ -523,8 +523,8 @@ msgstr "人聲偏晚時填正數，偏早時填負數。校準值會自動用於
 msgid "Recording levels"
 msgstr "錄音音量"
 
-msgid "While recording"
-msgstr "錄音時監聽"
+msgid "Headphone mix"
+msgstr "耳機混音"
 
 msgid "Backing track"
 msgstr "伴奏音量"
@@ -532,8 +532,17 @@ msgstr "伴奏音量"
 msgid "Software monitor"
 msgstr "軟體耳返"
 
-msgid "These levels only affect what you hear. For direct monitoring, turn off microphone monitoring in Settings and use your audio interface."
-msgstr "這兩項只影響錄音時聽到的聲音。使用錄音介面直接監聽時，請在設定中關閉麥克風耳返，並在錄音介面上調整監聽音量。"
+msgid "Use headphones. Mic preview stays on during playback and stops when recording starts. It does not save audio."
+msgstr "請使用耳機。試麥時可以播放伴奏，不會儲存音訊。開始錄音時，試麥會結束。"
+
+msgid "Mic preview"
+msgstr "試麥"
+
+msgid "Stop preview"
+msgstr "停止試麥"
+
+msgid "Mic preview unavailable. Check the input and output devices."
+msgstr "無法試麥，請檢查輸入和輸出裝置。"
 
 msgid "Saved mix"
 msgstr "儲存的混音"
@@ -556,8 +565,8 @@ msgstr "低延遲 · 128 幀"
 msgid "Stable · 256 frames"
 msgstr "穩定 · 256 幀"
 
-msgid "Microphone monitoring"
-msgstr "麥克風耳返"
+msgid "Monitor while recording"
+msgstr "錄音時麥克風耳返"
 
 msgid "Clean"
 msgstr "純淨"
