@@ -100,8 +100,11 @@ jobs:
               for i, effect in enumerate(presets):
                   dry="takes/dry-"+str(i)+".wav"
                   mix="takes/mix-"+str(i)+".wav"
-                  for path in [dry,mix]:
-                      shutil.copyfile("silent.wav",folder/path)
+                  import struct
+                  frames=bytes(44100*4*8)
+                  header=struct.pack("<4sI4s4sIHHIIHH4sI",b"RIFF",len(frames)+36,b"WAVE",b"fmt ",16,3,1,44100,44100*4,4,32,b"data",len(frames))
+                  (folder/dry).write_bytes(header+frames)
+                  shutil.copyfile("silent.wav",folder/mix)
                   data["takes"].append({"id":"take-"+str(1704067200000+i),"dry_audio":dry,"mix_audio":mix,"effect_preset":effect,"rendered_latency_ms":0})
               file.write_text(json.dumps(data))
           driver=(workspace/".agents/skills/verify-k3/scripts/drive-gui").read_text().replace('"volume": 0.5,','"volume": 0.5, "recording": {"default_effect":"theater"},')
