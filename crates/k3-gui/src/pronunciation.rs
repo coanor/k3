@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn jyutping_supports_both_scripts_without_assuming_every_han_song_is_cantonese() {
         let raw = "[1000,800](1000,300,0)你(1300,500,0)好\n[00:02]愛爱";
-        assert!(read(raw, Mode::Auto, "")[0].text.is_empty());
+        assert_eq!(read(raw, Mode::Auto, "")[0].text, "");
         let rows = read(raw, Mode::Jyutping, "");
         assert_eq!(rows[0].text, "nei5 hou2");
         assert_eq!(rows[0].groups, [(1, "nei5".into()), (1, "hou2".into())]);
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(rows[0].text, "first");
         assert_eq!(rows[1].text, "hanabi");
         assert_eq!(rows[2].text, "kyou");
-        assert!(rows[2].groups.is_empty());
+        assert_eq!(rows[2].groups, [] as [(usize, String); 0]);
     }
 
     #[test]
