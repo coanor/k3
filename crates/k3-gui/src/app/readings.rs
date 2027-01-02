@@ -88,8 +88,10 @@ fn model<T: Clone + 'static>(values: impl Iterator<Item = T>) -> ModelRc<T> {
 }
 
 fn reading_item(reading: Reading) -> ReadingItem {
+    let text = SharedString::from(reading.text);
     ReadingItem {
-        text: reading.text.into(),
+        edit_text: reading.edit_text.map_or_else(|| text.clone(), Into::into),
+        text,
         groups: model(
             reading
                 .groups

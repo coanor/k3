@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     io::{self, Read},
     path::Path,
@@ -12,6 +12,8 @@ use k3_core::{FileProjectRepository, LyricsLine, LyricsTimeline, ProjectReposito
 use serde::{Deserialize, Serialize};
 use wana_kana::{ConvertJapanese, Options};
 
+const TONES: [char; 6] = ['1', '2', '3', '4', '5', '6'];
+
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -19,6 +21,8 @@ pub enum Mode {
     Auto,
     Off,
     Jyutping,
+    #[serde(rename = "jyutping_with_tones")]
+    JyutpingWithTones,
     Romaji,
     Kana,
 }
@@ -28,9 +32,18 @@ impl Mode {
         match index {
             1 => Self::Off,
             2 => Self::Jyutping,
-            3 => Self::Romaji,
-            4 => Self::Kana,
+            3 => Self::JyutpingWithTones,
+            4 => Self::Romaji,
+            5 => Self::Kana,
             _ => Self::Auto,
+        }
+    }
+
+    // Both views use the original Jyutping corrections, including saved tones.
+    fn source(self) -> Self {
+        match self {
+            Self::JyutpingWithTones => Self::Jyutping,
+            other => other,
         }
     }
 }
@@ -51,6 +64,7 @@ pub enum Change {
 #[derive(Default)]
 pub struct Reading {
     pub text: String,
+    pub edit_text: Option<String>,
     // Each annotation covers one or more whole timed words.
     pub groups: Vec<(usize, String)>,
 }
@@ -81,7 +95,7 @@ pub fn prepare(
             let Some(line) = lyrics.lines().get(index) else {
                 return Err(io::Error::other("The selected line has changed"));
             };
-            let overrides = prefs.corrections.entry(prefs.mode).or_default();
+            let overrides = prefs.corrections.entry(prefs.mode.source()).or_default();
             if value.trim().is_empty() {
                 overrides.remove(&line.text);
             } else {
@@ -113,7 +127,7 @@ pub fn prepare(
 
 fn render(lyrics: &LyricsTimeline, provider: &LyricsTimeline, prefs: &Preferences) -> Vec<Reading> {
     let lines = lyrics.lines();
-    let mode = match prefs.mode {
+    let mode = match prefs.mode.source() {
         Mode::Auto if lines.iter().any(|l| l.text.contains(is_kana)) => Mode::Romaji,
         Mode::Auto
             if lines.iter().any(|l| {
@@ -146,28 +160,34 @@ fn render(lyrics: &LyricsTimeline, provider: &LyricsTimeline, prefs: &Preference
             matched[index] = Some((distance, reading));
         }
     }
+    let corrections = prefs.corrections.get(&prefs.mode.source());
     lines
         .iter()
         .zip(matched)
         .map(|(line, found)| {
-            if let Some(value) = prefs
-                .corrections
-                .get(&prefs.mode)
-                .and_then(|map| map.get(&line.text))
-            {
-                return supplied(line, value, None);
-            }
-            if let Some((_, source)) = found
+            let mut reading = if let Some(value) = corrections.and_then(|map| map.get(&line.text)) {
+                supplied(line, value, None)
+            } else if let Some((_, source)) = found
                 && mode != Mode::Kana
-                && (mode != Mode::Jyutping || source.text.contains(['1', '2', '3', '4', '5', '6']))
+                && (mode != Mode::Jyutping || source.text.contains(TONES))
             {
-                return supplied(line, &source.text, Some(source));
+                supplied(line, &source.text, Some(source))
+            } else {
+                match mode {
+                    Mode::Romaji | Mode::Kana => japanese(line, mode),
+                    Mode::Jyutping => cantonese(line),
+                    _ => Reading::default(),
+                }
+            };
+            // An otherwise ambiguous Han line may have supplied Jyutping in Auto.
+            if matches!(mode, Mode::Auto | Mode::Jyutping) && prefs.mode != Mode::JyutpingWithTones
+            {
+                reading.edit_text = hide_tones(&mut reading.text);
+                for (_, label) in &mut reading.groups {
+                    let _ = hide_tones(label);
+                }
             }
-            match mode {
-                Mode::Romaji | Mode::Kana => japanese(line, mode),
-                Mode::Jyutping => cantonese(line),
-                _ => Reading::default(),
-            }
+            reading
         })
         .collect()
 }
@@ -185,6 +205,7 @@ fn supplied(line: &LyricsLine, value: &str, source: Option<&LyricsLine>) -> Read
     };
     Reading {
         text: value.trim().to_owned(),
+        edit_text: None,
         groups,
     }
 }
@@ -234,15 +255,58 @@ impl Dictionary {
     }
 }
 
-fn cantonese(line: &LyricsLine) -> Reading {
+static JYUTPING: LazyLock<Dictionary> = LazyLock::new(|| {
     static TABLE: LazyLock<String> =
         LazyLock::new(|| Dictionary::decompress(include_bytes!("../assets/readings/jyutping.z")));
-    static DICT: LazyLock<Dictionary> = LazyLock::new(|| Dictionary::index(&TABLE));
+    Dictionary::index(&TABLE)
+});
+
+// Strip only tone suffixes on known syllables, preserving years and labels like MP3.
+// Return the original for editing so saving a displayed line cannot erase its tones.
+fn hide_tones(text: &mut String) -> Option<String> {
+    static SYLLABLES: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+        JYUTPING
+            .rows
+            .iter()
+            .flat_map(|(_, reading)| reading.split_whitespace())
+            .map(|s| s.trim_end_matches(TONES))
+            .collect()
+    });
+    let mut plain = String::new();
+    let mut start = 0;
+    for (i, _) in text.match_indices(TONES) {
+        let syllable = text[..i]
+            .rsplit(|c: char| !c.is_ascii_alphabetic())
+            .next()?;
+        if syllable.is_empty()
+            || text.as_bytes().get(i + 1).is_some_and(u8::is_ascii_digit)
+            || !SYLLABLES.contains(syllable.to_ascii_lowercase().as_str())
+        {
+            continue;
+        }
+        plain.push_str(&text[start..i]);
+        start = i + 1;
+        if text
+            .as_bytes()
+            .get(start)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
+            plain.push(' ');
+        }
+    }
+    if start == 0 {
+        return None;
+    }
+    plain.push_str(&text[start..]);
+    Some(std::mem::replace(text, plain))
+}
+
+fn cantonese(line: &LyricsLine) -> Reading {
     let mut rest = line.text.as_str();
     let mut units = Vec::new();
     let mut found = false;
     while let Some(first) = rest.chars().next() {
-        if let Some((phrase, reading)) = DICT.prefix(rest) {
+        if let Some((phrase, reading)) = JYUTPING.prefix(rest) {
             found = true;
             for (ch, syllable) in phrase.chars().zip(reading.split_whitespace()) {
                 units.push((ch.len_utf8(), syllable.to_owned()));
@@ -366,9 +430,42 @@ mod tests {
         let raw = "[1000,800](1000,300,0)你(1300,500,0)好\n[00:02]愛爱";
         assert_eq!(read(raw, Mode::Auto, "")[0].text, "");
         let rows = read(raw, Mode::Jyutping, "");
+        assert_eq!(rows[0].text, "nei hou");
+        assert_eq!(rows[0].groups, [(1, "nei".into()), (1, "hou".into())]);
+        assert_eq!(rows[1].text, "oi oi");
+        let rows = read(raw, Mode::JyutpingWithTones, "");
         assert_eq!(rows[0].text, "nei5 hou2");
         assert_eq!(rows[0].groups, [(1, "nei5".into()), (1, "hou2".into())]);
         assert_eq!(rows[1].text, "oi3 oi3");
+    }
+
+    #[test]
+    fn auto_hides_only_tone_suffixes_in_local_and_supplied_readings() {
+        assert_eq!(read("[00:01]佢", Mode::Auto, "")[0].text, "keoi");
+        let raw = "[1000,800](1000,300,0)你(1300,500,0)好\n[00:02]香港";
+        let provider =
+            "[1000,800](1000,300,0)Nei5(1300,500,0)hou2\n[00:02]hoeng1 gong2, K3 MP3 2026";
+        let rows = read(raw, Mode::Auto, provider);
+        assert_eq!(rows[0].text, "Nei hou");
+        assert_eq!(rows[0].groups, [(1, "Nei".into()), (1, "hou".into())]);
+        assert_eq!(rows[1].text, "hoeng gong, K3 MP3 2026");
+        assert_eq!(read(raw, Mode::Romaji, provider)[0].text, "Nei5hou2");
+    }
+
+    #[test]
+    fn jyutping_views_share_existing_corrections_and_keep_tones_for_editing() {
+        let lyrics = LyricsTimeline::parse("[00:01]你");
+        let mut prefs: Preferences =
+            serde_json::from_str(r#"{"mode":"jyutping","corrections":{"jyutping":{"你":"lei5"}}}"#)
+                .unwrap();
+        let provider = LyricsTimeline::default();
+        let rows = render(&lyrics, &provider, &prefs);
+        assert_eq!(rows[0].text, "lei");
+        assert_eq!(rows[0].edit_text.as_deref(), Some("lei5"));
+        prefs.mode = Mode::from_index(3);
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let reopened: Preferences = serde_json::from_str(&saved).unwrap();
+        assert_eq!(render(&lyrics, &provider, &reopened)[0].text, "lei5");
     }
 
     #[test]

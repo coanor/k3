@@ -257,7 +257,9 @@ the three-second countdown. Saving a YRC version keeps the original LRC file.
 
 **Reading · Auto** uses available timed pronunciation from NetEase and shows
 romaji when it detects Japanese kana. For Chinese lyrics, choose **Cantonese ·
-Jyutping** if Auto cannot identify the language. **Japanese · Kana** shows
+Jyutping** if Auto cannot identify the language. Auto and Jyutping hide tone
+numbers. Choose **Jyutping with tones** to see them. Both Jyutping views share
+corrections, and the editor keeps the original tone numbers. **Japanese · Kana** shows
 hiragana. **Reading · Off** hides readings. These choices work with existing
 lyrics offline. The original audio and lyrics stay unchanged.
 

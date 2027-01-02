@@ -307,6 +307,9 @@ msgstr "读音 · 关闭"
 msgid "Cantonese · Jyutping"
 msgstr "粤语 · 粤拼"
 
+msgid "Jyutping with tones"
+msgstr "粤拼（带声调）"
+
 msgid "Japanese · Romaji"
 msgstr "日语 · 罗马音"
 

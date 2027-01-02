@@ -124,6 +124,7 @@ export struct ReadingGroup {
 
 export struct ReadingItem {
     text: string,
+    edit-text: string,
     groups: [ReadingGroup],
 }
 
@@ -1175,7 +1176,7 @@ export component K3Window inherits Window {
                             width: 162px;
                             height: 28px;
                             accessible-label: Strings.pronunciation;
-                            model: [Strings.reading-auto, Strings.reading-off, Strings.jyutping, Strings.romaji, Strings.kana];
+                            model: [Strings.reading-auto, Strings.reading-off, Strings.jyutping, Strings.jyutping-tones, Strings.romaji, Strings.kana];
                             current-index <=> root.reading-mode;
                             enabled: !root.loading && !root.reading-busy && root.edit-reading-index < 0;
                             selected => { root.select-reading(reading-select.current-index); }
@@ -1187,7 +1188,7 @@ export component K3Window inherits Window {
                             enabled: !root.loading && !root.reading-busy && !root.recording-active && root.edit-reading-index < 0;
                             clicked => {
                                 root.edit-reading-index = max(0, root.active-lyric);
-                                root.reading-draft = root.edit-reading-index < root.readings.length ? root.readings[root.edit-reading-index].text : "";
+                                root.reading-draft = root.edit-reading-index < root.readings.length ? root.readings[root.edit-reading-index].edit-text : "";
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
