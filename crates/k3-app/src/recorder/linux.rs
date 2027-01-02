@@ -21,7 +21,7 @@ use rodio::{cpal, mixer::MixerSource};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::{
-    AudioPlayer, AudioRecorder, CaptureState, InputStream, MonitorTap, duplex_clock::DuplexClock,
+    AudioPlayer, AudioRecorder, CaptureState, InputStream, Monitor, duplex_clock::DuplexClock,
     frame_duration, packet_sink,
 };
 use crate::rodio_player::OutputClock;
@@ -74,7 +74,7 @@ struct Block {
 struct Render {
     samples: MixerSource,
     clock: Arc<OutputClock>,
-    monitor: Option<MonitorTap>,
+    monitor: Option<Monitor>,
     timeline: DuplexClock,
     rate: u32,
     free: Consumer<Vec<f32>>,
@@ -109,9 +109,6 @@ impl Render {
                     frame[ch] = *sample;
                 }
             }
-            if let Some(tap) = &mut self.monitor {
-                tap.send(&samples);
-            }
             // One slot per vector in the pool, so a free vector always
             // implies that there is space in the outgoing queue.
             let _ = self.send.push(Block {
@@ -123,11 +120,19 @@ impl Render {
         } else {
             self.missed += u64::from(frames);
         }
+        let mic_left = inputs[0].as_slice(ps);
+        let mic_right = inputs[inputs.len() - 1].as_slice(ps);
         for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
             self.clock
                 .set_frame(output + frame_duration(i as u64, self.rate));
-            *l = self.samples.next().unwrap_or_default();
-            *r = self.samples.next().unwrap_or_default();
+            let backing = [
+                self.samples.next().unwrap_or_default(),
+                self.samples.next().unwrap_or_default(),
+            ];
+            [*l, *r] = match &mut self.monitor {
+                Some(monitor) => monitor.mix(backing, [mic_left[i], mic_right[i]]),
+                None => backing,
+            };
         }
     }
 }
@@ -240,7 +245,7 @@ impl Graph {
         samples: MixerSource,
         clock: Arc<OutputClock>,
         state: CaptureState,
-        monitor: Option<MonitorTap>,
+        monitor: Option<Monitor>,
     ) -> Result<Stream> {
         let rate = self.timing.sample_rate;
         let channels = self.links.len() - 2;
@@ -349,7 +354,7 @@ pub(crate) fn try_start(
     path: &Path,
     shift: i8,
     volume: f32,
-    monitoring: bool,
+    monitoring: crate::MonitorConfig,
 ) -> Option<(AudioPlayer, AudioRecorder)> {
     if std::env::var_os("K3_AUDIO_BACKEND").is_some_and(|v| v == "alsa") {
         return None;
@@ -367,7 +372,7 @@ fn start(
     path: &Path,
     shift: i8,
     volume: f32,
-    monitoring: bool,
+    monitoring: crate::MonitorConfig,
 ) -> Result<(AudioPlayer, AudioRecorder)> {
     let timing = graph.timing;
     let rate = timing.sample_rate;
@@ -394,9 +399,9 @@ fn start(
         &config,
         label,
         None,
-        move |state, tap| {
+        move |state, monitor| {
             Ok(InputStream::Jack {
-                _stream: graph.run(samples, clock, state, tap)?,
+                _stream: graph.run(samples, clock, state, monitor)?,
                 timing,
             })
         },
@@ -457,7 +462,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let backing = test_track(dir.path(), false);
         let raw = dir.path().join("raw.wav");
-        let (player, recorder) = try_start(&raw, &backing, 0, 1.0, false).unwrap();
+        let (player, recorder) =
+            try_start(&raw, &backing, 0, 1.0, crate::MonitorConfig::dry(false)).unwrap();
         recorder.prime(&player);
         player.toggle();
         thread::sleep(Duration::from_millis(300));
@@ -475,6 +481,94 @@ mod tests {
         );
         assert_eq!(result.timing.compensation_ms(0), 0);
         assert!(result.warning.is_none());
+    }
+
+    #[test]
+    #[ignore = "requires the private PipeWire K3TestSource and K3TestSink nodes"]
+    fn virtual_processed_monitor_keeps_the_second_input_dry() {
+        // The probe plays one impulse into input two and records both headphones.
+        // Its own monitor stays off so there is no feedback path.
+        let dir = tempfile::tempdir().unwrap();
+        let probe_dir = tempfile::tempdir().unwrap();
+        let open = |name, inputs: [&str; 2], outputs: [&str; 2], root: &Path, impulse, config| {
+            let (client, _) = Client::new(name, ClientOptions::NO_START_SERVER).unwrap();
+            let route = Route {
+                inputs: inputs.map(str::to_owned).into(),
+                outputs: outputs.map(str::to_owned),
+            };
+            let graph = Graph::connect(client, &route).unwrap();
+            start(
+                graph,
+                &route,
+                &root.join("raw.wav"),
+                &test_track(root, impulse),
+                0,
+                1.0,
+                config,
+            )
+            .unwrap()
+        };
+        let (probe, headphones) = open(
+            "K3Probe",
+            ["K3TestSink:monitor_FL", "K3TestSink:monitor_FR"],
+            ["K3TestSource:playback_FR", "K3TestSource:playback_FL"],
+            probe_dir.path(),
+            true,
+            crate::MonitorConfig::dry(false),
+        );
+        let (player, recorder) = open(
+            "K3Voice",
+            ["K3TestSource:monitor_FL", "K3TestSource:monitor_FR"],
+            ["K3TestSink:playback_FL", "K3TestSink:playback_FR"],
+            dir.path(),
+            false,
+            crate::MonitorConfig {
+                enabled: true,
+                level: 100,
+                input: crate::MonitorInput::Right,
+                preset: k3_core::VocalEffectPreset::Live,
+            },
+        );
+        recorder.prime(&player);
+        headphones.prime(&probe);
+        player.toggle();
+        probe.toggle();
+        thread::sleep(Duration::from_millis(450));
+        let read = |capture: AudioRecorder, root: &Path| {
+            let path = root.join("aligned.wav");
+            let result = capture.stop_on_timeline(&path).unwrap();
+            assert!(result.warning.is_none(), "{:?}", result.warning);
+            let mut reader = hound::WavReader::open(path).unwrap();
+            let rate = reader.spec().sample_rate;
+            let data = reader
+                .samples::<f32>()
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .unwrap();
+            (rate, data)
+        };
+        let (rate, dry) = read(recorder, dir.path());
+        let (_, wet) = read(headphones, probe_dir.path());
+        let dry = dry.as_chunks::<2>().0;
+        let wet = wet.as_chunks::<2>().0;
+        assert!(dry.iter().all(|s| s[0].abs() < 1e-6));
+        let onset = dry.iter().position(|s| s[1].abs() > 1e-6).unwrap();
+        let heard = wet.iter().position(|s| s[0].abs() > 1e-6).unwrap();
+        let mut reference = k3_dsp::VocalChain::live(rodio::SampleRate::new(rate).unwrap());
+        let count = rate as usize / 5;
+        for (raw, actual) in dry[onset..onset + count]
+            .iter()
+            .zip(&wet[heard..heard + count])
+        {
+            let expected = reference.process([raw[1]; 2]);
+            for (a, b) in actual.iter().zip(expected) {
+                assert!((a - b).abs() < 1e-5, "monitor {a} != expected {b}");
+            }
+        }
+        assert!(
+            wet[heard + count / 4..heard + count]
+                .iter()
+                .any(|s| s[1].abs() > 1e-5)
+        );
     }
 
     #[test]
@@ -505,7 +599,16 @@ mod tests {
             let timing = graph.timing;
             let raw = dir.path().join("mic.wav");
             let dry = dir.path().join("dry.wav");
-            let (player, recorder) = start(graph, &route, &raw, &path, 0, 1.0, false).unwrap();
+            let (player, recorder) = start(
+                graph,
+                &route,
+                &raw,
+                &path,
+                0,
+                1.0,
+                crate::MonitorConfig::dry(false),
+            )
+            .unwrap();
             recorder.prime(&player);
             assert!(player.start.output.get().is_none());
             player.toggle();

@@ -104,6 +104,8 @@ pub struct GuiRecordingController {
     active: Option<ActiveRecording>,
     levels: RecordingLevels,
     format: RecordingFormat,
+    monitor_effect: VocalEffectPreset,
+    monitor_input: crate::MonitorInput,
 }
 
 struct ActiveRecording {
@@ -123,6 +125,11 @@ impl GuiRecordingController {
 
     pub fn set_format(&mut self, format: RecordingFormat) {
         self.format = format;
+    }
+
+    pub fn set_monitor_sound(&mut self, effect: VocalEffectPreset, input: crate::MonitorInput) {
+        self.monitor_effect = effect;
+        self.monitor_input = input;
     }
 
     pub fn set_levels(&mut self, levels: RecordingLevels) {
@@ -171,10 +178,16 @@ impl GuiRecordingController {
         }
         playback.prepare_recording()?;
 
-        let mut recorder = playback.begin_capture(&paths.dry_temporary_path, false)?;
+        let mut recorder = playback.begin_capture_with_monitor(
+            &paths.dry_temporary_path,
+            crate::MonitorConfig {
+                enabled: monitoring,
+                level: self.levels.monitor,
+                preset: self.monitor_effect,
+                input: self.monitor_input,
+            },
+        )?;
         recorder.calibrate(corrections);
-        recorder.set_monitor_level(self.levels.monitor);
-        recorder.set_monitoring(monitoring);
         let device = recorder.device().to_owned();
         if let Err(error) = playback.start_recording_playback(&recorder) {
             cleanup_failed_start(recorder, &paths.dry_temporary_path);

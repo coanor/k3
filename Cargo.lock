@@ -3638,6 +3638,7 @@ dependencies = [
  "jack",
  "k3-audio",
  "k3-core",
+ "k3-dsp",
  "lofty",
  "maolan-asio",
  "rodio",
@@ -3673,6 +3674,10 @@ dependencies = [
  "thiserror 2.0.20",
  "uuid",
 ]
+
+[[package]]
+name = "k3-dsp"
+version = "0.1.9"
 
 [[package]]
 name = "k3-gui"

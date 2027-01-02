@@ -237,6 +237,17 @@ all previous takes intact.
 
 Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
 
+Before recording, choose **Monitor input** and **Monitor effect** in the same
+panel. **Stereo** keeps both channels. Choose **Input 1** or **Input 2** to
+hear one mic in both ears. A mono device supplies the same signal to both.
+**Clean** bypasses the effects. **Live** filters low rumble, boosts vocal
+presence, controls peaks and sibilance, and adds room reverb. Disable hardware
+direct monitoring to hear the processed voice alone.
+
+These choices apply only to your headphones. The dry take retains all input
+channels. To hear Live in the saved mix, choose **Live** in the take effect
+menu. The saved mix centers a single active input automatically.
+
 **Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
 
 Each recording is a separate take. If you stop once the last nonempty timed lyric appears,

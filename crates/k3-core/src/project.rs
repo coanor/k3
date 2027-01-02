@@ -261,6 +261,7 @@ pub enum VocalEffectPreset {
     Ktv,
     Theater,
     Church,
+    Live,
 }
 
 impl VocalEffectPreset {
@@ -270,7 +271,8 @@ impl VocalEffectPreset {
             Self::Clean => Self::Studio,
             Self::Studio => Self::Ktv,
             Self::Ktv => Self::Theater,
-            Self::Theater => Self::Church,
+            Self::Theater => Self::Live,
+            Self::Live => Self::Church,
             Self::Church => Self::Clean,
         }
     }
@@ -283,6 +285,7 @@ impl VocalEffectPreset {
             Self::Ktv => "ktv",
             Self::Theater => "theater",
             Self::Church => "church",
+            Self::Live => "live",
         }
     }
 }

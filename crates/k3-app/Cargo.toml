@@ -9,6 +9,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 hound = "3.5.1"
 k3-audio = { path = "../k3-audio" }
 k3-core = { path = "../k3-core" }
+k3-dsp = { path = "../k3-dsp" }
 lofty = "0.24.0"
 rodio = "0.22.2"
 rtrb = "0.3.4"

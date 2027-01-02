@@ -192,6 +192,20 @@ built from source. Official macOS downloads include only the CLI and TUI.
 On a Mac, `⌘` means Command. The `Fn` combinations assume a MacBook keyboard.
 In a text field or dialog, Space and the left and right arrow keys stay with that control.
 
+## Vocal monitoring
+
+In the desktop app, open **Settings → Recording levels** before recording.
+Choose **Input 1** or **Input 2** for one microphone on a stereo interface.
+Choose **Live** under **Monitor effect** for EQ, compression, de-essing,
+and a short room sound. **Clean** keeps the monitor dry. Select the saved
+mix effect separately in the rehearsal window.
+
+In the TUI, press `Shift+M` before recording to cycle monitor effects.
+Press `m` to toggle monitoring. To apply Live to a selected take, press
+`e` then `6`. Library mode reads `recording.monitor_effect` and
+`recording.monitor_input` from the [library config](docs/library-config.example.json).
+Input options are `stereo`, `left`, and `right`.
+
 ## Building from source
 
 See the [GUI specification](docs/gui-spec.md) for desktop design decisions and the

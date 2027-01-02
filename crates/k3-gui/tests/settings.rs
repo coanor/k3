@@ -18,6 +18,8 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
             default_effect: VocalEffectPreset::Church,
             format: k3_app::RecordingFormat::Lossless,
             monitoring: false,
+            monitor_effect: VocalEffectPreset::Live,
+            monitor_input: k3_app::MonitorInput::Right,
             pipewire_stable: true,
             device_corrections_ms: [("input-output".into(), 47)].into(),
             levels: k3_app::RecordingLevels {

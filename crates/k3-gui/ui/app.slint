@@ -266,6 +266,9 @@ export component K3Window inherits Window {
     in property <int> lyric-countdown-dots: 0;
     in-out property <RecordingState> recording-state: RecordingState.idle;
     in-out property <int> effect-index: 0;
+    private property <[string]> effect-names: [Strings.effect-clean, Strings.effect-studio, Strings.effect-ktv, Strings.effect-theater, Strings.effect-church, Strings.effect-live];
+    in-out property <int> monitor-effect-index: 0;
+    in-out property <int> monitor-input-index: 0;
     in property <[string]> take-options;
     in-out property <int> selected-take-index: 0;
     in property <bool> take-busy: false;
@@ -383,6 +386,7 @@ export component K3Window inherits Window {
     callback cancel-delete-take;
     callback confirm-delete-take;
     callback set-monitoring(bool);
+    callback set-monitor-sound(int, int);
     callback update-levels(bool);
     callback apply-vocal-level();
     in-out property <string> route-key;
@@ -1867,7 +1871,7 @@ export component K3Window inherits Window {
                     effect-select := ComboBox {
                         width: 180px;
                         height: 32px;
-                        model: [Strings.effect-clean, Strings.effect-studio, Strings.effect-ktv, Strings.effect-theater, Strings.effect-church];
+                        model: root.effect-names;
                         current-index <=> root.effect-index;
                         enabled: root.recording-state == RecordingState.idle && !root.take-busy && !root.loading && !root.current-project-separating;
                         accessible-label: Strings.take-effect;
@@ -2160,7 +2164,7 @@ export component K3Window inherits Window {
         background: Tokens.overlay;
         Rectangle {
             width: 560px;
-            height: 576px;
+            height: 614px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 10px;
@@ -2200,6 +2204,29 @@ export component K3Window inherits Window {
                     percent <=> root.monitor-level;
                     enabled: root.monitoring;
                     update(save) => { root.update-levels(save); }
+                }
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 10px;
+                    Text { text: Strings.monitor-input; color: Tokens.ink; font-size: 13px; vertical-alignment: center; }
+                    monitor-input := ComboBox {
+                        width: 134px;
+                        accessible-label: Strings.monitor-input;
+                        model: [Strings.stereo, Strings.input-left, Strings.input-right];
+                        current-index <=> root.monitor-input-index;
+                        enabled: !root.recording-active;
+                        selected => { root.set-monitor-sound(root.monitor-effect-index, self.current-index); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: Strings.monitor-effect; color: Tokens.ink; font-size: 13px; vertical-alignment: center; }
+                    monitor-effect := ComboBox {
+                        width: 134px;
+                        accessible-label: Strings.monitor-effect;
+                        model: root.effect-names;
+                        current-index <=> root.monitor-effect-index;
+                        enabled: !root.recording-active;
+                        selected => { root.set-monitor-sound(self.current-index, root.monitor-input-index); }
+                    }
                 }
                 Text { text: Strings.monitor-hint; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
                 Rectangle { height: 1px; background: Tokens.line; }

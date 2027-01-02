@@ -18,8 +18,9 @@ use rodio::cpal::{
 };
 
 use crate::{
-    AudioPlayer, MonitorControl, MonitorTap,
+    AudioPlayer, MonitorConfig, MonitorControl, MonitorTap,
     audio_config::{self, Endpoint, RecordingRoute},
+    monitor::Monitor,
     rodio_player::{PlaybackStart, StreamEpoch},
 };
 
@@ -322,23 +323,6 @@ pub fn default_recording_route() -> Option<RecordingRoute> {
     Some(mic.paired_with(&endpoint))
 }
 
-fn open_monitor(
-    player: Option<&AudioPlayer>,
-    config: &cpal::StreamConfig,
-    enabled: bool,
-) -> (Option<MonitorTap>, Option<MonitorControl>) {
-    let Some(player) = player else {
-        return (None, None);
-    };
-    let (tap, control) = player.live_monitor(
-        config.channels,
-        config.sample_rate,
-        enabled,
-        audio_config::monitor_prefill_ms(),
-    );
-    (Some(tap), Some(control))
-}
-
 fn spool_capture(
     mut writer: hound::WavWriter<std::io::BufWriter<fs::File>>,
     receiver: &mpsc::Receiver<WriterMessage>,
@@ -379,6 +363,18 @@ impl AudioRecorder {
         monitor_player: Option<&AudioPlayer>,
         monitor_enabled: bool,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::start_configured(
+            destination,
+            monitor_player,
+            MonitorConfig::dry(monitor_enabled),
+        )
+    }
+
+    pub(crate) fn start_configured(
+        destination: &Path,
+        monitor_player: Option<&AudioPlayer>,
+        monitoring: MonitorConfig,
+    ) -> Result<Self, Box<dyn Error>> {
         let host = cpal::default_host();
         let device = host
             .default_input_device()
@@ -395,7 +391,7 @@ impl AudioRecorder {
         Self::open_capture(
             destination,
             monitor_player,
-            monitor_enabled,
+            monitoring,
             &config,
             format!(
                 "{device_name} ({} Hz, {} ch, {sample_format})",
@@ -403,6 +399,13 @@ impl AudioRecorder {
             ),
             route,
             |state, monitor| {
+                let monitor = monitor_player.zip(monitor).map(|(player, monitor)| {
+                    player.attach_monitor(
+                        config.channels,
+                        monitor,
+                        audio_config::monitor_prefill_ms(),
+                    )
+                });
                 let stream = build_stream(&device, &config, sample_format, state, monitor)?;
                 stream.play()?;
                 Ok(InputStream::Cpal { _stream: stream })
@@ -413,14 +416,17 @@ impl AudioRecorder {
     fn open_capture(
         destination: &Path,
         monitor_player: Option<&AudioPlayer>,
-        monitor_enabled: bool,
+        monitoring: MonitorConfig,
         config: &cpal::StreamConfig,
         device: String,
         route: Option<RecordingRoute>,
-        start: impl FnOnce(CaptureState, Option<MonitorTap>) -> Result<InputStream, Box<dyn Error>>,
+        start: impl FnOnce(CaptureState, Option<Monitor>) -> Result<InputStream, Box<dyn Error>>,
     ) -> Result<Self, Box<dyn Error>> {
         let channels = config.channels;
         let sample_rate = config.sample_rate;
+        let rate = rodio::SampleRate::new(sample_rate).ok_or("invalid capture sample rate")?;
+        let monitor = monitor_player.map(|_| Monitor::new(monitoring, rate));
+        let monitor_control = monitor.as_ref().map(|m| m.control.clone());
         let spec = hound::WavSpec {
             channels,
             sample_rate,
@@ -435,7 +441,6 @@ impl AudioRecorder {
         let captured_samples = Arc::new(AtomicU64::new(0));
         let pause = Arc::new(PauseGate::default());
         let stream_error = Arc::new(Mutex::new(None));
-        let (monitor_tap, monitor_control) = open_monitor(monitor_player, config, monitor_enabled);
         let first_capture = Arc::new(CaptureTimes::default());
         let stream = match start(
             CaptureState {
@@ -447,10 +452,13 @@ impl AudioRecorder {
                 pause: Arc::clone(&pause),
                 stream_error: Arc::clone(&stream_error),
             },
-            monitor_tap,
+            monitor,
         ) {
             Ok(stream) => stream,
             Err(error) => {
+                if let Some(control) = &monitor_control {
+                    control.close();
+                }
                 let _ = sender.send(WriterMessage::Finish);
                 let _ = writer_thread.join();
                 let _ = fs::remove_file(destination);

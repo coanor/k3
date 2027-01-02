@@ -12,7 +12,7 @@ use k3_core::{
 };
 use rodio::{ChannelCount, Decoder, SampleRate, Source, source::UniformSourceIterator};
 
-use crate::effects::VocalEffect;
+use crate::effects;
 
 const LEGACY_VOICE_GAIN: f32 = 4.0;
 const BACKING_GAIN: f32 = 0.65;
@@ -336,7 +336,7 @@ pub(crate) fn render_mix(
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let mut effect = VocalEffect::new(options.preset, rate);
+    let mut effect = effects::prepare(options.preset, sample_rate);
     let delay = usize::try_from(-voice_offset_frames).unwrap_or(0);
     let output_frames = frames
         .saturating_add(delay)
@@ -360,7 +360,7 @@ pub(crate) fn render_mix(
             dry_sample(&dry_samples, dry_channels, frames, dry_frame, left_input) * voice_gain;
         let right =
             dry_sample(&dry_samples, dry_channels, frames, dry_frame, right_input) * voice_gain;
-        let (left, right) = effect.process(left, right);
+        let [left, right] = effect.process([left, right]);
         // Float WAV can hold peaks above unity until the whole mix is measured.
         for sample in [
             left + backing_left.unwrap_or(0.0) * BACKING_GAIN,

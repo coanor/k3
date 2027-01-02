@@ -571,6 +571,27 @@ msgstr "KTV"
 msgid "Theater"
 msgstr "劇院"
 
+msgid "Live"
+msgstr "現場"
+
+msgid "live"
+msgstr "現場"
+
+msgid "Monitor input"
+msgstr "耳返輸入"
+
+msgid "Monitor effect"
+msgstr "耳返效果"
+
+msgid "Stereo"
+msgstr "立體聲"
+
+msgid "Input 1"
+msgstr "輸入 1"
+
+msgid "Input 2"
+msgstr "輸入 2"
+
 msgid "Church"
 msgstr "教堂"
 

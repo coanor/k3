@@ -13,7 +13,7 @@ use std::{
 };
 
 use super::{
-    AudioPlayer, AudioRecorder, CaptureState, InputStream, MonitorTap, duplex_clock::DuplexClock,
+    AudioPlayer, AudioRecorder, CaptureState, InputStream, Monitor, duplex_clock::DuplexClock,
     frame_duration, packet_sink,
 };
 use crate::rodio_player::OutputClock;
@@ -107,7 +107,7 @@ struct Session {
     samples: MixerSource,
     clock: Arc<OutputClock>,
     capture: Option<CaptureState>,
-    monitor: Option<MonitorTap>,
+    monitor: Option<Monitor>,
     ready: mpsc::SyncSender<()>,
 }
 
@@ -172,7 +172,7 @@ impl Prepared {
         samples: MixerSource,
         clock: Arc<OutputClock>,
         capture: Option<CaptureState>,
-        monitor: Option<MonitorTap>,
+        monitor: Option<Monitor>,
     ) -> Result<Stream> {
         let (ready, rx) = mpsc::sync_channel(1);
         self.session
@@ -233,9 +233,6 @@ fn run_duplex(
                     frame[1] = ctx.input(1)[i];
                 }
             }
-            if let Some(tap) = &mut monitor {
-                tap.send(&input);
-            }
             // Only the owner thread allocates WAV packets. Every vector
             // comes from this fixed pool, so the return queue has room.
             let _ = send.push(Block {
@@ -249,9 +246,13 @@ fn run_duplex(
         }
         for i in 0..ctx.frames() {
             clock.set_frame(output + frame_duration(i as u64, format.rate));
-            for ch in 0..2 {
-                ctx.output(ch)[i] = samples.next().unwrap_or(0.0);
-            }
+            let backing = [samples.next().unwrap_or(0.0), samples.next().unwrap_or(0.0)];
+            let [left, right] = match &mut monitor {
+                Some(monitor) => monitor.mix(backing, [ctx.input(0)[i], ctx.input(1)[i]]),
+                None => backing,
+            };
+            ctx.output(0)[i] = left;
+            ctx.output(1)[i] = right;
         }
     })?;
     if stream.buffer_size != frames {
@@ -305,7 +306,7 @@ pub(crate) fn try_start(
     path: &Path,
     shift: i8,
     volume: f32,
-    monitoring: bool,
+    monitoring: crate::MonitorConfig,
 ) -> Option<(AudioPlayer, AudioRecorder)> {
     if !selected() {
         return None;
@@ -333,9 +334,9 @@ pub(crate) fn try_start(
         &config,
         label,
         None,
-        move |state, tap| {
+        move |state, monitor| {
             Ok(InputStream::Asio {
-                _stream: setup.start(samples, clock, Some(state), tap)?,
+                _stream: setup.start(samples, clock, Some(state), monitor)?,
                 timing: k3_core::AsioTiming {
                     sample_rate: rate,
                     buffer_frames: block,

@@ -3,7 +3,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -18,7 +18,10 @@ use rodio::{
     mixer::{Mixer, mixer},
 };
 
-use crate::audio_config;
+use crate::{
+    audio_config,
+    monitor::{self, Monitor, MonitorConfig, MonitorControl, MonitorTap},
+};
 
 #[cfg(any(windows, test))]
 mod device_clock;
@@ -522,6 +525,10 @@ impl AudioPlayer {
     }
 
     /// Connects a microphone monitor to the same output mixer as playback.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the input sample rate is zero.
     #[must_use]
     pub fn live_monitor(
         &self,
@@ -530,156 +537,24 @@ impl AudioPlayer {
         enabled: bool,
         prefill_ms: usize,
     ) -> (MonitorTap, MonitorControl) {
-        let (tap, source) = live_monitor(channels, sample_rate, enabled, prefill_ms);
-        let control = tap.control();
+        let monitor = Monitor::new(
+            MonitorConfig::dry(enabled),
+            SampleRate::new(sample_rate).expect("nonzero sample rate"),
+        );
+        let control = monitor.control.clone();
+        (self.attach_monitor(channels, monitor, prefill_ms), control)
+    }
+
+    pub(crate) fn attach_monitor(
+        &self,
+        channels: u16,
+        monitor: Monitor,
+        prefill_ms: usize,
+    ) -> MonitorTap {
+        let (tap, source) = monitor::queued(channels, monitor, prefill_ms);
         self.device.mixer().add(source);
-        (tap, control)
+        tap
     }
-}
-
-const MONITOR_BUFFER_MS: usize = 250;
-const MAX_MONITOR_PERCENT: u16 = 400;
-
-/// Producer handle for microphone samples mixed into the active playback device.
-pub struct MonitorTap {
-    producer: rtrb::Producer<f32>,
-    enabled: Arc<AtomicBool>,
-    closed: Arc<AtomicBool>,
-    percent: Arc<AtomicU16>,
-}
-
-impl MonitorTap {
-    pub fn send(&mut self, samples: &[f32]) {
-        if self.enabled.load(Ordering::Relaxed) {
-            let _ = self.producer.push_partial_slice(samples);
-        }
-    }
-
-    fn control(&self) -> MonitorControl {
-        MonitorControl {
-            enabled: Arc::clone(&self.enabled),
-            closed: Arc::clone(&self.closed),
-            percent: Arc::clone(&self.percent),
-        }
-    }
-}
-
-/// Cloneable control handle for a live microphone monitor.
-#[derive(Clone)]
-pub struct MonitorControl {
-    enabled: Arc<AtomicBool>,
-    closed: Arc<AtomicBool>,
-    percent: Arc<AtomicU16>,
-}
-
-impl MonitorControl {
-    pub fn set_level(&self, percent: u16) {
-        self.percent
-            .store(percent.min(MAX_MONITOR_PERCENT), Ordering::Relaxed);
-    }
-
-    pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
-    }
-
-    pub fn close(&self) {
-        self.enabled.store(false, Ordering::Relaxed);
-        self.closed.store(true, Ordering::Relaxed);
-    }
-}
-
-struct LiveMonitorSource {
-    consumer: rtrb::Consumer<f32>,
-    enabled: Arc<AtomicBool>,
-    closed: Arc<AtomicBool>,
-    percent: Arc<AtomicU16>,
-    channels: ChannelCount,
-    sample_rate: SampleRate,
-    prefill_samples: usize,
-    started: bool,
-}
-
-impl Iterator for LiveMonitorSource {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if !self.enabled.load(Ordering::Relaxed) {
-            while self.consumer.pop().is_ok() {}
-            self.started = false;
-            return (!self.closed.load(Ordering::Relaxed)).then_some(0.0);
-        }
-
-        if self.closed.load(Ordering::Relaxed) && self.consumer.is_empty() {
-            return None;
-        }
-        if !self.started {
-            if self.consumer.slots() < self.prefill_samples {
-                return Some(0.0);
-            }
-            self.started = true;
-        }
-
-        match self.consumer.pop() {
-            Ok(sample) => {
-                let gain = f32::from(self.percent.load(Ordering::Relaxed)) / 100.0;
-                Some((sample * gain).clamp(-1.0, 1.0))
-            }
-            Err(rtrb::PopError::Empty) => {
-                self.started = false;
-                Some(0.0)
-            }
-        }
-    }
-}
-
-impl Source for LiveMonitorSource {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-
-    fn channels(&self) -> ChannelCount {
-        self.channels
-    }
-
-    fn sample_rate(&self) -> SampleRate {
-        self.sample_rate
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        None
-    }
-}
-
-fn live_monitor(
-    channels: u16,
-    sample_rate: u32,
-    enabled: bool,
-    prefill_ms: usize,
-) -> (MonitorTap, LiveMonitorSource) {
-    let samples_per_millisecond = sample_rate as usize * channels as usize / 1_000;
-    let capacity = (samples_per_millisecond * MONITOR_BUFFER_MS).max(1);
-    let prefill_samples = (samples_per_millisecond * prefill_ms).max(1);
-    let (producer, consumer) = rtrb::RingBuffer::new(capacity);
-    let enabled = Arc::new(AtomicBool::new(enabled));
-    let closed = Arc::new(AtomicBool::new(false));
-    let percent = Arc::new(AtomicU16::new(MAX_MONITOR_PERCENT));
-    let tap = MonitorTap {
-        percent: Arc::clone(&percent),
-        producer,
-        enabled: Arc::clone(&enabled),
-        closed: Arc::clone(&closed),
-    };
-    let source = LiveMonitorSource {
-        percent,
-        consumer,
-        enabled,
-        closed,
-        channels: ChannelCount::new(channels).expect("CPAL channel count is non-zero"),
-        sample_rate: SampleRate::new(sample_rate).expect("CPAL sample rate is non-zero"),
-        prefill_samples,
-        started: false,
-    };
-    (tap, source)
 }
 
 fn record_stream_error(state: &Mutex<Option<String>>, error: &cpal::StreamError) {
@@ -695,7 +570,7 @@ fn record_stream_error(state: &Mutex<Option<String>>, error: &cpal::StreamError)
 
 #[cfg(test)]
 mod tests {
-    use super::{OutputClock, PlaybackStart, live_monitor, record_stream_error};
+    use super::{OutputClock, PlaybackStart, record_stream_error};
     use rodio::{
         ChannelCount, Player, SampleRate, buffer::SamplesBuffer, cpal::StreamError, mixer::mixer,
     };
@@ -761,46 +636,5 @@ mod tests {
         backend.player = Some(player);
         assert_eq!(backend.execute(AudioCommand::Refresh).unwrap_err(), message);
         assert!(backend.player().is_none());
-    }
-
-    #[test]
-    fn live_monitor_can_be_toggled_and_applies_monitor_gain() {
-        let (mut tap, mut source) = live_monitor(1, 1_000, false, 100);
-        tap.send(&[0.25]);
-        assert_eq!(source.next(), Some(0.0));
-
-        tap.enabled.store(true, Ordering::Relaxed);
-        let mut samples = vec![0.0; 100];
-        samples[0] = 0.125;
-        samples[1] = -0.25;
-        samples[2] = 0.5;
-        samples[3] = -0.25;
-        tap.send(&samples);
-        assert_eq!(source.next(), Some(0.5));
-        assert_eq!(source.next(), Some(-1.0));
-        tap.control().set_level(50);
-        assert_eq!(source.next(), Some(0.25));
-        tap.control().set_level(0);
-        assert_eq!(source.next(), Some(0.0));
-
-        tap.enabled.store(false, Ordering::Relaxed);
-        assert_eq!(source.next(), Some(0.0));
-    }
-
-    #[test]
-    fn live_monitor_ends_when_recording_closes() {
-        let (tap, mut source) = live_monitor(1, 44_100, true, 100);
-        tap.control().close();
-        assert_eq!(source.next(), None);
-    }
-
-    #[test]
-    fn live_monitor_prefills_before_playing_input() {
-        let (mut tap, mut source) = live_monitor(1, 1_000, true, 100);
-        tap.send(&[0.125]);
-        assert_eq!(source.next(), Some(0.0));
-
-        tap.send(&vec![0.125; 99]);
-        assert_eq!(source.next(), Some(0.5));
     }
 }

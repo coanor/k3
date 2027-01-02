@@ -331,6 +331,12 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
     ui.set_volume(settings.volume);
     ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
+    ui.set_monitor_effect_index(effect_index(settings.recording.monitor_effect));
+    ui.set_monitor_input_index(match settings.recording.monitor_input {
+        k3_app::MonitorInput::Stereo => 0,
+        k3_app::MonitorInput::Left => 1,
+        k3_app::MonitorInput::Right => 2,
+    });
     let format = RECORDING_FORMATS
         .iter()
         .position(|format| *format == settings.recording.format);
@@ -517,6 +523,28 @@ fn install_recording_preferences(
     settings_writer: &SettingsWriterHandle,
 ) {
     ui.on_recording_format_name(|label| recording_format_name(&label).into());
+    {
+        let data = Arc::clone(data);
+        let settings_writer = settings_writer.clone();
+        ui.on_set_monitor_sound(move |effect, input| {
+            let Some(preset) = effect_for_index(effect) else {
+                return;
+            };
+            let input = match input {
+                0 => k3_app::MonitorInput::Stereo,
+                1 => k3_app::MonitorInput::Left,
+                2 => k3_app::MonitorInput::Right,
+                _ => return,
+            };
+            if let Ok(mut data) = data.lock() {
+                data.settings.recording.monitor_effect = preset;
+                data.settings.recording.monitor_input = input;
+                if data.settings_writable {
+                    settings_writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
     {
         let data = Arc::clone(data);
         let writer = settings_writer.clone();
@@ -2280,6 +2308,7 @@ const fn effect_for_index(index: i32) -> Option<VocalEffectPreset> {
         2 => Some(VocalEffectPreset::Ktv),
         3 => Some(VocalEffectPreset::Theater),
         4 => Some(VocalEffectPreset::Church),
+        5 => Some(VocalEffectPreset::Live),
         _ => None,
     }
 }
@@ -2291,6 +2320,7 @@ const fn effect_index(effect: VocalEffectPreset) -> i32 {
         VocalEffectPreset::Ktv => 2,
         VocalEffectPreset::Theater => 3,
         VocalEffectPreset::Church => 4,
+        VocalEffectPreset::Live => 5,
     }
 }
 
@@ -2317,18 +2347,9 @@ fn start_gui_recording(
             .projects
             .iter()
             .find(|project| project.id == selected)?;
-        let settings = &data.settings.recording;
-        Some((
-            project.path.clone(),
-            settings.default_effect,
-            settings.format,
-            settings.monitoring,
-            settings.levels,
-            settings.device_corrections_ms.clone(),
-        ))
+        Some((project.path.clone(), data.settings.recording.clone()))
     });
-    let Some((project_root, effect_preset, format, monitoring, levels, corrections)) = selection
-    else {
+    let Some((project_root, settings)) = selection else {
         if let Some(ui) = ui.upgrade() {
             show_error(&ui, "Choose a project before recording");
         }
@@ -2348,15 +2369,16 @@ fn start_gui_recording(
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
             .and_then(|mut recording| {
-                recording.set_format(format);
-                recording.set_levels(levels);
+                recording.set_format(settings.format);
+                recording.set_monitor_sound(settings.monitor_effect, settings.monitor_input);
+                recording.set_levels(settings.levels);
                 recording
                     .start(
                         &project_root,
-                        monitoring,
+                        settings.monitoring,
                         volume,
-                        effect_preset,
-                        &corrections,
+                        settings.default_effect,
+                        &settings.device_corrections_ms,
                     )
                     .map_err(|error| error.to_string())
             });

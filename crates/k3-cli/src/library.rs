@@ -118,6 +118,10 @@ pub struct RecordingConfig {
     #[serde(default)]
     pub default_effect: VocalEffectPreset,
     #[serde(default)]
+    pub monitor_effect: VocalEffectPreset,
+    #[serde(default)]
+    pub monitor_input: k3_app::MonitorInput,
+    #[serde(default)]
     pub format: k3_app::RecordingFormat,
 }
 
