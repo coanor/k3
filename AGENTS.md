@@ -14,6 +14,11 @@
 - Preserve user data and original external content, including song titles, lyrics and filenames, in their original language.
 - When changing installation or runtime flows, check their entry points and invoked scripts for compliance with these language rules.
 
+## Rust builds
+
+- Use the shared user-level rustup installation and the toolchain pinned in `rust-toolchain.toml`. Keep each worktree's `target` directory independent.
+- Run `make build` and use `target/release/k3` and `target/release/k3-gui` for local runs and verification. Use a debug build only when needed for debugging. Run tests and lint as usual.
+
 ## UI component tests
 
 - Do not add tests for UI components.

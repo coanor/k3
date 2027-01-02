@@ -199,10 +199,12 @@ See the [GUI specification](docs/gui-spec.md) for desktop design decisions and t
 
 ### Build and test
 
-The repository pins Rust 1.99.0 and its matching Clippy and rustfmt in `rust-toolchain.toml`.
-Local development and GitHub Actions use the same version. With rustup, running these
-commands in the repository automatically selects and installs the toolchain. When upgrading
-the compiler, update that file and pass all checks.
+Install rustup once per user. If your shell still selects the system Cargo, run
+`. "$HOME/.cargo/env"` in that shell. From the repository root, run `rustup toolchain install`
+to install Rust 1.99.0, Clippy and rustfmt as pinned in `rust-toolchain.toml`.
+All worktrees can reuse this installation. Keep each worktree's `target` directory
+separate so Cargo cannot reuse a binary from another branch. When upgrading the
+compiler, update the pin and run all checks.
 
 On Linux, install the ALSA and Fontconfig development files and `pkg-config`.
 The x86-64 and ARM64 GNU/Linux builds load `libjack.so.0` at recording time, so
@@ -211,13 +213,22 @@ the JACK development package is optional.
 For compressed takes and the codec tests, put FFmpeg with FLAC and libopus support on `PATH`.
 K3 looks in `runtime/bin` beside the executable first.
 
+For local runs, `make build` builds the release binaries without a second set of
+debug artifacts. With Cargo alone, run `cargo build --release --locked --bins`.
+
 ```bash
-rustup show active-toolchain
+make build
+target/release/k3 --help
+target/release/k3-gui
+```
+
+Run the same checks as GitHub Actions when validating changes. Tests and Clippy
+use `target/debug` by default.
+
+```bash
 cargo test --workspace --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo run -p k3 -- --help
-cargo run -p k3-gui
 ```
 
 Linux desktop packages include both `k3` and `k3-gui`. The GUI uses Slint's femtovg/OpenGL ES
@@ -227,15 +238,15 @@ you can still run `k3 tui`.
 ### Create and open a project
 
 ```bash
-cargo run -p k3 -- new \
+target/release/k3 new \
   --root ./songs/example \
   --song /path/to/song.flac \
   --lyrics /path/to/song.lrc \
   --title "Example"
 
-cargo run -p k3 -- show --project ./songs/example
-cargo run -p k3 -- tui --project ./songs/example
-cargo run -p k3-gui
+target/release/k3 show --project ./songs/example
+target/release/k3 tui --project ./songs/example
+target/release/k3-gui
 ```
 
 The GUI creates a `K3` folder in your Music folder if you have not selected a projects folder.
@@ -253,7 +264,7 @@ protocol details, see the [worker README](python/separator/README.md).
 Example:
 
 ```bash
-cargo run -p k3 -- separate \
+target/release/k3 separate \
   --project ./songs/example \
   --profile quality \
   --model mel-band-roformer-kim-vocal-2 \

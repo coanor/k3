@@ -173,22 +173,32 @@ Mac 上的 `⌘` 代表 Command 鍵，`Fn` 組合鍵以 MacBook 鍵盤為例。
 
 ### 建置與測試
 
-儲存庫透過 `rust-toolchain.toml` 固定 Rust 1.99.0，以及對應的 Clippy 和 rustfmt；
-本機與 GitHub Actions 使用同一版本。使用 rustup 時，在儲存庫中執行下列命令會自動
-選擇並安裝該工具鏈。升級編譯器時應同時更新此檔案並通過全部檢查。
+每位使用者只需安裝一次 rustup。若目前的 shell 仍使用系統的 Cargo，請先執行
+`. "$HOME/.cargo/env"`。在儲存庫根目錄執行 `rustup toolchain install`，
+即可安裝 `rust-toolchain.toml` 指定的 Rust 1.99.0 及對應的 Clippy 和 rustfmt。
+所有 worktree 都能共用這套工具鏈。每個 worktree 保留獨立的 `target` 目錄，
+避免 Cargo 誤用其他分支的執行檔。升級編譯器時請更新版本並執行所有檢查。
 
 在 Linux 上建置需要 ALSA 和 Fontconfig 開發檔案以及 `pkg-config`。
 x86-64 和 ARM64 的 GNU/Linux 版本在錄音時動態載入 `libjack.so.0`，無需安裝 JACK 開發套件。
 
 壓縮錄音和編解碼測試需要支援 FLAC 和 libopus 的 FFmpeg。K3 會先查找執行檔旁的 `runtime/bin`，再查找 `PATH`。
 
+在本機執行時，使用 `make build` 建置 release 版本，避免額外產生一套 debug 檔案。
+若只使用 Cargo，可執行 `cargo build --release --locked --bins`。
+
 ```bash
-rustup show active-toolchain
+make build
+target/release/k3 --help
+target/release/k3-gui
+```
+
+驗證變更時，執行與 GitHub Actions 相同的檢查。測試和 Clippy 預設使用 `target/debug`。
+
+```bash
 cargo test --workspace --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo run -p k3 -- --help
-cargo run -p k3-gui
 ```
 
 Linux 桌面發行套件同時包含 `k3` 和 `k3-gui`。`k3-gui` 使用 Slint 的
@@ -198,15 +208,15 @@ femtovg/OpenGL ES 硬體繪製器，不啟用軟體繪製器；無法啟動桌�
 ### 建立並開啟專案
 
 ```bash
-cargo run -p k3 -- new \
+target/release/k3 new \
   --root ./songs/example \
   --song /path/to/song.flac \
   --lyrics /path/to/song.lrc \
   --title "Example"
 
-cargo run -p k3 -- show --project ./songs/example
-cargo run -p k3 -- tui --project ./songs/example
-cargo run -p k3-gui
+target/release/k3 show --project ./songs/example
+target/release/k3 tui --project ./songs/example
+target/release/k3-gui
 ```
 
 如果還沒選過專案目錄，GUI 會在系統音樂目錄下自動建立 `K3` 資料夾。
@@ -223,7 +233,7 @@ worker。它支援品質設定、明確的模型檢查點、SHA-256 來源追蹤
 範例：
 
 ```bash
-cargo run -p k3 -- separate \
+target/release/k3 separate \
   --project ./songs/example \
   --profile quality \
   --model mel-band-roformer-kim-vocal-2 \
