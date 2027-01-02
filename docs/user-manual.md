@@ -245,6 +245,18 @@ A YRC line fills in as you sing, following the timing of
 each character or word. LRC keeps the whole line highlighted. Both formats keep
 the three-second countdown. Saving a YRC version keeps the original LRC file.
 
+**Reading · Auto** uses available timed pronunciation from NetEase and shows
+romaji when it detects Japanese kana. For Chinese lyrics, choose **Cantonese ·
+Jyutping** if Auto cannot identify the language. **Japanese · Kana** shows
+hiragana. **Reading · Off** hides readings. These choices work with existing
+lyrics offline. The original audio and lyrics stay unchanged.
+
+K3 uses local dictionaries to fill gaps. A reading can cover several timed
+characters. If a supplied reading cannot be aligned to words, it appears above
+the whole line. To correct a reading, select the line and click **Edit reading**.
+Clear the field and save to restore the default. Corrections apply to identical
+lines in the chosen mode within this project.
+
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.

@@ -280,6 +280,33 @@ msgstr "此專案已在磁盤上更改。請重新加載以使用最新版。"
 msgid "Reload project"
 msgstr "重新加載專案"
 
+msgid "Pronunciation"
+msgstr "讀音"
+
+msgid "Reading · Auto"
+msgstr "讀音 · 自動"
+
+msgid "Reading · Off"
+msgstr "讀音 · 關閉"
+
+msgid "Cantonese · Jyutping"
+msgstr "粵語 · 粵拼"
+
+msgid "Japanese · Romaji"
+msgstr "日語 · 羅馬音"
+
+msgid "Japanese · Kana"
+msgstr "日語 · 假名"
+
+msgid "Edit reading"
+msgstr "修改讀音"
+
+msgid "Leave empty to reset this reading"
+msgstr "留空以重設讀音"
+
+msgid "Save"
+msgstr "儲存"
+
 msgid "LYRIC CUE"
 msgstr "歌詞提示"
 

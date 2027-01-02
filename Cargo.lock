@@ -3680,6 +3680,7 @@ dependencies = [
  "chrono",
  "directories",
  "embed-resource",
+ "flate2",
  "fontique",
  "k3",
  "k3-app",
@@ -3697,6 +3698,7 @@ dependencies = [
  "trash",
  "uuid",
  "walkdir",
+ "wana_kana",
  "win32job",
 ]
 
@@ -7840,6 +7842,16 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wana_kana"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "665e3efdfda4b46b7901023b2f2c4b778792822db5083221698e0678a2d6531b"
+dependencies = [
+ "fnv",
+ "lazy_static",
 ]
 
 [[package]]

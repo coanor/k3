@@ -111,6 +111,7 @@ impl LyricsChoice {
                 duration,
                 word_timed: has_word_timing(&LyricsTimeline::parse(synced_lyrics)),
                 synced_lyrics: synced_lyrics.into(),
+                romanization: None,
             },
         }
     }
@@ -445,6 +446,13 @@ pub fn save_lyrics_choice(
         relative_path: relative_path.as_str().to_owned(),
     });
     write_atomically(&destination, &candidate.synced_lyrics)?;
+    if let Some(reading) = candidate.romanization
+        && let Err(error) = write_atomically(&destination.with_added_extension("romalrc"), &reading)
+    {
+        // This file was just allocated. Leave the project's previous choice intact.
+        let _ = fs::remove_file(&destination);
+        return Err(error);
+    }
     Ok((
         LyricsSaved {
             track: candidate.track_name,
@@ -536,6 +544,8 @@ struct LyricsCandidate {
     artist_name: String,
     duration: f64,
     synced_lyrics: Option<String>,
+    #[serde(skip)]
+    romanization: Option<String>,
 }
 
 trait LyricsCatalog {
@@ -647,6 +657,8 @@ struct NeteaseArtist {
 
 #[derive(Deserialize)]
 struct NeteaseLyricResponse {
+    romalrc: Option<NeteaseLyrics>,
+    yromalrc: Option<NeteaseLyrics>,
     yrc: Option<NeteaseLyrics>,
     lrc: Option<NeteaseLyrics>,
 }
@@ -668,6 +680,8 @@ impl NeteaseCatalog {
                 .query("kv", "-1")
                 .query("tv", "-1")
                 .query("yv", "-1")
+                .query("rv", "-1")
+                .query("yrv", "-1")
                 .call()
             else {
                 continue;
@@ -683,6 +697,13 @@ impl NeteaseCatalog {
 }
 
 impl NeteaseLyricResponse {
+    fn romanization(&self) -> Option<&str> {
+        [&self.yromalrc, &self.romalrc]
+            .into_iter()
+            .filter_map(|item| item.as_ref()?.lyric.as_deref())
+            .find(|text| !LyricsTimeline::parse(text).lines().is_empty())
+    }
+
     fn versions(&self) -> impl Iterator<Item = &str> {
         [&self.yrc, &self.lrc]
             .into_iter()
@@ -732,11 +753,13 @@ impl LyricsCatalog for NeteaseCatalog {
                 .map(|artist| artist.name.as_str())
                 .collect::<Vec<_>>()
                 .join(" / ");
+            let romanization = lyrics.romanization();
             candidates.extend(lyrics.versions().map(|text| LyricsCandidate {
                 track_name: song.name.clone(),
                 artist_name: artist_name.clone(),
                 duration: song.duration / 1_000.0,
                 synced_lyrics: Some(text.to_owned()),
+                romanization: romanization.map(str::to_owned),
             }));
         }
         Ok(candidates)
@@ -809,6 +832,7 @@ fn select_candidates(
                     artist_name: candidate.artist_name,
                     duration: candidate.duration,
                     word_timed: has_word_timing(&parsed),
+                    romanization: candidate.romanization,
                     synced_lyrics,
                 },
             ))
@@ -827,6 +851,7 @@ struct SelectedLyrics {
     artist_name: String,
     duration: f64,
     synced_lyrics: String,
+    romanization: Option<String>,
     word_timed: bool,
 }
 
@@ -861,7 +886,8 @@ fn available_downloaded_lyrics_path(
 ) -> Result<ProjectPath, Box<dyn Error>> {
     for version in 1..=10_000 {
         let candidate = downloaded_lyrics_path(project, extension, version)?;
-        if !project.root().join(candidate.as_str()).exists() {
+        let path = candidate.resolve(project.root());
+        if !path.exists() && !path.with_added_extension("romalrc").exists() {
             return Ok(candidate);
         }
     }
@@ -949,7 +975,9 @@ mod tests {
         let lrc = "[00:01.23]甲乙";
         let response: super::NeteaseLyricResponse = serde_json::from_value(serde_json::json!({
             "lrc": {"lyric": lrc},
-            "yrc": {"lyric": yrc}
+            "yrc": {"lyric": yrc},
+            "yromalrc": {"lyric": "invalid"},
+            "romalrc": {"lyric": "[00:01.23]a b"}
         }))
         .unwrap();
         let candidate = |text: &str| LyricsCandidate {
@@ -957,6 +985,7 @@ mod tests {
             artist_name: "Singer".into(),
             duration: 180.0,
             synced_lyrics: Some(text.into()),
+            romanization: response.romanization().map(str::to_owned),
         };
         let first = FakeCatalog {
             candidates: vec![candidate(lrc)],
@@ -978,6 +1007,10 @@ mod tests {
         save_project_lyrics(root, choices[0].clone(), &mut |_| {}).unwrap();
         let loaded = FileProjectRepository.open(root).unwrap();
         assert_eq!(loaded.lyrics().unwrap().as_str(), "lyrics/demo.yrc");
+        assert_eq!(
+            fs::read_to_string(root.join("lyrics/demo.yrc.romalrc")).unwrap(),
+            "[00:01.23]a b\n"
+        );
         assert_eq!(
             fs::read_to_string(root.join("lyrics/demo.yrc"))
                 .unwrap()
@@ -1023,6 +1056,7 @@ mod tests {
                 artist_name: "谭咏麟".into(),
                 duration: 275.0,
                 synced_lyrics: Some("[00:01.00]忘不了你眼中那闪烁的泪光".into()),
+                romanization: None,
             }],
         };
 
@@ -1066,12 +1100,14 @@ mod tests {
                     artist_name: "歌手甲".into(),
                     duration: 180.0,
                     synced_lyrics: Some("[00:01.00]版本甲".into()),
+                    romanization: None,
                 },
                 LyricsCandidate {
                     track_name: "同名歌曲".into(),
                     artist_name: "歌手乙".into(),
                     duration: 184.0,
                     synced_lyrics: Some("[00:01.00]版本乙".into()),
+                    romanization: None,
                 },
             ],
         };
@@ -1112,6 +1148,7 @@ mod tests {
                 artist_name: "正确歌手".into(),
                 duration: 182.0,
                 synced_lyrics: Some("[00:01.00]新歌词".into()),
+                romanization: None,
             }],
         };
 
@@ -1195,6 +1232,7 @@ mod tests {
                 artist_name: "高胜美".into(),
                 duration: 199.0,
                 synced_lyrics: Some("[00:01.00]昨夜的昨夜的星辰".into()),
+                romanization: None,
             }])
         }
     }
@@ -1247,6 +1285,7 @@ mod tests {
                 artist_name: "歌手".into(),
                 duration: 180.0,
                 synced_lyrics: Some("[00:01.00]第一句\n[00:03.00]第二句".into()),
+                romanization: None,
             }],
         };
 
@@ -1336,6 +1375,7 @@ mod tests {
                 artist_name: "Primary Artist".into(),
                 duration: 180.0,
                 synced_lyrics: None,
+                romanization: None,
             }],
         };
         let fallback = FakeCatalog {
@@ -1344,6 +1384,7 @@ mod tests {
                 artist_name: "Fallback Artist".into(),
                 duration: 180.0,
                 synced_lyrics: Some("[00:01.00]Fallback line".into()),
+                romanization: None,
             }],
         };
 
@@ -1380,6 +1421,7 @@ mod tests {
                 artist_name: "Primary artist".into(),
                 duration: 180.0,
                 synced_lyrics: Some("[00:01.00]primary lyrics".into()),
+                romanization: None,
             }],
         };
         let fallback = FakeCatalog {
@@ -1388,6 +1430,7 @@ mod tests {
                 artist_name: "Fallback artist".into(),
                 duration: 180.0,
                 synced_lyrics: Some("[00:01.00]fallback lyrics".into()),
+                romanization: None,
             }],
         };
 
@@ -1449,6 +1492,7 @@ mod tests {
                 artist_name: "Test Artist".into(),
                 duration: 180.0,
                 synced_lyrics: Some("[00:01.00]downloaded lyrics".into()),
+                romanization: None,
             }],
         };
 
@@ -1495,6 +1539,7 @@ mod tests {
                 artist_name: "Radiohead".into(),
                 duration: 239.0,
                 synced_lyrics: Some("[00:01.00]First line".into()),
+                romanization: None,
             },
         };
         let mut progress = vec![];

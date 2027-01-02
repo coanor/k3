@@ -38,6 +38,7 @@ use uuid::Uuid;
 
 mod netease_gui;
 mod project_actions;
+mod readings;
 mod updates_gui;
 
 slint::include_modules!();
@@ -53,6 +54,7 @@ struct AppData {
     selected_take_id: Option<String>,
     take_operation_running: bool,
     presented_project_generation: u64,
+    presented_lyrics: Option<Arc<k3_core::LyricsTimeline>>,
     discard_snapshots_through_generation: Option<u64>,
     scan_generation: u64,
     open_generation: u64,
@@ -270,6 +272,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         selected_take_id: None,
         take_operation_running: false,
         presented_project_generation: 0,
+        presented_lyrics: None,
         discard_snapshots_through_generation: None,
         scan_generation: 0,
         open_generation: 0,
@@ -649,7 +652,7 @@ fn install_callbacks(
 
 // Reflow only the active line on a resize. Measured advances come from the
 // same Slint font as the two layers of each word.
-fn wrap_words(words: &ModelRc<TimedWord>, available: f32) -> ModelRc<ModelRc<TimedWord>> {
+fn wrap_words(words: &ModelRc<WordGroup>, available: f32) -> ModelRc<ModelRc<WordGroup>> {
     use slint::Model;
     let mut rows = Vec::new();
     let mut row = Vec::new();
@@ -674,6 +677,7 @@ fn install_lyrics_callbacks(
     recording: &Arc<Mutex<GuiRecordingController>>,
 ) {
     ui.on_wrap_words(|words, available| wrap_words(&words, available));
+    readings::install(ui, data);
     install_begin_lyrics_callback(ui, data, recording);
     install_close_lyrics_callback(ui, data);
     install_search_lyrics_callback(ui, data, recording);
@@ -3465,7 +3469,7 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
 
 fn apply_published_snapshot(
     ui: &K3Window,
-    data: &Mutex<AppData>,
+    data: &Arc<Mutex<AppData>>,
     settings_writer: &SettingsWriterHandle,
     snapshot: &PlaybackSnapshot,
 ) {
@@ -3503,6 +3507,9 @@ fn apply_published_snapshot(
             snapshot,
         );
         data.presented_project_generation = snapshot.project_generation;
+        if presentation_changed {
+            data.presented_lyrics.clone_from(&snapshot.lyrics);
+        }
         if selected_changed {
             background_root = data
                 .projects
@@ -3523,6 +3530,7 @@ fn apply_published_snapshot(
         ui.set_current_project_id(project_id.to_string().into());
         ui.set_project_changed(false);
         apply_project_snapshot(ui, snapshot);
+        readings::load(ui, data);
     }
     if selected_changed {
         project_actions::load_background(ui, background_root);
@@ -3567,9 +3575,11 @@ fn apply_project_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
         })
         .unwrap_or_default();
     ui.set_follow_lyrics(false);
+    ui.set_readings(ModelRc::default());
+    ui.set_edit_reading_index(-1);
     ui.set_lyrics(ModelRc::new(VecModel::from(lyrics)));
     ui.set_active_lyric(-1);
-    set_active_words(ui, snapshot, 0);
+    readings::set_active_words(ui, snapshot.lyrics.as_deref(), 0);
     ui.set_lyric_countdown_index(-1);
     ui.set_lyric_countdown_dots(0);
     ui.set_lyric_scroll_y(0.0);
@@ -3627,37 +3637,13 @@ fn apply_transport_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
     );
     ui.set_lyric_countdown_dots(countdown.map_or(0, |countdown| i32::from(countdown.seconds)));
     if active != ui.get_active_lyric() {
-        set_active_words(ui, snapshot, usize::try_from(active).unwrap_or_default());
+        readings::set_active_words(
+            ui,
+            snapshot.lyrics.as_deref(),
+            usize::try_from(active).unwrap_or_default(),
+        );
         ui.set_active_lyric(active);
     }
-}
-
-// Before playback reaches the first line, the GUI already displays that line
-// at singing size. Keep its words unfilled during the initial countdown.
-fn set_active_words(ui: &K3Window, snapshot: &PlaybackSnapshot, index: usize) {
-    let Some(line) = snapshot
-        .lyrics
-        .as_ref()
-        .and_then(|lyrics| lyrics.lines().get(index))
-        .filter(|line| !line.words.is_empty())
-    else {
-        ui.set_active_words(ModelRc::default());
-        return;
-    };
-    let words = line
-        .words
-        .iter()
-        .map(|word| {
-            let text = SharedString::from(word.text.as_str());
-            TimedWord {
-                advance: ui.invoke_measure_word(text.clone()),
-                text,
-                start: word.at.as_secs_f32(),
-                length: word.duration.as_secs_f32(),
-            }
-        })
-        .collect::<Vec<_>>();
-    ui.set_active_words(ModelRc::new(VecModel::from(words)));
 }
 
 fn track_available(snapshot: &PlaybackSnapshot, kind: TrackKind) -> bool {

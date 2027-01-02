@@ -214,6 +214,7 @@ fn app_data_with_projects(projects: Vec<ProjectSummary>, selected_id: Uuid) -> A
         selected_take_id: None,
         take_operation_running: false,
         presented_project_generation: 0,
+        presented_lyrics: None,
         discard_snapshots_through_generation: None,
         scan_generation: 0,
         open_generation: 0,

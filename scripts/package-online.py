@@ -45,6 +45,7 @@ def support(output: Path) -> Path:
     paths += sorted((REPO / "python/separator/src").rglob("*.py"))
     paths += [REPO / "crates/k3-gui/assets" / name for name in
               ("fonts/OFL.txt", "licenses/LicenseRef-Slint-Royalty-free-2.0.md", "k3.svg")]
+    paths += sorted((REPO / "crates/k3-gui/assets/readings").glob("*.txt"))
     paths += [REPO / "separate.sh", REPO / "separate.ps1", REPO / "LICENSE"]
     paths += [REPO / f"{name}.{extension}" for name in ("install", "update", "uninstall")
               for extension in ("sh", "ps1")]

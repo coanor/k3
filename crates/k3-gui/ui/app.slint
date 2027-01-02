@@ -111,6 +111,23 @@ export struct TimedWord {
     advance: length,
 }
 
+export struct ReadingGroup {
+    count: int,
+    label: string,
+}
+
+export struct ReadingItem {
+    text: string,
+    groups: [ReadingGroup],
+}
+
+export struct WordGroup {
+    reading: string,
+    start: float,
+    advance: length,
+    words: [TimedWord],
+}
+
 export struct LyricsCandidateItem {
     choice-index: int,
     word-timed: bool,
@@ -203,8 +220,26 @@ export component K3Window inherits Window {
     in property <[LyricsCandidateItem]> lyrics-candidates;
     in-out property <bool> word-timed-only;
     callback filter-lyrics();
-    in property <[TimedWord]> active-words;
-    pure callback wrap-words([TimedWord], length) -> [[TimedWord]];
+    in property <[WordGroup]> active-words;
+    pure callback wrap-words([WordGroup], length) -> [[WordGroup]];
+    in property <[ReadingItem]> readings;
+    in-out property <int> reading-mode;
+    in property <bool> reading-busy;
+    in-out property <int> edit-reading-index: -1;
+    private property <string> reading-draft;
+    callback select-reading(int);
+    callback correct-reading(int, string);
+
+    reading-measure := Text {
+        visible: false;
+        font-size: 16px;
+        font-weight: 500;
+    }
+
+    public function measure-reading(value: string) -> length {
+        reading-measure.text = value;
+        return reading-measure.preferred-width;
+    }
 
     word-measure := Text {
         visible: false;
@@ -507,6 +542,11 @@ export component K3Window inherits Window {
 
     public function close-top-layer() -> bool {
         if (root.project-deleting) { return true; }
+        if (root.edit-reading-index >= 0 && root.overlay == Overlay.none) {
+            root.edit-reading-index = -1;
+            shortcuts.focus();
+            return true;
+        }
         if (root.overlay == Overlay.calibration) {
             root.leave-calibration();
             return true;
@@ -1119,10 +1159,30 @@ export component K3Window inherits Window {
                     }
 
                     HorizontalLayout {
-                        height: 22px;
-                        SectionLabel {
+                        height: 30px;
+                        spacing: 4px;
+                        if root.separation-panel-open || root.lyrics.length == 0: SectionLabel {
                             text: root.separation-panel-open ? Strings.song-preparation : Strings.lyric-cue;
                             vertical-alignment: center;
+                        }
+                        if !root.separation-panel-open && root.lyrics.length > 0: reading-select := ComboBox {
+                            width: 172px;
+                            height: 30px;
+                            accessible-label: Strings.pronunciation;
+                            model: [Strings.reading-auto, Strings.reading-off, Strings.jyutping, Strings.romaji, Strings.kana];
+                            current-index <=> root.reading-mode;
+                            enabled: !root.loading && !root.reading-busy && root.edit-reading-index < 0;
+                            selected => { root.select-reading(reading-select.current-index); }
+                        }
+                        if !root.separation-panel-open && root.follow-lyrics && root.lyrics.length > 0 && root.reading-mode != 1: ActionButton {
+                            width: 103px;
+                            height: 28px;
+                            label: Strings.edit-reading;
+                            enabled: !root.loading && !root.reading-busy && !root.recording-active && root.edit-reading-index < 0;
+                            clicked => {
+                                root.edit-reading-index = max(0, root.active-lyric);
+                                root.reading-draft = root.readings[root.edit-reading-index].text;
+                            }
                         }
                         Rectangle { horizontal-stretch: 1; }
                         if !root.separation-panel-open && !root.follow-lyrics && root.lyrics.length > 0: ActionButton {
@@ -1144,6 +1204,37 @@ export component K3Window inherits Window {
                             label: root.separation-panel-open ? Strings.back-to-lyrics : Strings.separate-song;
                             enabled: !root.recording-active;
                             clicked => { root.separation-panel-open = !root.separation-panel-open; }
+                        }
+                    }
+
+                    if !root.separation-panel-open && root.edit-reading-index >= 0: VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: root.lyrics[root.edit-reading-index].text;
+                            color: Tokens.ink;
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            height: 32px;
+                            LineEdit {
+                                text <=> root.reading-draft;
+                                placeholder-text: Strings.empty-reading;
+                                enabled: !root.reading-busy;
+                                accepted => { root.correct-reading(root.edit-reading-index, root.reading-draft); }
+                            }
+                            ActionButton {
+                                width: 80px;
+                                label: Strings.cancel;
+                                enabled: !root.reading-busy;
+                                clicked => { root.edit-reading-index = -1; shortcuts.focus(); }
+                            }
+                            ActionButton {
+                                width: 80px;
+                                label: Strings.save-reading;
+                                enabled: !root.reading-busy;
+                                clicked => { root.correct-reading(root.edit-reading-index, root.reading-draft); shortcuts.focus(); }
+                            }
                         }
                     }
 
@@ -1201,7 +1292,11 @@ export component K3Window inherits Window {
                                     property <bool> current: index == self.cue-index;
                                     property <bool> played: index < self.cue-index;
                                     property <bool> timed: self.current && root.active-words.length > 0;
-                                    property <[[TimedWord]]> word-rows: self.timed ? root.wrap-words(root.active-words, lyric-measure.width) : [];
+                                    property <[[WordGroup]]> word-rows: self.timed ? root.wrap-words(root.active-words, lyric-measure.width) : [];
+                                    property <string> reading: index < root.readings.length ? root.readings[index].text : "";
+                                    property <bool> annotated: self.timed && self.reading != "" && root.readings[index].groups.length > 0;
+                                    property <length> annotation-height: self.annotated ? 23px : 0px;
+                                    property <length> line-reading-height: self.reading != "" && !self.annotated ? line-reading.preferred-height + 2px : 0px;
                                     property <bool> countdown: index == root.lyric-countdown-index && root.lyric-countdown-dots > 0;
 
                                     property <bool> following-current: root.follow-lyrics && index == root.active-lyric && lyrics-list.visible-height > 0px;
@@ -1218,7 +1313,7 @@ export component K3Window inherits Window {
                                     init => { self.follow-current-lyric(); }
                                     changed following-current => { self.follow-current-lyric(); }
                                     changed follow-offset => { self.follow-current-lyric(); }
-                                    height: max(lyrics-list.minimum-row-height, lyric-measure.preferred-height + 18px, self.word-rows.length * word-measure.preferred-height + 18px);
+                                    height: max(lyrics-list.minimum-row-height, max(lyric-measure.preferred-height, self.word-rows.length * (word-measure.preferred-height + self.annotation-height)) + self.line-reading-height + 20px + (self.countdown ? 8px : 0px));
                                     background: transparent;
 
                                     Rectangle {
@@ -1272,12 +1367,23 @@ export component K3Window inherits Window {
                                         letter-spacing: word-measure.letter-spacing;
                                         wrap: word-wrap;
                                     }
+                                    line-reading := Text {
+                                        visible: lyric-row.line-reading-height > 0px;
+                                        x: 18px;
+                                        y: (lyric-row.countdown ? 8px : 0px) + 8px;
+                                        width: lyric-measure.width;
+                                        text: lyric-row.reading;
+                                        font-size: lyric-row.current ? 16px : 13px;
+                                        color: lyric-row.current ? Tokens.cue : root.lyrics-background.width > 0 ? Tokens.artwork-upcoming : Tokens.muted;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
                                     Text {
                                         visible: !lyric-row.timed;
                                         x: 18px;
-                                        y: lyric-row.countdown ? 8px : 0px;
+                                        y: lyric-row.line-reading-height + (lyric-row.countdown ? 8px : 0px);
                                         width: lyric-measure.width;
-                                        height: parent.height - (lyric-row.countdown ? 8px : 0px);
+                                        height: parent.height - self.y;
                                         text: lyric.text;
                                         color: lyric-row.current ? Tokens.cue
                                             : root.lyrics-background.width > 0 ? (lyric-row.played ? Tokens.artwork-played : Tokens.artwork-upcoming)
@@ -1292,36 +1398,51 @@ export component K3Window inherits Window {
                                     }
                                     if lyric-row.timed: VerticalLayout {
                                         x: 18px;
-                                        y: lyric-row.countdown ? 8px : 0px;
+                                        y: lyric-row.line-reading-height + (lyric-row.countdown ? 8px : 0px);
                                         width: lyric-measure.width;
                                         height: parent.height - self.y;
                                         alignment: center;
                                         for row-words in lyric-row.word-rows: HorizontalLayout {
                                             alignment: center;
-                                            for word in row-words: word-box := Rectangle {
-                                                width: word.advance;
-                                                height: base-word.preferred-height;
-                                                base-word := Text {
-                                                    text: word.text;
-                                                    color: root.lyrics-background.width > 0 ? Tokens.artwork-upcoming : Tokens.lyric-upcoming;
-                                                    font-size: lyric-measure.font-size;
-                                                    font-weight: lyric-measure.font-weight;
-                                                    letter-spacing: lyric-measure.letter-spacing;
+                                            for group in row-words: VerticalLayout {
+                                                width: group.advance;
+                                                if lyric-row.annotated: Text {
+                                                    height: lyric-row.annotation-height;
+                                                    text: group.reading;
+                                                    font-size: reading-measure.font-size;
+                                                    font-weight: reading-measure.font-weight;
+                                                    horizontal-alignment: center;
+                                                    color: root.position-seconds >= group.start ? Tokens.cue :
+                                                        root.lyrics-background.width > 0 ? Tokens.artwork-upcoming : Tokens.lyric-upcoming;
                                                 }
-                                                Rectangle {
-                                                    // Anchor both layers so only the right edge of the clip moves.
-                                                    x: 0px;
-                                                    clip: true;
-                                                    width: word-box.width * clamp((root.position-seconds - word.start) / max(0.001, word.length), 0, 1);
-                                                    animate width { duration: root.playback-state == PlaybackState.playing ? 65ms : 0ms; easing: linear; }
-                                                    Text {
-                                                        x: 0px;
-                                                        width: word-box.width;
-                                                        text: word.text;
-                                                        color: Tokens.cue;
-                                                        font-size: base-word.font-size;
-                                                        font-weight: base-word.font-weight;
-                                                        letter-spacing: base-word.letter-spacing;
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    for word in group.words: word-box := Rectangle {
+                                                        width: word.advance;
+                                                        height: base-word.preferred-height;
+                                                        base-word := Text {
+                                                            text: word.text;
+                                                            color: root.lyrics-background.width > 0 ? Tokens.artwork-upcoming : Tokens.lyric-upcoming;
+                                                            font-size: lyric-measure.font-size;
+                                                            font-weight: lyric-measure.font-weight;
+                                                            letter-spacing: lyric-measure.letter-spacing;
+                                                        }
+                                                        Rectangle {
+                                                            // Anchor both layers so only the right edge of the clip moves.
+                                                            x: 0px;
+                                                            clip: true;
+                                                            width: word-box.width * clamp((root.position-seconds - word.start) / max(0.001, word.length), 0, 1);
+                                                            animate width { duration: root.playback-state == PlaybackState.playing ? 65ms : 0ms; easing: linear; }
+                                                            Text {
+                                                                x: 0px;
+                                                                width: word-box.width;
+                                                                text: word.text;
+                                                                color: Tokens.cue;
+                                                                font-size: base-word.font-size;
+                                                                font-weight: base-word.font-weight;
+                                                                letter-spacing: base-word.letter-spacing;
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

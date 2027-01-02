@@ -364,6 +364,8 @@ def install(prefix: Path, repo: str, uv: Path, assets: Path | None,
             licenses.mkdir()
             shutil.copy2(SUPPORT / "crates/k3-gui/assets/fonts/OFL.txt", licenses / "SourceHanSansCN-OFL.txt")
             shutil.copy2(SUPPORT / "crates/k3-gui/assets/licenses/LicenseRef-Slint-Royalty-free-2.0.md", licenses)
+            for notice in (SUPPORT / "crates/k3-gui/assets/readings").glob("*.txt"):
+                shutil.copy2(notice, licenses)
             shutil.copy2(SUPPORT / "crates/k3-gui/assets/k3.svg", root / "k3.svg")
         if runtime:
             print("Preparing standalone Python, hardware-compatible separation dependencies, FFmpeg and default models", flush=True)

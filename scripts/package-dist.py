@@ -70,6 +70,8 @@ def package(platform: str, name: str, binary: Path, runtime: Path | None,
                              licenses / "SourceHanSansCN-OFL.txt")
                 shutil.copy2(REPO / "crates/k3-gui/assets/licenses/LicenseRef-Slint-Royalty-free-2.0.md",
                              licenses)
+                for notice in (REPO / "crates/k3-gui/assets/readings").glob("*.txt"):
+                    shutil.copy2(notice, licenses)
             if platform == "linux":
                 shutil.copy2(REPO / "separate.sh", root)
                 (root / "separate.sh").chmod(0o755)

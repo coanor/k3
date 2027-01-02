@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 directories = "=6.0.0"
+flate2 = "1.1"
 fontique = { version = "=0.10.0", features = ["fontconfig-dlopen"] }
 k3-app = { path = "../k3-app" }
 k3-core = { path = "../k3-core" }
@@ -18,9 +19,11 @@ serde.workspace = true
 serde_json.workspace = true
 slint = { version = "=1.17.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "accessibility", "compat-1-2", "unstable-winit-030"] }
 thiserror.workspace = true
+tempfile.workspace = true
 trash = "=5.4.2"
 uuid.workspace = true
 walkdir = "2.5.0"
+wana_kana = { version = "5.0.1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.4", features = ["process"] }
@@ -30,7 +33,6 @@ win32job = "2.0.3"
 
 [dev-dependencies]
 slint = { version = "=1.17.1", default-features = false, features = ["renderer-software"] }
-tempfile.workspace = true
 
 [build-dependencies]
 embed-resource = "3.0.12"
