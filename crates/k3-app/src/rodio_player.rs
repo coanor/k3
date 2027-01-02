@@ -771,7 +771,7 @@ mod tests {
                         .take(3 * samples_per_tick)
                         .all(|s| (s - 0.25).abs() < 0.001)
                 );
-                let elapsed = player.position() - start;
+                let elapsed = player.position().checked_sub(start).unwrap();
                 assert!(
                     elapsed.abs_diff(Duration::from_millis(30)) < Duration::from_micros(100),
                     "{rate} Hz, {channels} channels on {output_rate} Hz output advanced {elapsed:?}"
