@@ -1,0 +1,192 @@
+name: Verify K3 workflows
+on:
+  push:
+    branches: [verify-k3-25603ba-658b]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TERM: xterm-256color
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 25603bafda30e6ff40ce2fca8d53d56ae436d842
+          persist-credentials: false
+      - name: Prepare the private desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig1-dev libxkbcommon-x11-0 pkg-config \
+            libegl1 libgl1-mesa-dri libgl1 libgles2 libx11-xcb1 libxcursor1 libxrandr2 libxi6 \
+            fonts-dejavu-core fonts-noto-cjk xvfb xauth xdotool x11-utils python3 python3-pil openbox libdbus-1-3 tmux
+      - name: Build both release programs
+        id: release
+        run: |
+          mkdir -p target/verify-k3
+          git rev-parse HEAD | tee target/verify-k3/revision.txt
+          test "$(git rev-parse HEAD)" = 25603bafda30e6ff40ce2fca8d53d56ae436d842
+          rustup show active-toolchain | tee target/verify-k3/toolchain.txt
+          make build CARGO_TARGET_DIR=target
+          sha256sum target/release/k3 target/release/k3-gui | tee target/verify-k3/binaries.txt
+          expected=$(/usr/bin/python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          test "$(target/release/k3 --version)" = "k3 $expected"
+      - name: Drive the CLI and single-project TUI
+        run: |
+          export PATH="/usr/bin:$PATH"
+          printf '</usr/share/alsa/alsa.conf>\npcm.!default { type null }\n' > "$RUNNER_TEMP/verify-asound.conf"
+          export ALSA_CONFIG_PATH="$RUNNER_TEMP/verify-asound.conf"
+          doctor() {
+            python3 --version && tmux -V && target/release/k3 --version && target/release/k3 tui --help
+          }
+          doctor | tee target/verify-k3/terminal-doctor.txt
+          grep -q -- '--project' target/verify-k3/terminal-doctor.txt
+          grep -q -- '--no-lyrics-download' target/verify-k3/terminal-doctor.txt
+          .agents/skills/verify-k3/scripts/verify || { doctor; exit 1; }
+      - name: Drive the Linux desktop
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          doctor() {
+            target/release/k3 --version && test -x target/release/k3-gui &&
+            command -v xprop && command -v openbox && command -v xdotool &&
+            xvfb-run -a python3 -c 'from PIL import ImageGrab; print(ImageGrab.grab().size)'
+          }
+          doctor | tee target/verify-k3/desktop-doctor.txt
+          .agents/skills/verify-k3/scripts/verify --gui || { doctor; exit 1; }
+      - name: Check effect selection and saved mixes across projects
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          doctor() {
+            target/release/k3 --version && test -x target/release/k3-gui &&
+            command -v xprop && command -v openbox && command -v xdotool &&
+            xvfb-run -a python3 -c 'from PIL import ImageGrab; print(ImageGrab.grab().size)'
+          }
+          proof="$GITHUB_WORKSPACE/target/verify-k3/effects"
+          mkdir -p "$proof"
+          doctor | tee "$proof/doctor.txt"
+          work=$(mktemp -d /tmp/verify-k3-XXXXXXXX)
+          (
+            cd "$work"
+            python3 - <<'PYFX'
+          import os, wave, shutil, json, uuid, subprocess, textwrap
+          from pathlib import Path
+          workspace=Path(os.environ["GITHUB_WORKSPACE"])
+          with wave.open("silent.wav","wb") as audio:
+              audio.setparams((1, 2, 44100, 0, "NONE",""))
+              audio.writeframes(bytes(8*44100*2))
+          Path("cues.lrc").write_text("[00:00.00]Start here\n[00:04.00]Second cue\n")
+          subprocess.run([workspace/"target/release/k3","new","--root","project","--song","silent.wav","--lyrics","cues.lrc","--title","A. Empty"],check=True)
+          for title, presets in [
+              ("B. Theater", ["theater"]),
+              ("C. Two takes", ["theater", "ktv"]),
+              ("D. First take", [])]:
+              folder=Path(title[0])
+              shutil.copytree("project",folder)
+              file=folder/"project.json"
+              data=json.loads(file.read_text())
+              data.update(id=str(uuid.uuid4()),title=title)
+              (folder/"stems").mkdir(exist_ok=True)
+              manifest={"provenance":dict(provider="sample",architecture="sample",checkpoint_id="sample",checkpoint_sha256="a"*64,profile="balanced")}
+              for stem in ["vocals","accompaniment"]:
+                  manifest[stem]="stems/"+stem+".wav"
+                  shutil.copyfile("silent.wav",folder/manifest[stem])
+              data["separation"]={"status":"ready","details":manifest}
+              (folder/"takes").mkdir(exist_ok=True)
+              for i, effect in enumerate(presets):
+                  dry="takes/dry-"+str(i)+".wav"
+                  mix="takes/mix-"+str(i)+".wav"
+                  for path in [dry,mix]:
+                      shutil.copyfile("silent.wav",folder/path)
+                  data["takes"].append({"id":"take-"+str(1704067200000+i),"dry_audio":dry,"mix_audio":mix,"effect_preset":effect,"rendered_latency_ms":0})
+              file.write_text(json.dumps(data))
+          driver=(workspace/".agents/skills/verify-k3/scripts/drive-gui").read_text().replace('"volume": 0.5,','"volume": 0.5, "recording": {"default_effect":"theater"},')
+          extra=r'''
+          def click(x,y):
+              if not focused():
+                  raise RuntimeError("Lost K3 focus")
+              print("Click",x,y, flush=True)
+              subprocess.run(["xdotool","mousemove",str(x),str(y),"click","1"],check=True)
+              time.sleep(0.8)
+          def combo(x,arrow):
+              click(x,829)
+              print("Choose",arrow,flush=True)
+              subprocess.run(["xdotool","key",arrow],check=True)
+              time.sleep(0.35)
+              subprocess.run(["xdotool","key","Escape"],check=True)
+              time.sleep(1.2)
+          def manifest(label):
+              import hashlib
+              captured={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for folder in ("B","C") for p in [Path(folder)/"project.json", *sorted((Path(folder)/"takes").glob("*.wav"))]}
+              (proof/(label+".json")).write_text(json.dumps(captured,indent=2))
+              for folder in ("B","C","D"):
+                  (proof/(label+"-"+folder+".json")).write_bytes((Path(folder)/"project.json").read_bytes())
+              return captured
+          before=manifest("before")
+          click(180,353)
+          snapshot("01-ktv.png")
+          click(390,782)
+          snapshot("02-play-ktv.png")
+          click(180,305)
+          click(390,782)
+          snapshot("03-play-theater.png")
+          click(180,353)
+          click(390,782)
+          snapshot("04-back-to-ktv.png")
+          combo(588,"Up")
+          snapshot("05-first-theater.png")
+          after=manifest("after-play")
+          click(180,401)
+          combo(330,"Down")
+          snapshot("06-studio.png")
+          click(180,257)
+          snapshot("07-clean.png")
+          click(180,401)
+          snapshot("08-remembered.png")
+          click(180,353)
+          snapshot("09-latest.png")
+          combo(330,"Down")
+          snapshot("10-edited.png")
+          manifest("after-edit")
+          click(180,305)
+          snapshot("11-other-song.png")
+          click(180,257)
+          snapshot("12-original.png")
+          '''
+          driver=driver[:driver.index('                for action, filename in')]+textwrap.indent(extra,'                ')+driver[driver.index('                key("alt+F4")'):]
+          driver=driver[:driver.index('    if state["last_project_id"]')]+r'''
+              assert state["last_project_id"] == project_id
+              assert "default_effect" not in state["recording"]
+              assert before==after, "playing cached takes changed files"
+              assert log.read_text().count("status=paused track=take") >= 3, log.read_text()
+              def load(name):
+                  return json.loads((proof/name).read_text())
+              assert state["recording"]["first_take_effects"]=={load("before-D.json")["id"]:"studio"}
+              initial=load("before-C.json")["takes"]
+              changed=load("after-edit-C.json")["takes"]
+              assert [t["effect_preset"] for t in initial] == ["theater","ktv"]
+              assert [t["effect_preset"] for t in changed] == ["theater","theater"]
+              assert initial[0]["mix_audio"]==changed[0]["mix_audio"]
+              assert initial[1]["mix_audio"]!=changed[1]["mix_audio"]
+              edited=load("after-edit.json")
+              for path,value in before.items():
+                  if path not in ("C/project.json","C/takes/mix-1.wav"):
+                      assert edited[path]==value, path
+              print("Cached playback, first take settings and manual effect change passed")
+          '''+driver[driver.index('if __name__ =='):]
+          Path("drive").write_text(driver)
+          PYFX
+            xvfb-run -a -s '-screen 0 1440x900x24' python3 drive "$GITHUB_WORKSPACE/target/release/k3-gui" "$proof"
+          ) || { doctor; exit 1; }
+          rm -rf "$work"
+      - name: Keep evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-k3-25603ba
+          path: target/verify-k3/
+          retention-days: 7
