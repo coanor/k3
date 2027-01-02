@@ -10,18 +10,15 @@ Use Python 3.9 or later and a UTF-8 locale. The fixture needs no account, microp
 
 ## Launch
 
-Build the checkout with the [repository toolchain](../../../rust-toolchain.toml). Rebuild after changes.
+Use the [repository toolchain](../../../rust-toolchain.toml) from the user's shared rustup installation.
+Keep `target` local to each worktree. Build the CLI and GUI together and rebuild after changes.
 Stop if the build fails. An older executable can report the same version.
 
 ```sh
-cargo build --locked -p k3 --bin k3 --target-dir target
+make build CARGO_TARGET_DIR=target
 ```
 
-For a Linux desktop run, also build the GUI. On other hosts, see [Docker](#docker).
-
-```sh
-cargo build --locked -p k3-gui --bin k3-gui --target-dir target
-```
+For desktop verification outside Linux, see [Docker](#docker).
 
 Each drive launches and closes its own instance. Use the relevant doctor before every run and after a failure.
 Compare the CLI version with [Cargo.toml](../../../Cargo.toml). Never attach to a running user session.
@@ -34,7 +31,7 @@ Use macOS or Linux with tmux 3.2 or later and an audio output device.
 Check that the help lists `--project` and `--no-lyrics-download`.
 
 ```sh
-python3 --version && tmux -V && target/debug/k3 --version && target/debug/k3 tui --help
+python3 --version && tmux -V && target/release/k3 --version && target/release/k3 tui --help
 ```
 
 ### GUI doctor
@@ -43,7 +40,7 @@ Use Linux with the graphics and audio libraries in the [Docker helper](scripts/v
 Install Xvfb, xauth, x11-utils, xdotool, Openbox, fonts, and Pillow with XCB support.
 
 ```sh
-target/debug/k3 --version && test -x target/debug/k3-gui &&
+target/release/k3 --version && test -x target/release/k3-gui &&
 command -v xprop && command -v openbox && command -v xdotool &&
 xvfb-run -a python3 -c 'from PIL import ImageGrab; print(ImageGrab.grab().size)'
 ```
@@ -82,7 +79,7 @@ to inspect the results. The driver checks persistence and captures frames for vi
 ### Docker
 
 Use a local Docker engine and two executable Linux binaries for its CPU architecture.
-Check the build revision and binary provenance first. A release cannot verify local product edits.
+Check the build revision and binary provenance first. Published binaries cannot verify local edits.
 For a matching ARM64 release, place the verified binaries at the paths below.
 
 ```sh

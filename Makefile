@@ -2,6 +2,14 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
+# Find rustup in non-login shells while respecting an explicit CARGO override.
+ifeq ($(or $(CARGO),$(shell command -v rustup)),)
+rustup_bin := $(or $(CARGO_HOME),$(HOME)/.cargo)/bin
+ifneq ($(wildcard $(rustup_bin)/rustup),)
+export PATH := $(rustup_bin):$(PATH)
+endif
+endif
+
 CARGO ?= cargo
 DIST_DIR ?= dist
 REF ?= main

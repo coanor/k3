@@ -13,7 +13,7 @@ import wave
 
 
 ROOT = Path(__file__).resolve().parents[4]
-K3 = ROOT / "target/debug/k3"
+K3 = ROOT / "target/release/k3"
 
 
 def require(condition, message):

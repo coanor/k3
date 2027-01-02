@@ -21,8 +21,8 @@ DOCKER
 )
 echo "Host evidence directory: $proof"
 exec docker run --rm --init --network none --user "$(id -u):$(id -g)" \
-    -v "$(realpath "$1"):/work/target/debug/k3:ro" \
-    -v "$(realpath "$2"):/work/target/debug/k3-gui:ro" \
+    -v "$(realpath "$1"):/work/target/release/k3:ro" \
+    -v "$(realpath "$2"):/work/target/release/k3-gui:ro" \
     -v "$scripts:/work/.agents/skills/verify-k3/scripts:ro" \
     -v "$proof:/work/target/verify-k3" \
     "$image" .agents/skills/verify-k3/scripts/verify --gui
