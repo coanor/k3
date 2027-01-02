@@ -31,6 +31,7 @@ mod rodio_backend;
 mod rodio_player;
 mod session_playback;
 mod take_audio;
+mod take_pitch;
 pub mod updates;
 
 pub use audio_config::RecordingRoute;
@@ -39,7 +40,10 @@ pub use lyrics_download::{
     default_project_lyrics_query, find_lyrics_again, find_missing_lyrics, find_project_lyrics,
     save_lyrics_choice, save_project_lyrics,
 };
-pub use mix::{ensure_take_render, render_and_save_take, render_recorded_take, render_take_mix};
+pub use mix::{
+    ensure_take_render, ensure_take_render_with_progress, render_and_save_take,
+    render_and_save_take_with_progress, render_recorded_take, render_take_mix,
+};
 pub use playback::{
     AudioCommand, AudioSnapshot, PlaybackBackend, PlaybackCommand, PlaybackEngine, PlaybackService,
     PlaybackServiceError, PlaybackSnapshot, PlaybackStatus,
@@ -128,9 +132,19 @@ pub struct ProjectSummary {
     pub title: String,
     pub path: PathBuf,
     pub source_available: bool,
+    pub separation: ProjectSeparation,
     pub created_at: Option<SystemTime>,
+    pub take_count: usize,
     pub last_recorded_at: Option<SystemTime>,
     pub document_revision: Option<ProjectRevision>,
+}
+
+/// Saved state, independent of the current session's work queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectSeparation {
+    Original,
+    Ready,
+    Failed,
 }
 
 /// Presentation order for a scanned project library.
@@ -180,7 +194,15 @@ impl ProjectLibrary {
                 id: project.id(),
                 title: project.title().to_owned(),
                 source_available: source.is_some_and(|metadata| metadata.is_file()),
+                separation: match project.separation() {
+                    SeparationState::Ready(_) => ProjectSeparation::Ready,
+                    SeparationState::Failed { .. } => ProjectSeparation::Failed,
+                    SeparationState::NotRequested | SeparationState::Running => {
+                        ProjectSeparation::Original
+                    }
+                },
                 created_at,
+                take_count: project.takes().len(),
                 last_recorded_at: Self::last_recorded_at(&project),
                 document_revision: project.document_revision().cloned(),
                 path,
@@ -276,6 +298,22 @@ impl ProjectTrack {
     }
 }
 
+/// The take whose file is loaded, including the shift already baked into it.
+#[derive(Clone, Debug)]
+pub struct LoadedTake {
+    pub id: String,
+    pub transpose_semitones: i8,
+}
+
+impl From<&k3_core::Take> for LoadedTake {
+    fn from(take: &k3_core::Take) -> Self {
+        Self {
+            id: take.id().to_owned(),
+            transpose_semitones: take.transpose_semitones(),
+        }
+    }
+}
+
 /// Project data prepared for playback without exposing JSON or repository details.
 #[derive(Clone, Debug)]
 pub struct LoadedProject {
@@ -285,6 +323,7 @@ pub struct LoadedProject {
     pub tracks: Vec<ProjectTrack>,
     pub lyrics: Option<LyricsTimeline>,
     pub key_shift_semitones: i8,
+    pub take: Option<LoadedTake>,
     pub document_revision: Option<ProjectRevision>,
 }
 
@@ -329,6 +368,7 @@ impl LoadedProject {
             .take(take_id)
             .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
         let mut loaded = Self::from_project_with_lyrics(project)?;
+        loaded.take = Some(take.into());
         let path = take
             .mix_audio()
             .unwrap_or_else(|| take.dry_audio())
@@ -383,6 +423,7 @@ impl LoadedProject {
             tracks,
             lyrics: None,
             key_shift_semitones: project.key_shift_semitones(),
+            take: project.takes().last().map(Into::into),
             document_revision: project.document_revision().cloned(),
         }
     }

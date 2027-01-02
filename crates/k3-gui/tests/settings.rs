@@ -15,7 +15,11 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
         volume: 0.72,
         project_order: k3_app::ProjectOrder::RecordedNewest,
         recording: RecordingSettings {
-            default_effect: VocalEffectPreset::Church,
+            first_take_effects: [
+                (uuid::Uuid::new_v4(), VocalEffectPreset::Ktv),
+                (uuid::Uuid::new_v4(), VocalEffectPreset::Theater),
+            ]
+            .into(),
             format: k3_app::RecordingFormat::Lossless,
             monitoring: false,
             pipewire_stable: true,
@@ -49,13 +53,13 @@ fn existing_gui_settings_default_to_clean_recordings_with_monitoring() {
     let path = directory.path().join("gui.json");
     std::fs::write(
         &path,
-        r#"{"schema_version":1,"projects_root":null,"volume":1.0,"recording":{},"window":{"width":1280,"height":800},"last_project_id":null}"#,
+        r#"{"schema_version":1,"projects_root":null,"volume":1.0,"recording":{"default_effect":"theater"},"window":{"width":1280,"height":800},"last_project_id":null}"#,
     )
     .unwrap();
 
     let settings = GuiSettings::load_from(&path).unwrap();
     assert_eq!(settings.project_order, k3_app::ProjectOrder::NameAscending);
-    assert_eq!(settings.recording.default_effect, VocalEffectPreset::Clean);
+    assert!(settings.recording.first_take_effects.is_empty());
     assert_eq!(
         settings.recording.levels,
         k3_app::RecordingLevels::default()

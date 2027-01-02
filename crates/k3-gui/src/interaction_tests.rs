@@ -64,30 +64,10 @@ fn netease_selection_can_be_queued_during_a_download_and_separation() {
 
     let data = Arc::new(Mutex::new(app_data_with_projects(Vec::new(), Uuid::nil())));
     data.lock().unwrap().separation_running = true;
-    assert_eq!(
-        queue_netease_separation(
-            &ui,
-            &data,
-            PathBuf::from("one.wav"),
-            &PathBuf::from("."),
-            1,
-            0,
-            false
-        ),
-        1
-    );
-    assert_eq!(
-        queue_netease_separation(
-            &ui,
-            &data,
-            PathBuf::from("two.wav"),
-            &PathBuf::from("."),
-            2,
-            0,
-            false
-        ),
-        2
-    );
+    for (count, name, profile) in [(1, "one.wav", 1), (2, "two.wav", 2)] {
+        queue_netease_separation(&data, PathBuf::from(name), Uuid::new_v4(), profile, 0).unwrap();
+        assert_eq!(data.lock().unwrap().queued_separations.len(), count);
+    }
 
     let started = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&started);
@@ -234,6 +214,7 @@ fn app_data_with_projects(projects: Vec<ProjectSummary>, selected_id: Uuid) -> A
         selected_take_id: None,
         take_operation_running: false,
         presented_project_generation: 0,
+        presented_lyrics: None,
         discard_snapshots_through_generation: None,
         scan_generation: 0,
         open_generation: 0,
@@ -241,7 +222,11 @@ fn app_data_with_projects(projects: Vec<ProjectSummary>, selected_id: Uuid) -> A
         lyrics_context: None,
         lyrics_choices: Vec::new(),
         separation_running: false,
-        active_separation_project: None,
+        separation_task: None,
+        active_separation: None,
+        queue_store: None,
+        importing: Arc::default(),
+        failed_separations: std::collections::HashSet::new(),
         reopen_after_separation: None,
         selected_separation_sources: Vec::new(),
         queued_separations: VecDeque::new(),
@@ -313,6 +298,7 @@ fn custom_buttons_activate_on_first_click() {
         title: SharedString::from("Project one"),
         path: SharedString::from("/tmp/project-1"),
         status: ProjectState::Ready,
+        take_count: 0,
         selected: false,
     }])));
 
@@ -543,7 +529,9 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             id: first_id,
             title: "First".into(),
             path: PathBuf::from("/projects/first"),
+            take_count: 0,
             source_available: true,
+            separation: k3_app::ProjectSeparation::Ready,
             created_at: None,
             last_recorded_at: None,
             document_revision: None,
@@ -552,7 +540,9 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             id: second_id,
             title: "Second".into(),
             path: PathBuf::from("/projects/second"),
+            take_count: 0,
             source_available: true,
+            separation: k3_app::ProjectSeparation::Ready,
             created_at: None,
             last_recorded_at: None,
             document_revision: None,
@@ -586,7 +576,9 @@ fn reopened_lyrics_search_rejects_the_previous_search_result() {
         id: project_id,
         title: "Same project".into(),
         path: PathBuf::from("/projects/same"),
+        take_count: 0,
         source_available: true,
+        separation: k3_app::ProjectSeparation::Ready,
         created_at: None,
         last_recorded_at: None,
         document_revision: None,
@@ -803,6 +795,7 @@ fn window_and_thousand_project_first_frame_stay_within_budget() {
                 title: format!("Project {index:04}").into(),
                 path: format!("/tmp/project-{index:04}").into(),
                 status: ProjectState::Ready,
+                take_count: 0,
                 selected: index == 0,
             })
             .collect::<Vec<_>>(),

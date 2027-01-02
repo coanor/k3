@@ -18,7 +18,7 @@ K3 的工程数据模型和部分音频逻辑可以复用到移动端，但当�
 | 文件访问 | `rfd::FileDialog`、普通文件系统路径 | 使用平台文件选择器，把选中的文件导入应用可访问的工程目录 |
 | 播放与录音 | Rodio/CPAL 与系统默认设备 | 在真机验证输入输出、耳机切换、后台与中断恢复、录音权限和延迟补偿 |
 | 分离 | `separate.ps1`/`separate.sh` 调用 Python worker 与模型 | 另定移动端执行方式；现有桌面脚本及 Python 运行环境不能直接打包成手机功能 |
-| 网易云登录 | 桌面 Chrome Cookie 导入或扫码 | 移动端单独设计登录与会话路径；Chrome Cookie 导入入口不适用 |
+| 网易云登录 | 桌面 Chrome 网页会话导入 | 移动端单独设计登录与会话路径；Chrome Cookie 导入入口不适用 |
 
 Android 的 Rust 目标需要 Android SDK/NDK；可参考
 [Rust Android 平台说明](https://doc.rust-lang.org/rustc/platform-support/android.html)。

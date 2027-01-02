@@ -3,11 +3,14 @@ use std::{
     fs::{self, File},
     io::{BufReader, Read},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-    sync::mpsc::{self, RecvTimeoutError},
-    thread,
-    time::{Duration, Instant},
+    process::Command,
+    sync::mpsc::Receiver,
+    time::Duration,
 };
+
+mod process;
+pub(crate) mod queue;
+pub(crate) use process::{Control, Task};
 
 use crate::logging::DiagnosticLog;
 use crate::settings::GuiSeparationDevice;
@@ -46,6 +49,8 @@ pub(crate) struct SeparationProgress {
     pub(crate) phase: ProgressPhase,
     pub(crate) fraction: Option<f32>,
     pub(crate) elapsed: Duration,
+    pub(crate) pause_requested: bool,
+    pub(crate) paused: bool,
 }
 
 #[derive(Deserialize)]
@@ -196,21 +201,41 @@ pub(crate) fn destination(source: &Path, projects_root: &Path) -> Result<(PathBu
     Ok((project, exists))
 }
 
-/// A cached download may resume an unfinished project only when it is the same audio.
-pub(crate) fn retryable_unprepared_destination(source: &Path, projects_root: &Path) -> bool {
-    let Ok((project_path, true)) = destination(source, projects_root) else {
-        return false;
+/// Publish downloaded audio as a playable project before it waits for the separator.
+pub(crate) fn import_download(
+    source: &Path,
+    projects_root: &Path,
+) -> Result<(PathBuf, Uuid), String> {
+    let (path, exists) = destination(source, projects_root)?;
+    let project = if exists {
+        retryable_project(source, &path)
+            .ok_or("A same-name project already exists. Its audio was kept.")?
+    } else {
+        FileProjectRepository
+            .create(k3_core::CreateProject {
+                root: path.clone(),
+                song: source.to_owned(),
+                title: None,
+                lyrics: None,
+            })
+            .map_err(|error| error.to_string())?
     };
-    let Ok(project) = FileProjectRepository.open(&project_path) else {
-        return false;
-    };
-    if !matches!(
+    Ok((path, project.id()))
+}
+
+fn retryable_project(source: &Path, path: &Path) -> Option<k3_core::Project> {
+    if path.is_symlink() {
+        return None;
+    }
+    let project = FileProjectRepository.open(path).ok()?;
+    if matches!(
         project.separation(),
         SeparationState::Failed { .. } | SeparationState::NotRequested
-    ) {
-        return false;
+    ) && same_file_contents(source, &project.source_path()).ok()?
+    {
+        return Some(project);
     }
-    same_file_contents(source, &project.source_path()).unwrap_or(false)
+    None
 }
 
 fn same_file_contents(first: &Path, second: &Path) -> std::io::Result<bool> {
@@ -259,8 +284,9 @@ pub(crate) fn bundled_script() -> Result<PathBuf, String> {
 pub(crate) fn run(
     request: &SeparationRequest,
     script: &Path,
+    commands: &Receiver<Control>,
     progress: impl FnMut(SeparationProgress),
-) -> Result<PathBuf, String> {
+) -> Result<Option<PathBuf>, String> {
     let (project, _) = request.destination()?;
     if !script.is_file() {
         return Err(format!(
@@ -292,9 +318,26 @@ pub(crate) fn run(
     if let Some(file) = &progress_file {
         command.env("K3_SEPARATION_PROGRESS_PATH", &file.path);
     }
-    let output = monitor_process(command, progress_file.as_ref(), progress)?;
+    let scratch_id = Uuid::new_v4().simple().to_string();
+    command.env("K3_SEPARATION_SCRATCH_ID", &scratch_id);
+    let output = process::monitor_process(
+        command,
+        &project,
+        progress_file.as_ref(),
+        commands,
+        progress,
+    );
+    // A killed worker cannot run its Python finally block. Only clean this job's directory.
+    let _ = fs::remove_dir_all(
+        project
+            .join("stems")
+            .join(format!(".k3-separate-{scratch_id}")),
+    );
+    let Some(output) = output? else {
+        return Ok(None);
+    };
     if output.status.success() {
-        return Ok(project);
+        return Ok(Some(project));
     }
     if let Ok(log) = DiagnosticLog::initialize() {
         log.record(format!(
@@ -307,52 +350,6 @@ pub(crate) fn run(
     }
     Err("Separation failed. Open About to find the diagnostics log, and check the separator runtime."
         .into())
-}
-
-fn monitor_process(
-    mut command: Command,
-    progress_file: Option<&ProgressFile>,
-    mut progress: impl FnMut(SeparationProgress),
-) -> Result<Output, String> {
-    let started = Instant::now();
-    let child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Could not start the separation script: {error}"))?;
-    let (sender, receiver) = mpsc::channel();
-    // 持续排空 stdout/stderr，避免日志塞满管道阻塞分离。
-    let waiter = thread::spawn(move || {
-        let _ = sender.send(child.wait_with_output());
-    });
-    let mut phase = ProgressPhase::Preparing;
-    let mut fraction = None;
-    let mut previous = None;
-    let result = loop {
-        if let Some(document) = progress_file.and_then(ProgressFile::read) {
-            phase = document.phase;
-            fraction = document.fraction;
-        }
-        let elapsed = started.elapsed();
-        let current = (phase, fraction, elapsed.as_secs());
-        if previous != Some(current) {
-            progress(SeparationProgress {
-                phase,
-                fraction,
-                elapsed,
-            });
-            previous = Some(current);
-        }
-        match receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok(output) => break output.map_err(|error| error.to_string()),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                break Err("Could not collect the separation script result".into());
-            }
-        }
-    };
-    let _ = waiter.join();
-    result
 }
 
 fn platform_command(script: &Path) -> Command {
@@ -383,12 +380,20 @@ fn platform_command(script: &Path) -> Command {
 #[cfg(test)]
 mod tests {
     use super::{
-        Profile, ProgressFile, ProgressPhase, SeparationRequest, destination,
-        retryable_unprepared_destination, run,
+        Profile, ProgressFile, ProgressPhase, SeparationRequest, destination, import_download,
     };
     use crate::settings::GuiSeparationDevice;
     use k3_core::{CreateProject, FileProjectRepository, ProjectRepository};
     use std::{fs, path::Path};
+
+    fn run(
+        request: &SeparationRequest,
+        script: &Path,
+        progress: impl FnMut(super::SeparationProgress),
+    ) -> Result<std::path::PathBuf, String> {
+        let (_commands, receiver) = std::sync::mpsc::channel();
+        super::run(request, script, &receiver, progress)?.ok_or_else(|| "Unexpected stop".into())
+    }
 
     #[test]
     fn destination_identifies_existing_project_without_overwriting_it() {
@@ -481,13 +486,13 @@ mod tests {
         });
         fs::write(&document_path, serde_json::to_vec(&document).unwrap()).unwrap();
 
-        assert!(retryable_unprepared_destination(&source, &projects));
+        assert!(import_download(&source, &projects).is_ok());
         fs::write(&source, b"audix").unwrap();
-        assert!(!retryable_unprepared_destination(&source, &projects));
+        assert!(import_download(&source, &projects).is_err());
         fs::write(&source, b"audio").unwrap();
         document["separation"] = serde_json::json!({ "status": "running" });
         fs::write(&document_path, serde_json::to_vec(&document).unwrap()).unwrap();
-        assert!(!retryable_unprepared_destination(&source, &projects));
+        assert!(import_download(&source, &projects).is_err());
     }
 
     #[test]

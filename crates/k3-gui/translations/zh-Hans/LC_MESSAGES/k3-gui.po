@@ -160,6 +160,21 @@ msgstr "变调（半音）"
 msgid "Lyrics file"
 msgstr "歌词文件"
 
+msgid "Backing vocals"
+msgstr "和声模型"
+
+msgid "Segment sizes"
+msgstr "分段大小"
+
+msgid "Autocast"
+msgstr "自动混合精度"
+
+msgid "On"
+msgstr "开启"
+
+msgid "Off"
+msgstr "关闭"
+
 msgid "Separation model"
 msgstr "分离模型"
 
@@ -205,8 +220,23 @@ msgstr "刷新项目"
 msgid "Repair needed"
 msgstr "需要修复"
 
-msgid "Ready"
-msgstr "就绪"
+msgid "Not separated"
+msgstr "未分离"
+
+msgid "Separation failed"
+msgstr "分离失败"
+
+msgid "A same-name project already exists. Its audio was kept."
+msgstr "同名项目已存在，已保留原音频。"
+
+msgid "Cannot save the separation queue"
+msgstr "无法保存分离队列"
+
+msgid "Cannot save the separation queue: {error}"
+msgstr "无法保存分离队列：{error}"
+
+msgid "Cannot open the separation queue: {error}"
+msgstr "无法打开分离队列：{error}"
 
 msgid "NOW REHEARSING"
 msgstr "正在排练"
@@ -216,6 +246,24 @@ msgstr "准备就绪"
 
 msgid "Playing"
 msgstr "播放中"
+
+msgid "Resume"
+msgstr "继续"
+
+msgid "Pausing…"
+msgstr "正在暂停…"
+
+msgid "Stopping…"
+msgstr "正在停止…"
+
+msgid "Stop current separation"
+msgstr "停止当前分离"
+
+msgid "Separation stopped. Separate again to retry."
+msgstr "分离已停止。选择「重新分离」即可重试。"
+
+msgid "Could not control separation: {error}"
+msgstr "无法控制分离任务：{error}"
 
 msgid "Paused"
 msgstr "已暂停"
@@ -243,6 +291,30 @@ msgstr "此项目已在磁盘上更改。请重新加载以使用最新版。"
 
 msgid "Reload project"
 msgstr "重新加载项目"
+
+msgid "Pronunciation"
+msgstr "读音"
+
+msgid "Reading · Auto"
+msgstr "读音 · 自动"
+
+msgid "Reading · Off"
+msgstr "读音 · 关闭"
+
+msgid "Cantonese · Jyutping"
+msgstr "粤语 · 粤拼"
+
+msgid "Jyutping with tones"
+msgstr "粤拼（带声调）"
+
+msgid "Easy Cantonese"
+msgstr "粤语 · 易读拼音"
+
+msgid "Japanese · Romaji"
+msgstr "日语 · 罗马音"
+
+msgid "Japanese · Kana"
+msgstr "日语 · 假名"
 
 msgid "LYRIC CUE"
 msgstr "歌词提示"
@@ -382,11 +454,11 @@ msgstr "使用未公开的网页接口，可能随时失效。请仅下载账号
 msgid "Enable experimental NetEase source"
 msgstr "启用实验性网易云音乐来源"
 
+msgid "Sign in to music.163.com in Chrome first."
+msgstr "请先用 Chrome 登录 music.163.com。"
+
 msgid "Import Chrome login"
 msgstr "导入 Chrome 登录信息"
-
-msgid "QR login"
-msgstr "扫码登录"
 
 msgid "Log out"
 msgstr "退出登录"
@@ -652,6 +724,9 @@ msgstr "歌词搜索失败：{error}"
 msgid "Saved lyrics: {artist} - {track} · {origin}"
 msgstr "已保存歌词：{artist} - {track} · {origin}"
 
+msgid "Cannot update pronunciation: {error}"
+msgstr "无法更新读音：{error}"
+
 msgid "Cannot save synchronized lyrics: {error}"
 msgstr "无法保存同步歌词：{error}"
 
@@ -706,12 +781,6 @@ msgstr "无法启用网易云音乐：{error}"
 msgid "Chrome login failed: {error}"
 msgstr "Chrome 登录失败：{error}"
 
-msgid "QR login failed: {error}"
-msgstr "扫码登录失败：{error}"
-
-msgid "Login failed: {error}"
-msgstr "登录失败：{error}"
-
 msgid "Log out failed: {error}"
 msgstr "退出登录失败：{error}"
 
@@ -750,9 +819,6 @@ msgstr "找到 {count} 首歌曲；可选择多首加入队列{cache_warning}"
 
 msgid "NetEase catalog failed: {error}"
 msgstr "网易云音乐曲库加载失败：{error}"
-
-msgid "Cannot render login QR code: {error}"
-msgstr "无法生成登录二维码：{error}"
 
 msgid "Choose a projects folder first"
 msgstr "请先选择项目文件夹"
@@ -832,18 +898,6 @@ msgstr "已启用实验性网易云音乐来源"
 msgid "Importing NetEase login from Chrome…"
 msgstr "正在从 Chrome 导入网易云音乐登录信息…"
 
-msgid "Requesting NetEase login QR code…"
-msgstr "正在获取网易云音乐登录二维码…"
-
-msgid "Confirm login in the NetEase app"
-msgstr "请在网易云音乐 App 中确认登录"
-
-msgid "QR code expired. Try again."
-msgstr "二维码已过期，请重试。"
-
-msgid "Login completed without a saved session"
-msgstr "登录已完成，但会话未保存"
-
 msgid "Logged out of NetEase"
 msgstr "已退出网易云音乐"
 
@@ -856,17 +910,11 @@ msgstr "此账号或地区无法播放这首歌曲"
 msgid "NetEase session expired. Log in again to resume queued downloads."
 msgstr "网易云音乐会话已过期。重新登录后继续下载队列。"
 
-msgid "Scan with the NetEase Cloud Music app"
-msgstr "请使用网易云音乐 App 扫码"
-
 msgid "Searching NetEase songs…"
 msgstr "正在搜索网易云音乐歌曲…"
 
 msgid "Loading liked songs…"
 msgstr "正在加载我喜欢的歌曲…"
-
-msgid "Login QR code is too large"
-msgstr "登录二维码过大"
 
 msgid "No duration-matched synced lyrics found"
 msgstr "未找到时长匹配的同步歌词"
@@ -1041,6 +1089,30 @@ msgstr "正在写入音轨…"
 
 msgid "Saving project…"
 msgstr "正在保存工程…"
+
+msgid "Prepare upgrade"
+msgstr "准备升级"
+
+msgid "Upgrade and restart"
+msgstr "升级并重启"
+
+msgid "Finish active tasks before upgrading."
+msgstr "请先完成当前任务再升级。"
+
+msgid "K3 will check whether your installed models and runtime can be reused."
+msgstr "K3 将检查能否沿用现有模型和运行环境。"
+
+msgid "Checking compatibility and preparing the update…"
+msgstr "正在检查兼容性并准备更新…"
+
+msgid "Ready to update programs only. Your models and runtime will stay in place."
+msgstr "已准备好更新程序。现有模型和运行环境将保留。"
+
+msgid "A full update is needed. K3 will close while it prepares the runtime and reuses verified models. This may take several minutes."
+msgstr "需要完整更新。K3 将关闭以准备运行环境，并沿用通过验证的模型。这可能需要几分钟。"
+
+msgid "Upgrade failed. See the diagnostic log for details."
+msgstr "升级失败。请查看诊断日志。"
 
 msgid "Check for updates"
 msgstr "检查更新"

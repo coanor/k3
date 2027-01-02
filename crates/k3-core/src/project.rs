@@ -179,6 +179,25 @@ pub struct BackingVocalModelProvenance {
     pub checkpoint_sha256: CheckpointSha256,
 }
 
+/// Settings for the current stems. The worker can resolve different defaults
+/// for the primary pass and the optional backing-vocal pass.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SeparationSettings {
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_segment_size: Option<u32>,
+    pub autocast: bool,
+    pub preserve_backing_vocals: bool,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub runtime_options: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub backing_vocals_runtime_options: serde_json::Map<String, serde_json::Value>,
+}
+
 /// Files produced by a two-stem separation run.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SeparationManifest {
@@ -187,6 +206,8 @@ pub struct SeparationManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backing_vocals: Option<ProjectPath>,
     pub provenance: ModelProvenance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<Box<SeparationSettings>>,
 }
 
 impl SeparationManifest {
@@ -356,6 +377,9 @@ pub struct Take {
     effect_preset: VocalEffectPreset,
     #[serde(default)]
     rendered_key_semitones: i8,
+    // Relative to the performance, including its original backing key.
+    #[serde(default)]
+    transpose_semitones: i8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recording_timing: Option<RecordingTiming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,6 +400,7 @@ impl Take {
             mix_audio: None,
             effect_preset: VocalEffectPreset::Clean,
             rendered_key_semitones: 0,
+            transpose_semitones: 0,
             recording_timing: None,
             rendered_latency_ms: None,
             vocal_level_percent: None,
@@ -471,6 +496,11 @@ impl Take {
     #[must_use]
     pub fn rendered_key_semitones(&self) -> i8 {
         self.rendered_key_semitones
+    }
+
+    #[must_use]
+    pub fn transpose_semitones(&self) -> i8 {
+        self.transpose_semitones
     }
 }
 
@@ -640,6 +670,22 @@ impl Project {
         Ok(updated)
     }
 
+    /// Stage a whole-performance shift for the next atomic mix commit.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown take or an out-of-range shift.
+    pub fn with_take_transposition(&self, id: &str, semitones: i8) -> Result<Self, ProjectError> {
+        validate_key_shift(semitones)?;
+        let mut updated = self.clone();
+        let take = updated
+            .takes
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| ProjectError::TakeNotFound(id.to_owned()))?;
+        take.transpose_semitones = semitones;
+        Ok(updated)
+    }
+
     /// Records a successfully rendered mix and the preset used to create it.
     ///
     /// # Errors
@@ -651,7 +697,6 @@ impl Project {
         preset: VocalEffectPreset,
         mix_audio: ProjectPath,
     ) -> Result<(), ProjectError> {
-        let rendered_key_semitones = self.key_shift_semitones;
         let take = self
             .takes
             .iter_mut()
@@ -659,7 +704,6 @@ impl Project {
             .ok_or_else(|| ProjectError::TakeNotFound(take_id.to_owned()))?;
         take.effect_preset = preset;
         take.mix_audio = Some(mix_audio);
-        take.rendered_key_semitones = rendered_key_semitones;
         take.rendered_latency_ms = Some(take.compensation_ms(self.latency_compensation_ms));
         Ok(())
     }
@@ -668,7 +712,10 @@ impl Project {
         self.separation = state;
     }
 
-    pub(crate) fn add_take(&mut self, take: Take) {
+    pub(crate) fn add_take(&mut self, mut take: Take) {
+        if take.mix_audio.is_none() {
+            take.rendered_key_semitones = self.key_shift_semitones;
+        }
         self.takes.push(take);
     }
 
@@ -682,6 +729,10 @@ impl Project {
             ));
         }
         validate_key_shift(self.key_shift_semitones)?;
+        for take in &self.takes {
+            validate_key_shift(take.rendered_key_semitones)?;
+            validate_key_shift(take.transpose_semitones)?;
+        }
         for path in self
             .takes
             .iter()

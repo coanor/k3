@@ -6,9 +6,19 @@ const NATIVE_LOW_LATENCY_FRAMES: u32 = 512;
 const NATIVE_MONITOR_PREFILL_MS: usize = 5;
 const WSL_MONITOR_PREFILL_MS: usize = 100;
 
-pub fn output_buffer_size() -> Option<BufferSize> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputMode {
+    Playback,
+    Recording,
+}
+
+pub(crate) fn output_buffer_size(mode: OutputMode) -> Option<BufferSize> {
     if is_wsl() {
         None
+    } else if cfg!(target_os = "linux") && mode == OutputMode::Playback {
+        // CPAL's ALSA buffer holds two periods. Allow ~80 ms at 48 kHz
+        // without increasing capture, live monitoring or calibration latency.
+        Some(BufferSize::Fixed(1920))
     } else {
         Some(BufferSize::Fixed(NATIVE_LOW_LATENCY_FRAMES))
     }

@@ -13,6 +13,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($env:K3_WAIT_FOR_JOB -eq "1") {
+    if ([Console]::ReadLine() -ne "start") { exit 1 }
+    Remove-Item Env:K3_WAIT_FOR_JOB
+}
 Set-StrictMode -Version Latest
 # The GUI reads Windows PowerShell 5.1 diagnostics as UTF-8.
 $OutputEncoding = New-Object System.Text.UTF8Encoding($false)

@@ -1,8 +1,8 @@
 use super::{
-    AccountProfile, AudioSource, AuthorizedLogin, BrowserCookie, ChromeCookieProfile,
-    ChromeCookieSource, DownloadDecision, DownloadIndex, DownloadOutcome, DownloadPaths,
-    DownloadRecord, LoginPoll, LoginStatus, LoginTicket, NeteaseClient, NeteaseError,
-    NeteaseProvider, NeteaseSession, Quality, SessionStore, Song, SongPage, download_filename,
+    AccountProfile, AudioSource, BrowserCookie, ChromeCookieProfile, ChromeCookieSource,
+    DownloadDecision, DownloadIndex, DownloadOutcome, DownloadPaths, DownloadRecord, NeteaseClient,
+    NeteaseError, NeteaseProvider, NeteaseSession, Quality, SessionStore, Song, SongPage,
+    download_filename,
 };
 use std::{
     fs,
@@ -13,41 +13,12 @@ use std::{
     thread,
 };
 
-struct LoginProvider;
-
-impl NeteaseProvider for LoginProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        Ok(LoginTicket::new("ticket", "https://example.test/qr"))
-    }
-
-    fn poll_login(&self, _key: &str) -> Result<LoginPoll, NeteaseError> {
-        Ok(LoginPoll::Authorized(AuthorizedLogin {
-            cookie: "MUSIC_U=secret".into(),
-        }))
-    }
-
-    fn account(&self, _cookie: &str) -> Result<AccountProfile, NeteaseError> {
-        Ok(AccountProfile {
-            user_id: 42,
-            nickname: "Singer".into(),
-        })
-    }
-}
-
 struct ChromeLoginProvider {
     accepted_cookie: String,
     seen_cookies: Mutex<Vec<String>>,
 }
 
 impl NeteaseProvider for ChromeLoginProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        unreachable!()
-    }
-
-    fn poll_login(&self, _key: &str) -> Result<LoginPoll, NeteaseError> {
-        unreachable!()
-    }
-
     fn account(&self, cookie: &str) -> Result<AccountProfile, NeteaseError> {
         self.seen_cookies.lock().unwrap().push(cookie.to_owned());
         if cookie != self.accepted_cookie {
@@ -103,14 +74,6 @@ fn chrome_profile(
 struct OfflineAccountProvider;
 
 impl NeteaseProvider for OfflineAccountProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        unreachable!()
-    }
-
-    fn poll_login(&self, _key: &str) -> Result<LoginPoll, NeteaseError> {
-        unreachable!()
-    }
-
     fn account(&self, _cookie: &str) -> Result<AccountProfile, NeteaseError> {
         Err(NeteaseError::Http("offline".into()))
     }
@@ -119,14 +82,6 @@ impl NeteaseProvider for OfflineAccountProvider {
 struct CatalogProvider;
 
 impl NeteaseProvider for CatalogProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        unreachable!()
-    }
-
-    fn poll_login(&self, _key: &str) -> Result<LoginPoll, NeteaseError> {
-        unreachable!()
-    }
-
     fn account(&self, _cookie: &str) -> Result<AccountProfile, NeteaseError> {
         unreachable!()
     }
@@ -170,14 +125,6 @@ struct DownloadProvider {
 }
 
 impl NeteaseProvider for DownloadProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        unreachable!()
-    }
-
-    fn poll_login(&self, _key: &str) -> Result<LoginPoll, NeteaseError> {
-        unreachable!()
-    }
-
     fn account(&self, _cookie: &str) -> Result<AccountProfile, NeteaseError> {
         unreachable!()
     }
@@ -228,14 +175,6 @@ impl NeteaseProvider for DownloadProvider {
 struct ExpiredDownloadProvider;
 
 impl NeteaseProvider for ExpiredDownloadProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        unreachable!()
-    }
-
-    fn poll_login(&self, _key: &str) -> Result<LoginPoll, NeteaseError> {
-        unreachable!()
-    }
-
     fn account(&self, _cookie: &str) -> Result<AccountProfile, NeteaseError> {
         Err(NeteaseError::LoginRequired)
     }
@@ -255,14 +194,6 @@ struct FailingStreamProvider {
 }
 
 impl NeteaseProvider for FailingStreamProvider {
-    fn begin_login(&self) -> Result<LoginTicket, NeteaseError> {
-        unreachable!()
-    }
-
-    fn poll_login(&self, _key: &str) -> Result<LoginPoll, NeteaseError> {
-        unreachable!()
-    }
-
     fn account(&self, _cookie: &str) -> Result<AccountProfile, NeteaseError> {
         unreachable!()
     }
@@ -536,20 +467,6 @@ fn catalog_requires_a_saved_login() {
 }
 
 #[test]
-fn authorized_qr_login_persists_a_redacted_session() {
-    let sandbox = tempfile::tempdir().unwrap();
-    let store = SessionStore::at(sandbox.path().join("session.json"));
-    let client = NeteaseClient::with_provider(Arc::new(LoginProvider), store.clone());
-
-    let ticket = client.begin_login().unwrap();
-    assert_eq!(ticket.qr_url(), "https://example.test/qr");
-    assert_eq!(client.poll_login(&ticket).unwrap(), LoginStatus::LoggedIn);
-    assert_eq!(client.session().unwrap().unwrap().nickname, "Singer");
-    assert!(!format!("{:?}", client.session().unwrap().unwrap()).contains("secret"));
-    assert!(store.path().is_file());
-}
-
-#[test]
 fn chrome_login_filters_credentials_validates_profiles_and_persists_the_first_valid_one() {
     let sandbox = tempfile::tempdir().unwrap();
     let store = SessionStore::at(sandbox.path().join("session.json"));
@@ -575,6 +492,7 @@ fn chrome_login_filters_credentials_validates_profiles_and_persists_the_first_va
     let session = client.import_chrome_session_from(&source).unwrap();
 
     assert_eq!(session.nickname(), "Singer");
+    assert!(!format!("{session:?}").contains("valid"));
     assert_eq!(
         provider.seen_cookies.lock().unwrap().as_slice(),
         ["MUSIC_U=expired", "MUSIC_U=valid; __csrf=token"]
@@ -797,15 +715,6 @@ fn live_weapi_download_url_returns_fetchable_media() {
             .unwrap(),
         source.size
     );
-}
-
-#[test]
-#[ignore = "contacts the live undocumented NetEase endpoint"]
-fn live_endpoint_can_issue_a_qr_login_ticket() {
-    let provider = super::WebNeteaseProvider::new();
-    let ticket = provider.begin_login().unwrap();
-
-    assert_ne!(ticket.qr_lines().unwrap(), Vec::<String>::new());
 }
 
 #[test]

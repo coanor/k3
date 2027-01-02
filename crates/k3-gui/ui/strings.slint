@@ -1,6 +1,13 @@
 export global Strings {
     out property <string> update-available: @tr("Update available — open About");
     out property <string> check-updates: @tr("Check for updates");
+    out property <string> upgrade-now: @tr("Prepare upgrade");
+    out property <string> upgrade-restart: @tr("Upgrade and restart");
+    out property <string> upgrade-busy: @tr("Finish active tasks before upgrading.");
+    out property <string> upgrade-hint: @tr("K3 will check whether your installed models and runtime can be reused.");
+    out property <string> upgrade-preparing: @tr("Checking compatibility and preparing the update…");
+    out property <string> upgrade-programs: @tr("Ready to update programs only. Your models and runtime will stay in place.");
+    out property <string> upgrade-full: @tr("A full update is needed. K3 will close while it prepares the runtime and reuses verified models. This may take several minutes.");
     out property <string> open-release: @tr("Open release page");
     out property <string> update-instructions: @tr("Save your recording and close K3, then run update.sh or update.ps1 from your installation folder. System packages use their package manager.");
     out property <string> stage-progress: @tr("Stage progress");
@@ -26,6 +33,10 @@ export global Strings {
     out property <string> library-ready: @tr("Library ready");
     out property <string> play: @tr("Play");
     out property <string> pause: @tr("Pause");
+    out property <string> resume: @tr("Resume");
+    out property <string> pausing: @tr("Pausing…");
+    out property <string> stopping: @tr("Stopping…");
+    out property <string> stop-separation: @tr("Stop current separation");
 
     out property <string> brand: @tr("K3");
     out property <string> setup-eyebrow: @tr("REHEARSAL ROOM");
@@ -71,6 +82,11 @@ export global Strings {
     out property <string> detail-key: @tr("Key (semitones)");
     out property <string> detail-lyrics: @tr("Lyrics file");
     out property <string> detail-model: @tr("Separation model");
+    out property <string> detail-backing-model: @tr("Backing vocals");
+    out property <string> detail-segment: @tr("Segment sizes");
+    out property <string> detail-autocast: @tr("Autocast");
+    out property <string> detail-on: @tr("On");
+    out property <string> detail-off: @tr("Off");
     out property <string> detail-size: @tr("Folder size");
     out property <string> sort-projects: @tr("Sort projects");
     out property <string> sort-name: @tr("Name");
@@ -79,7 +95,8 @@ export global Strings {
     out property <string> descending: @tr("Descending, switch to ascending");
     out property <string> refresh-projects: @tr("Refresh projects");
     out property <string> project-repair-needed: @tr("Repair needed");
-    out property <string> project-ready: @tr("Ready");
+    out property <string> project-original: @tr("Not separated");
+    out property <string> project-failed: @tr("Separation failed");
     out property <string> now-rehearsing: @tr("NOW REHEARSING");
     out property <string> ready-room: @tr("READY ROOM");
     out property <string> playing: @tr("Playing");
@@ -94,6 +111,14 @@ export global Strings {
     out property <string> reload-project: @tr("Reload project");
 
     out property <string> lyric-cue: @tr("LYRIC CUE");
+    out property <string> pronunciation: @tr("Pronunciation");
+    out property <string> reading-auto: @tr("Reading · Auto");
+    out property <string> reading-off: @tr("Reading · Off");
+    out property <string> jyutping: @tr("Cantonese · Jyutping");
+    out property <string> jyutping-tones: @tr("Jyutping with tones");
+    out property <string> easy-cantonese: @tr("Easy Cantonese");
+    out property <string> romaji: @tr("Japanese · Romaji");
+    out property <string> kana: @tr("Japanese · Kana");
     out property <string> follow-current-line: @tr("Follow current line");
     out property <string> instrumental-rehearsal: @tr("Instrumental rehearsal");
     out property <string> choose-song-from-left: @tr("Choose a song from the left");
@@ -149,8 +174,8 @@ export global Strings {
     out property <string> netease-title: @tr("NETEASE CLOUD MUSIC");
     out property <string> netease-copy: @tr("Experimental source using undocumented web endpoints; it may stop working. Only download songs your account may access and follow applicable terms. Login credentials stay in a private local K3 file. Audio is saved under .netease-audio in your projects folder.");
     out property <string> netease-enable: @tr("Enable experimental NetEase source");
+    out property <string> netease-login-hint: @tr("Sign in to music.163.com in Chrome first.");
     out property <string> netease-login-chrome: @tr("Import Chrome login");
-    out property <string> netease-login-qr: @tr("QR login");
     out property <string> netease-logout: @tr("Log out");
     out property <string> netease-search-placeholder: @tr("Search songs");
     out property <string> previous-page: @tr("Previous");

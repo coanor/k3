@@ -87,6 +87,7 @@ pub enum PlaybackCommand {
     SwitchTrack(TrackKind),
     SetVolume(f32),
     SetKeyShift(i8),
+    AdjustKeyShift(i8),
     Refresh,
     Retry,
 }
@@ -104,6 +105,7 @@ pub struct PlaybackSnapshot {
     pub duration: Option<Duration>,
     pub volume: f32,
     pub key_shift_semitones: i8,
+    pub saving_take_key: bool,
     pub lyrics: Option<Arc<LyricsTimeline>>,
     pub error: Option<String>,
     pub document_revision: Option<ProjectRevision>,
@@ -123,6 +125,7 @@ impl Default for PlaybackSnapshot {
             duration: None,
             volume: 1.0,
             key_shift_semitones: 0,
+            saving_take_key: false,
             lyrics: None,
             error: None,
             document_revision: None,
@@ -218,6 +221,7 @@ pub struct PlaybackEngine<B> {
     pub(crate) backend: B,
     pub(crate) project: Option<LoadedProject>,
     pub(crate) snapshot: PlaybackSnapshot,
+    pub(crate) pending_shift: Option<crate::take_pitch::PendingShift>,
 }
 
 impl<B: PlaybackBackend> PlaybackEngine<B> {
@@ -227,6 +231,7 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
             backend,
             project: None,
             snapshot: PlaybackSnapshot::default(),
+            pending_shift: None,
         }
     }
 }
@@ -248,7 +253,12 @@ fn run_worker(backend: impl PlaybackBackend, receiver: &Receiver<Envelope>) {
                 publish_snapshot(&mut subscribers, &snapshot);
             }
             Ok(Envelope::Subscribe(subscriber)) => subscribers.push(subscriber),
-            Ok(Envelope::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Envelope::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                if let Err(error) = state.save_take_shift(true) {
+                    eprintln!("k3: cannot save take key: {error}");
+                }
+                break;
+            }
             Err(RecvTimeoutError::Timeout) if state.snapshot.project_id.is_some() => {
                 let snapshot = state.execute(PlaybackCommand::Refresh);
                 publish_snapshot(&mut subscribers, &snapshot);
@@ -287,6 +297,20 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
     }
 
     fn apply_command(&mut self, command: PlaybackCommand) -> Result<(), PlaybackFailure> {
+        if self.pending_shift.is_some() {
+            let flush = matches!(
+                command,
+                PlaybackCommand::Load(_)
+                    | PlaybackCommand::LoadTake(_)
+                    | PlaybackCommand::LoadTakeAt { .. }
+                    | PlaybackCommand::Unload
+                    | PlaybackCommand::SwitchTrack(_)
+            );
+            if flush || matches!(command, PlaybackCommand::Refresh) {
+                self.save_take_shift(flush)
+                    .map_err(PlaybackFailure::Project)?;
+            }
+        }
         match command {
             PlaybackCommand::Load(project) => self.load(project, false, Duration::ZERO, None),
             PlaybackCommand::LoadTake(project) => {
@@ -335,6 +359,17 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
                 self.audio(AudioCommand::SetVolume(volume.clamp(0.0, 1.0)))
             }
             PlaybackCommand::SetKeyShift(semitones) => self.apply_key_shift(semitones, true),
+            PlaybackCommand::AdjustKeyShift(delta) => {
+                let current = self.snapshot.key_shift_semitones;
+                let target = current
+                    .saturating_add(delta)
+                    .clamp(*KEY_SHIFT_RANGE.start(), *KEY_SHIFT_RANGE.end());
+                if target == current {
+                    Ok(())
+                } else {
+                    self.apply_key_shift(target, true)
+                }
+            }
             PlaybackCommand::Refresh => self.refresh(),
             PlaybackCommand::Retry => self.retry(),
         }
@@ -378,6 +413,9 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
             .or_else(|| self.project.as_ref().and_then(LoadedProject::default_track))
             .ok_or(PlaybackFailure::NoPlayableTrack)?;
         self.snapshot.track = Some(track);
+        if track == TrackKind::Take {
+            self.snapshot.key_shift_semitones = self.saved_take_shift();
+        }
         self.load_track(track, position, should_play)
     }
 
@@ -386,6 +424,14 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
         let position = self.snapshot.position;
         self.load_track(kind, position, should_play)?;
         self.snapshot.track = Some(kind);
+        self.snapshot.key_shift_semitones = if kind == TrackKind::Take {
+            self.saved_take_shift()
+        } else {
+            self.project
+                .as_ref()
+                .ok_or(PlaybackFailure::NoProject)?
+                .key_shift_semitones
+        };
         Ok(())
     }
 
@@ -400,6 +446,14 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
         let Some(track) = self.snapshot.track else {
             return Err(PlaybackFailure::NoProject);
         };
+        if track == TrackKind::Take {
+            if semitones == self.snapshot.key_shift_semitones {
+                return Ok(());
+            }
+            return self
+                .preview_take_shift(semitones)
+                .map_err(PlaybackFailure::Project);
+        }
         let persisted = if persist {
             let project = self.project.as_ref().ok_or(PlaybackFailure::NoProject)?;
             Some(
@@ -455,9 +509,16 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
             position,
             should_play,
             key_shift_semitones: if kind == TrackKind::Take {
-                0
+                if self.snapshot.track == Some(TrackKind::Take) {
+                    self.snapshot.key_shift_semitones - self.saved_take_shift()
+                } else {
+                    0
+                }
             } else {
-                self.snapshot.key_shift_semitones
+                self.project
+                    .as_ref()
+                    .ok_or(PlaybackFailure::NoProject)?
+                    .key_shift_semitones
             },
         })
     }
@@ -488,7 +549,7 @@ impl<B: PlaybackBackend> PlaybackEngine<B> {
         }
     }
 
-    fn refresh(&mut self) -> Result<(), PlaybackFailure> {
+    pub(crate) fn refresh(&mut self) -> Result<(), PlaybackFailure> {
         let latched_error = self.snapshot.error.clone();
         self.audio(AudioCommand::Refresh)?;
         if let Some(error) = latched_error {

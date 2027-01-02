@@ -15,7 +15,10 @@ use k3_app::{
     PlaybackCommand, PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary,
     ProjectSummary,
 };
-use k3_core::{FileProjectRepository, Project, ProjectRepository, SeparationState, background};
+use k3_core::{
+    FileProjectRepository, Project, ProjectRepository, SeparationProfile, SeparationState,
+    background,
+};
 use lofty::file::AudioFile;
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, SharedString};
 use walkdir::WalkDir;
@@ -254,22 +257,26 @@ fn install_reseparation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
                 state.separation_completed = 0;
                 state.separation_errors.clear();
             }
-            state.queued_separations.push_back(super::QueuedSeparation {
-                source: row.path.clone(),
-                project: row.path,
-                project_id: Some(row.id),
-                profile_index: ui.get_separation_profile(),
-                quality_model_index: ui.get_quality_model_index(),
-                allow_replace: true,
-            });
+            state
+                .queued_separations
+                .push_back(super::QueuedSeparation::existing(
+                    row.path,
+                    row.id,
+                    ui.get_separation_profile(),
+                    ui.get_quality_model_index(),
+                    false,
+                ));
+            if state.save_queue().is_err() {
+                state.queued_separations.pop_back();
+                return Err("Cannot save the separation queue");
+            }
             Ok(())
         });
         if let Err(error) = result {
             show_error(&ui, error);
             return;
         }
-        ui.set_separation_panel_open(true);
-        super::start_next_queued_separation(&ui, &data);
+        super::start_submitted_separations(&ui, &data, false);
     });
 }
 
@@ -384,6 +391,12 @@ fn finish_delete(
             // An earlier scan must not put the trashed directory back in the list.
             state.scan_generation = state.scan_generation.wrapping_add(1);
             state.projects.retain(|project| project.path != row.path);
+            let removed_effect = state
+                .settings
+                .recording
+                .first_take_effects
+                .remove(&row.id)
+                .is_some();
             if unloaded.is_some() {
                 state.selected_id = None;
                 state.selected_document_revision = None;
@@ -391,9 +404,9 @@ fn finish_delete(
                 state.takes.clear();
                 invalidate_lyrics_context(&mut state);
                 state.settings.last_project_id = None;
-                if state.settings_writable {
-                    writer.persist(state.settings.clone());
-                }
+            }
+            if state.settings_writable && (unloaded.is_some() || removed_effect) {
+                writer.persist(state.settings.clone());
             }
         }
     }
@@ -416,6 +429,7 @@ fn finish_delete(
         ui.set_current_project_id(SharedString::default());
         ui.set_take_options(slint::ModelRc::default());
         ui.set_selected_take_index(0);
+        ui.set_effect_index(0);
         ui.set_take_effect_message(SharedString::default());
         ui.set_recording_message(SharedString::default());
         ui.set_project_changed(false);
@@ -447,11 +461,7 @@ fn details(row: &ProjectSummary) -> Result<ProjectDetails, String> {
             let seconds = audio.properties().duration().as_secs();
             format!("{}:{:02}", seconds / 60, seconds % 60)
         });
-    let model = match project.separation() {
-        SeparationState::Ready(manifest) => manifest.provenance.checkpoint_id.as_str(),
-        _ => "",
-    };
-    Ok(ProjectDetails {
+    let mut details = ProjectDetails {
         source: project.source().as_str().into(),
         duration: duration.unwrap_or_default().into(),
         created: timestamp(row.created_at),
@@ -462,9 +472,52 @@ fn details(row: &ProjectSummary) -> Result<ProjectDetails, String> {
             .lyrics()
             .map_or("", k3_core::ProjectPath::as_str)
             .into(),
-        model: model.into(),
         size: folder_size(project.root()).unwrap_or_default().into(),
-    })
+        ..ProjectDetails::default()
+    };
+    if let SeparationState::Ready(manifest) = project.separation() {
+        details.model = manifest.provenance.checkpoint_id.as_str().into();
+        details.profile = match manifest.provenance.profile {
+            SeparationProfile::Fast => "Fast",
+            SeparationProfile::Balanced => "Balanced",
+            SeparationProfile::Quality => "Quality",
+            SeparationProfile::Compatible => "Compatible",
+        }
+        .into();
+        if let Some(model) = &manifest.provenance.backing_vocals_model {
+            details.backing_model = model.checkpoint_id.as_str().into();
+        }
+        if let Some(config) = manifest.config.as_deref() {
+            details.device = config.device.as_str().into();
+            details.backend = config
+                .backend
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_uppercase()
+                .into();
+            details.autocast = config.autocast;
+            details.segments = segment_sizes(config).into();
+        }
+    }
+    Ok(details)
+}
+
+fn segment_sizes(config: &k3_core::SeparationSettings) -> String {
+    let primary = config
+        .runtime_options
+        .get("segment_size")
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| config.requested_segment_size.map(u64::from));
+    let backing = config
+        .backing_vocals_runtime_options
+        .get("segment_size")
+        .and_then(serde_json::Value::as_u64);
+    match (primary, backing) {
+        (Some(first), Some(second)) => format!("{first} / {second}"),
+        (Some(size), None) => size.to_string(),
+        (None, Some(size)) => format!("— / {size}"),
+        (None, None) => String::new(),
+    }
 }
 
 fn folder_size(path: &Path) -> Option<String> {

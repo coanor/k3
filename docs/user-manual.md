@@ -90,6 +90,11 @@ from the K3 directory. This setting lasts for one launch.
 
 ### Upgrade an existing installation
 
+In an online installation with GUI upgrades, open **About** and choose **Prepare upgrade**.
+K3 checks the latest stable release and tells you whether it can keep the installed
+runtime and models. Finish active tasks and close other K3 sessions, then choose
+**Upgrade and restart**. Cancel to discard the prepared update.
+
 Close K3, then paste one command to upgrade an **online installation** to the latest
 stable release, including older versions such as v0.1.1 that have no `update` script.
 
@@ -140,6 +145,10 @@ Under **Appearance**, choose **Follow system**
 (the default), **Always dark** or **Always light**. The theme changes immediately.
 K3 saves your settings automatically and reopens your last project paused at startup.
 
+In **Projects**, an amber crossed-out split arrow marks a song that still needs
+separation. A green microphone means the song has saved takes. Hover over the
+microphone to see how many. A separated song without takes shows just its title.
+
 Choose **Name**, **Recorded**, or **Created** next to **Projects**. Click the
 arrow beside the menu to switch between ascending (∧) and descending (∨).
 For dates, ascending shows the oldest first. K3 remembers the order and applies
@@ -175,6 +184,16 @@ moves the entire project folder, including all recordings and any other files
 inside it. Files outside that folder stay in place. If your system cannot trash
 the folder, K3 reports the error and leaves it in place.
 
+To compare separation settings, open **Project details** for each song. It shows
+the profile, primary and backing vocal models, device selection, reported backend,
+segment sizes (primary / backing vocals) and autocast setting. A dash means the
+setting was unavailable. Older projects keep the information they already have.
+
+K3 stores these settings in `project.json` under `separation.details.config` alongside
+the model IDs, hashes and profile in `separation.details.provenance`. A successful
+replacement updates the settings with the stems. A failed replacement keeps both.
+The project stores the current result only.
+
 ## 3. Add a song
 
 1. Click **Separate song**, then **Choose files**. Select one or more audio files.
@@ -184,9 +203,22 @@ the folder, K3 reports the error and leaves it in place.
 
 Select **Auto (GPU preferred)**, **CPU only**, or **GPU only** in the separation page or Settings. CPU disables GPU inference. GPU reports an error when no compatible accelerator is available; Auto can fall back to CPU. The choice is saved and applies to new jobs.
 
-You can add more songs while K3 works. The progress card shows the current song and queue;
-its percentage is for the current processing stage. Press **Esc** to return to playback:
-preparation continues in the background. Click the progress card to reopen it.
+After you queue songs, K3 returns to the lyrics and continues preparing them in the
+background. If some files were skipped, the panel stays open so you can review the
+message. Press **Esc** to return to the lyrics. Click the progress card to reopen
+the panel and add more songs. The card shows the current song, the queue and the
+percentage completed for the current stage.
+
+Use **Pause** and **Resume** on either progress card to continue from the same point.
+Pausing keeps the model in memory and holds the queue. On Windows, the worker pauses
+at its next progress update. **Stop** ends the current song and starts the next queued
+song. Closing K3 stops the worker and saves the separation queue. When you reopen
+the library, K3 restarts the interrupted job first, then processes the remaining songs in order.
+
+To retry after using **Stop** or after a failure, right-click the project and choose **Separate
+again…**. For two-pass separation, K3 saves the completed first pass under `stems`.
+If the source, model, device and settings still match, K3 can skip straight to backing
+vocals. An interrupted pass starts over. K3 removes the temporary tracks on success.
 
 You can play or record another project during preparation. A project whose stems are being
 replaced is temporarily unavailable. **Replace stems** or **Queue & replace** recreates tracks
@@ -211,6 +243,12 @@ Click Play and select a track:
 Use the progress bar to seek, the volume slider to adjust sound, and the key controls to
 raise or lower the song's pitch.
 
+Select **Take** to shift the recorded voice and backing together without changing playback
+speed. Use `,` to lower the key, `.` to raise it and `/` to return to the recorded pitch.
+Each take remembers its own shift from −12 to +6 semitones. You hear the change immediately.
+Wait for **Saving…** to disappear before sharing the updated mix. The original microphone
+recording stays intact. The other tracks share a separate rehearsal key.
+
 For synchronized lyrics, click **Find lyrics**, search by song title or artist, preview a
 result, then click **Use this version**. Search needs internet access. Existing lyrics stay
 unchanged until you save a result. You can cancel without replacing them.
@@ -221,10 +259,28 @@ A YRC line fills in as you sing, following the timing of
 each character or word. LRC keeps the whole line highlighted. Both formats keep
 the three-second countdown. Saving a YRC version keeps the original LRC file.
 
+**Reading · Auto** uses available timed readings from NetEase and local dictionaries.
+It hides Cantonese tone numbers and shows romaji when it detects Japanese kana.
+For songs written entirely in Chinese characters, you may need to choose a mode.
+
+| Cantonese mode | Reading for 如果 |
+| --- | --- |
+| **Cantonese · Jyutping** | jyu gwo |
+| **Jyutping with tones** | jyu⁴ gwo² |
+| **Easy Cantonese** | yv guo |
+
+**Easy Cantonese** uses familiar Pinyin spellings such as `v` for the vowel ü.
+It keeps Cantonese endings such as `-p`, `-t` and `-k`. **Japanese · Kana** shows
+hiragana. **Reading · Off** hides readings.
+
+K3 remembers the mode for each project and leaves the original lyrics intact.
+Readings work offline. They follow timed words or appear above the whole line
+when word timings are unavailable or do not match.
+
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
-2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
+2. Open a prepared song with a Backing track. The first recording defaults to **Clean**. If you pick a different **Effect**, K3 remembers it for that song.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
 5. Click **Stop**. K3 saves the recording automatically. The progress panel shows the current step, elapsed time, and the percentage of vocals mixed with the backing track.
@@ -312,8 +368,11 @@ For troubleshooting, launching K3 from a terminal with `K3_DIAGNOSE_BLEED=1` ena
 optional correlation report on standard error when a new recording is mixed. It does
 not change the saved timing.
 
-Change **Effect** to rebuild the selected recording's mix; the original microphone recording
-is preserved. Wait for processing to finish before switching takes or recording again.
+Each take keeps its own **Effect** in `project.json`. Switching songs or takes restores the
+selected recording's effect and reuses its mix. New recordings use the selected effect.
+Changing **Effect** manually rebuilds only the selected take and preserves the original
+microphone recording. The progress bar shows the vocal mix percentage, followed by finishing,
+compression when needed, saving and loading. K3 skips the progress window for a cached mix.
 
 ## 6. Share or delete a recording
 
@@ -330,15 +389,18 @@ K3, install into a new empty folder. If necessary, select your existing projects
 
 ## 7. Optional: songs from NetEase Cloud Music
 
-In **Separate song**, enable the experimental NetEase source. Use **QR login** with the
-NetEase phone app, or **Import Chrome login**. Search or open **Liked songs**, select songs,
+Sign in to `music.163.com` in Chrome. In K3, open **Separate song**, enable the experimental
+NetEase source and click **Import Chrome login**. Search or open **Liked songs**, select songs,
 then click **Queue selected songs**. Only download songs your account is allowed to access.
 
 Scroll over the song list to browse it, or use **Previous** and **Next** or the **Page Up** and **Page Down** keys. Songs stay selected as you browse.
 
-A yellow check means queued; green means the audio has downloaded. **DOWNLOADED** does not
-mean separation has finished. Prepared songs appear in the project list. You can continue
-adding songs while downloads and separation run. Log in again if the session expires.
+A yellow check means queued. A green check means the audio has downloaded. K3 creates
+a project immediately, so you can play the original while the song waits or runs its first
+separation. The project list shows the separation status. K3 saves separation jobs across
+restarts. Downloads that have yet to finish need to be selected again after a restart. You can continue
+adding songs while downloads and separation run. If the session expires, sign in again
+in Chrome and click **Import Chrome login** to resume queued downloads.
 This experimental source may stop working; local audio files remain an alternative.
 
 ## 8. If something goes wrong

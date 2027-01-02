@@ -55,8 +55,8 @@ use self::netease::{
 #[cfg(test)]
 use self::netease::{
     CatalogJob, CatalogResult, ChromeLoginJob, ManagedTask, NeteaseDownloadJob, NeteaseModal,
-    NeteaseView, netease_session_expired_hint, netease_sign_in_hint, netease_song_label,
-    poll_netease_catalog, poll_netease_chrome_login, poll_netease_download,
+    NeteaseView, netease_session_expired_hint, netease_song_label, poll_netease_catalog,
+    poll_netease_chrome_login, poll_netease_download,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,6 +481,17 @@ impl App {
             }
             self.effect_selecting = false;
         }
+        self.handle_transport_key(key)
+    }
+
+    fn handle_transport_key(&mut self, key: KeyCode) -> bool {
+        if matches!(
+            key,
+            KeyCode::Char('1'..='4' | 'a' | 'e' | 'l' | '[' | ']') | KeyCode::Delete
+        ) && !self.save_take_shift(true)
+        {
+            return false;
+        }
         match (self.session.state(), key) {
             (_, KeyCode::Char('m')) => self.toggle_monitoring(),
             (RecordingState::Idle, KeyCode::Char('a')) => self.arm(),
@@ -799,30 +810,25 @@ impl App {
         ));
     }
 
+    fn recording_effect(&self) -> VocalEffectPreset {
+        self.selected_take.map_or(self.default_effect, |index| {
+            self.session.project().takes()[index].effect_preset()
+        })
+    }
+
     fn play_selected_take(&mut self) {
         let Some(index) = self.selected_take else {
             self.recording_message = Some("Current project has no takes".into());
             return;
         };
         let take = &self.session.project().takes()[index];
-        let stale = take.mix_audio().is_none()
-            || take.latency_changed(self.session.project().latency_compensation_ms())
-            || take.rendered_key_semitones() != self.session.project().key_shift_semitones();
-        let path = if stale {
-            match self.rerender_take(index, take.effect_preset()) {
-                Ok(path) => path,
-                Err(error) => {
-                    self.recording_message = Some(format!("Failed to rebuild take mix: {error}"));
-                    return;
-                }
-            }
-        } else {
-            self.session
-                .project()
-                .root()
-                .join(Path::new(take.mix_audio().expect("checked above").as_str()))
-        };
-        let result = self.playback.play_take(&path);
+        let id = take.id().to_owned();
+        let preset = take.effect_preset();
+        if let Err(error) = k3_app::ensure_take_render(self.session.project_mut(), &id, preset) {
+            self.recording_message = Some(format!("Failed to rebuild take mix: {error}"));
+            return;
+        }
+        let result = self.playback.play_take(self.session.project(), &id);
         self.recording_message = result.err().map_or_else(
             || Some("playing selected take mix".into()),
             |error| Some(error.to_string()),
@@ -894,8 +900,12 @@ impl App {
             return;
         };
         match self.rerender_take(index, preset) {
-            Ok(path) => {
-                let playback_warning = self.playback.play_take(&path).err();
+            Ok(()) => {
+                let project = self.session.project();
+                let playback_warning = self
+                    .playback
+                    .play_take(project, project.takes()[index].id())
+                    .err();
                 self.recording_message = Some(playback_warning.map_or_else(
                     || format!("take effect: {} · mix rebuilt and playing", preset.label()),
                     |error| format!("take effect: {} · playback error: {error}", preset.label()),
@@ -909,18 +919,18 @@ impl App {
         &mut self,
         index: usize,
         preset: VocalEffectPreset,
-    ) -> Result<PathBuf, Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error>> {
         let take_id = self.session.project().takes()[index].id().to_owned();
         let rendered = render_and_save_take(self.session.project_mut(), &take_id, preset)?;
         self.project_dirty = false;
         if let Some(warning) = rendered.cleanup_warning {
             eprintln!("k3: warning: {warning}");
         }
-        Ok(rendered.path)
+        Ok(())
     }
 
     fn adjust_key(&mut self, delta: i8) {
-        let current = self.session.project().key_shift_semitones();
+        let current = self.playback.snapshot().key_shift_semitones;
         self.set_key((current + delta).clamp(*KEY_SHIFT_RANGE.start(), *KEY_SHIFT_RANGE.end()));
     }
 
@@ -929,8 +939,15 @@ impl App {
     }
 
     fn set_key(&mut self, semitones: i8) {
-        if semitones == self.session.project().key_shift_semitones() {
+        if semitones == self.playback.snapshot().key_shift_semitones {
             self.recording_message = Some(format!("Key {}", format_key(semitones)));
+            return;
+        }
+        if self.playback.selected_track() == SessionTrackKind::Take {
+            self.recording_message = Some(match self.playback.set_key_shift(semitones) {
+                Ok(()) => format!("Take key {} · saving mix...", format_key(semitones)),
+                Err(error) => format!("Cannot change take key: {error}"),
+            });
             return;
         }
         if let Err(error) = self.session.set_key_shift_semitones(semitones) {
@@ -941,12 +958,7 @@ impl App {
         let playback_warning = self.playback.set_key_shift(semitones).err();
         let _ = self.save_project();
         self.recording_message = Some(playback_warning.map_or_else(
-            || {
-                format!(
-                    "Key {} · saved; old take will rebuild before playback",
-                    format_key(semitones)
-                )
-            },
+            || format!("Key {} · saved", format_key(semitones)),
             |error| format!("Key {} · playback error: {error}", format_key(semitones)),
         ));
     }
@@ -1054,7 +1066,7 @@ impl App {
             self.session.project(),
             &summary,
             self.lyrics.as_ref(),
-            self.default_effect,
+            self.recording_effect(),
             100,
         ) {
             Ok(result) => result,
@@ -1107,7 +1119,34 @@ impl App {
         true
     }
 
+    fn save_take_shift(&mut self, wait: bool) -> bool {
+        if !self.playback.saving_take_key() {
+            return true;
+        }
+        match self.playback.save_take_shift(wait) {
+            Ok(project) => {
+                if let Some(project) = project {
+                    *self.session.project_mut() = project;
+                }
+                if !self.playback.saving_take_key() {
+                    self.recording_message = Some(format!(
+                        "Take key {} · saved",
+                        format_key(self.playback.snapshot().key_shift_semitones)
+                    ));
+                }
+                true
+            }
+            Err(error) => {
+                self.recording_message = Some(format!("Cannot save take key: {error}"));
+                false
+            }
+        }
+    }
+
     fn save_project(&mut self) -> bool {
+        if !self.save_take_shift(true) {
+            return false;
+        }
         if !self.project_dirty {
             return true;
         }
@@ -1145,6 +1184,7 @@ pub fn open(
     loop {
         poll_release_check(&updates, &mut update_notice);
         app.poll_lyrics_search();
+        app.save_take_shift(false);
         app.playback.refresh_stream_error();
         guard
             .terminal
@@ -1171,6 +1211,7 @@ pub fn open_library(config: LibraryConfig) -> Result<(), Box<dyn Error>> {
         poll_release_check(&updates, &mut update_notice);
         if let Some(app) = &mut current {
             app.poll_lyrics_search();
+            app.save_take_shift(false);
             app.playback.refresh_stream_error();
         }
         poll_netease(&mut library)?;
@@ -1589,13 +1630,7 @@ fn draw_project(
     let track = playback
         .track
         .map_or("unavailable", SessionTrackKind::label);
-    let current_effect = if app.session.state() == RecordingState::Idle {
-        app.selected_take.map_or(app.default_effect, |index| {
-            project.takes()[index].effect_preset()
-        })
-    } else {
-        app.default_effect
-    };
+    let current_effect = app.recording_effect();
     let take_status = app.selected_take.map_or_else(
         || "selected take: none".to_owned(),
         |index| format!("selected take: {}/{}", index + 1, project.takes().len()),
@@ -1610,7 +1645,7 @@ fn draw_project(
             format_duration(position),
             duration.map_or_else(|| "--:--".into(), format_duration),
             volume * 100.0,
-            format_key(project.key_shift_semitones()),
+            format_key(playback.key_shift_semitones),
         )
     };
     let header = Paragraph::new(vec![
@@ -2472,9 +2507,9 @@ mod tests {
         effect_preset_for_key, fit_single_line_middle, fit_source_name, format_duration,
         handle_library_key, handle_library_source_key, handle_netease_modal_key,
         handle_netease_source_key, load_lyrics, lyric_countdown, lyric_seek_target, lyric_window,
-        mode_allows_footer_action, netease_sign_in_hint, netease_song_label,
-        playback_command_for_key, poll_import_job, poll_netease_catalog, poll_netease_chrome_login,
-        poll_netease_download, recording_track_for_key, should_handle_key,
+        mode_allows_footer_action, netease_song_label, playback_command_for_key, poll_import_job,
+        poll_netease_catalog, poll_netease_chrome_login, poll_netease_download,
+        recording_track_for_key, should_handle_key,
     };
     use crate::netease::{NeteaseError, NeteaseSession, Quality, RiskStore, SessionStore, Song};
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
@@ -2663,14 +2698,6 @@ mod tests {
         assert_eq!(fit_single_line_middle("abcdef".into(), 5), "a...f");
         assert_eq!(fit_single_line_middle("ｶﾞ".into(), 1), ".");
         assert_eq!(fit_single_line_middle("👨‍👩‍👧‍👦abcde".into(), 6), "👨‍👩‍👧‍👦...e");
-    }
-
-    #[test]
-    fn netease_sign_in_hint_prefers_chrome_and_keeps_qr_as_a_fallback() {
-        assert_eq!(
-            netease_sign_in_hint(),
-            "Press c to import Chrome login · i for QR"
-        );
     }
 
     #[test]
@@ -3225,12 +3252,12 @@ mod tests {
         assert_eq!(panel.download_queue.len(), 1);
         assert_eq!(
             super::netease_session_expired_hint(),
-            "NetEase session expired · press c to import Chrome login · i for QR"
+            "NetEase session expired · press c to import Chrome login"
         );
     }
 
     #[test]
-    fn expired_catalog_job_does_not_open_qr_or_exit_the_tui() {
+    fn expired_catalog_job_prompts_for_chrome_login_without_exiting_the_tui() {
         let sandbox = tempfile::tempdir().unwrap();
         let music = sandbox.path().join("music");
         let projects = sandbox.path().join("projects");
@@ -3267,7 +3294,7 @@ mod tests {
         assert!(library.netease.as_ref().unwrap().modal.is_none());
         assert_eq!(
             library.netease_message.as_deref(),
-            Some("NetEase session expired · press c to import Chrome login · i for QR")
+            Some("NetEase session expired · press c to import Chrome login")
         );
     }
 
@@ -3321,7 +3348,7 @@ mod tests {
         assert_eq!(panel.download_queue.front(), Some(&pending));
         assert_eq!(
             library.netease_message.as_deref(),
-            Some("NetEase session expired · press c to import Chrome login · i for QR")
+            Some("NetEase session expired · press c to import Chrome login")
         );
     }
 

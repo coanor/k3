@@ -175,7 +175,9 @@ The new release must include maintenance support. The installer verifies the old
 
 ### New-version detection
 
-GUI and TUI start a background check of the latest stable GitHub release. GUI shows an indicator on About when a newer version is available; About displays the installed version, offers **Check for updates** and opens the release page. TUI shows the result above its normal panels. GUI messages support English, Simplified Chinese and Traditional Chinese. TUI and installer messages are English.
+GUI and TUI check for the latest stable GitHub release in the background. About shows the installed version, **Check for updates** and a link to the release page. TUI shows the result above its normal panels.
+
+On Linux and Windows online GUI installs, **Prepare upgrade** checks the selected release against the installed runtime. Matching runtime and maintenance inputs and verified model and FFmpeg files allow K3 to download just the native programs and their checksums. **Upgrade and restart** closes K3 and applies the staged programs and manifests under the installation lock. The existing runtime, models, manuals and maintenance files stay in place. Missing compatibility metadata or different runtime inputs require the full update described above. Use the full update scripts after changing GPUs.
 
 Checks compare numeric major/minor/patch versions, ignore draft/prerelease metadata, and have a bounded network timeout. An API failure falls back to the public latest-release redirect. Offline operation or failures of both routes produce a status message without blocking playback, recording or separation. The check does not install anything. System packages update through their normal package manager/installer. `K3_RELEASE_REPO=owner/repo` overrides the repository used for checks; private repositories without public release metadata may not be detectable.
 

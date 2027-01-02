@@ -3613,7 +3613,6 @@ dependencies = [
  "k3-core",
  "lofty",
  "num-bigint",
- "qrcode",
  "rand 0.8.8",
  "ratatui",
  "rodio",
@@ -3681,14 +3680,15 @@ dependencies = [
  "chrono",
  "directories",
  "embed-resource",
+ "flate2",
  "fontique",
  "k3",
  "k3-app",
  "k3-core",
  "lofty",
  "open",
- "qrcode",
  "rfd",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "slint",
@@ -3698,6 +3698,8 @@ dependencies = [
  "trash",
  "uuid",
  "walkdir",
+ "wana_kana",
+ "win32job",
 ]
 
 [[package]]
@@ -5524,12 +5526,6 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
-
-[[package]]
-name = "qrcode"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"
@@ -7846,6 +7842,16 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wana_kana"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "665e3efdfda4b46b7901023b2f2c4b778792822db5083221698e0678a2d6531b"
+dependencies = [
+ "fnv",
+ "lazy_static",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ use directories::{ProjectDirs, UserDirs};
 use k3_core::VocalEffectPreset;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use uuid::Uuid;
 
 use crate::ui_text;
 
@@ -314,8 +315,9 @@ impl GuiLanguage {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordingSettings {
-    #[serde(default)]
-    pub default_effect: VocalEffectPreset,
+    /// Before the first take, keep the user's choice local to the project.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub first_take_effects: std::collections::BTreeMap<Uuid, VocalEffectPreset>,
     #[serde(default)]
     pub format: k3_app::RecordingFormat,
     #[serde(default = "default_monitoring")]
@@ -331,7 +333,7 @@ pub struct RecordingSettings {
 impl Default for RecordingSettings {
     fn default() -> Self {
         Self {
-            default_effect: VocalEffectPreset::default(),
+            first_take_effects: std::collections::BTreeMap::new(),
             format: k3_app::RecordingFormat::default(),
             monitoring: default_monitoring(),
             pipewire_stable: false,

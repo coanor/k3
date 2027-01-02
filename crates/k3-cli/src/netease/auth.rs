@@ -141,60 +141,6 @@ fn platform_config_dir() -> Result<PathBuf, NeteaseError> {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LoginTicket {
-    pub(super) key: String,
-    qr_url: String,
-}
-
-impl LoginTicket {
-    pub(super) fn new(key: impl Into<String>, qr_url: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            qr_url: qr_url.into(),
-        }
-    }
-
-    pub fn qr_url(&self) -> &str {
-        &self.qr_url
-    }
-
-    pub fn qr_lines(&self) -> Result<Vec<String>, NeteaseError> {
-        use qrcode::render::unicode;
-
-        let code = qrcode::QrCode::new(self.qr_url.as_bytes())
-            .map_err(|error| NeteaseError::Protocol(format!("cannot render QR code: {error}")))?;
-        Ok(code
-            .render::<unicode::Dense1x2>()
-            .quiet_zone(true)
-            .build()
-            .lines()
-            .map(str::to_owned)
-            .collect())
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AuthorizedLogin {
-    pub(super) cookie: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum LoginPoll {
-    WaitingScan,
-    WaitingConfirmation,
-    Expired,
-    Authorized(AuthorizedLogin),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LoginStatus {
-    WaitingScan,
-    WaitingConfirmation,
-    Expired,
-    LoggedIn,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountProfile {
     pub(super) user_id: u64,
     pub(super) nickname: String,

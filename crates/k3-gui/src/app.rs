@@ -14,7 +14,10 @@ use std::{
 use crate::{
     i18n,
     logging::DiagnosticLog,
-    separation::{self, Profile, SeparationRequest},
+    separation::{
+        self, Profile, SeparationRequest,
+        queue::{QueueStore, QueuedSeparation},
+    },
     settings::{
         GuiLanguage, GuiQualityModel, GuiSeparationDevice, GuiSeparationProfile, GuiSettings,
         GuiTheme, SettingsWriter, SettingsWriterHandle, default_projects_root,
@@ -25,8 +28,8 @@ use k3_app::{
     GuiRecordingController, LoadedProject, LyricsChoice, LyricsSearch, PlaybackCommand,
     PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary, ProjectOrder,
     ProjectRevision, ProjectSummary, RecordingFormat, RecordingSaveStage, RodioBackend, TrackKind,
-    default_project_lyrics_query, ensure_take_render, find_project_lyrics, lyric_countdown,
-    save_project_lyrics,
+    default_project_lyrics_query, ensure_take_render_with_progress, find_project_lyrics,
+    lyric_countdown, save_project_lyrics,
 };
 use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -35,6 +38,7 @@ use uuid::Uuid;
 
 mod netease_gui;
 mod project_actions;
+mod readings;
 mod updates_gui;
 
 slint::include_modules!();
@@ -50,6 +54,7 @@ struct AppData {
     selected_take_id: Option<String>,
     take_operation_running: bool,
     presented_project_generation: u64,
+    presented_lyrics: Option<Arc<k3_core::LyricsTimeline>>,
     discard_snapshots_through_generation: Option<u64>,
     scan_generation: u64,
     open_generation: u64,
@@ -57,7 +62,11 @@ struct AppData {
     lyrics_context: Option<LyricsContext>,
     lyrics_choices: Vec<LyricsChoice>,
     separation_running: bool,
-    active_separation_project: Option<PathBuf>,
+    separation_task: Option<separation::Task>,
+    active_separation: Option<QueuedSeparation>,
+    queue_store: Option<QueueStore>,
+    importing: Arc<Mutex<()>>,
+    failed_separations: HashSet<PathBuf>,
     reopen_after_separation: Option<Uuid>,
     selected_separation_sources: Vec<SelectedSeparation>,
     queued_separations: VecDeque<QueuedSeparation>,
@@ -66,12 +75,80 @@ struct AppData {
 }
 
 impl AppData {
+    fn take_selection(&self, project_id: Uuid) -> (i32, VocalEffectPreset) {
+        if let Some(id) = &self.selected_take_id
+            && let Some((index, take)) = self
+                .takes
+                .iter()
+                .enumerate()
+                .find(|(_, take)| take.id == *id)
+        {
+            return (i32::try_from(index).unwrap_or(i32::MAX), take.effect);
+        }
+        (
+            0,
+            self.settings
+                .recording
+                .first_take_effects
+                .get(&project_id)
+                .copied()
+                .unwrap_or_default(),
+        )
+    }
+
     fn project_is_separating(&self, id: Uuid) -> bool {
-        self.active_separation_project.as_ref().is_some_and(|path| {
+        self.active_separation.as_ref().is_some_and(|job| {
             self.projects
                 .iter()
-                .any(|project| project.id == id && project.path == *path)
+                .any(|project| project.id == id && project.path == job.project)
         })
+    }
+
+    fn selection_changed(&self, projects: &[ProjectSummary]) -> bool {
+        self.selected_id.as_ref().is_some_and(|id| {
+            projects
+                .iter()
+                .find(|project| project.id == *id)
+                .is_none_or(|project| project.document_revision != self.selected_document_revision)
+        })
+    }
+
+    fn restore_queue(&mut self, root: &Path) {
+        let Some(store) = &mut self.queue_store else {
+            return;
+        };
+        for job in store.restore(root) {
+            if !self.pending(&job.project) {
+                self.queued_separations.push_back(job);
+            }
+        }
+        if let Err(error) = self.save_queue() {
+            self.separation_errors.push(error);
+        }
+    }
+
+    fn pending(&self, path: &Path) -> bool {
+        self.active_separation
+            .iter()
+            .chain(&self.queued_separations)
+            .any(|job| job.project == path)
+    }
+
+    fn save_queue(&self) -> Result<(), String> {
+        if let Some(store) = &self.queue_store {
+            store
+                .save(
+                    self.active_separation.as_ref().filter(|_| {
+                        !self
+                            .separation_task
+                            .as_ref()
+                            .is_some_and(separation::Task::stopping)
+                    }),
+                    &self.queued_separations,
+                )
+                .map_err(|e| format!("Cannot save the separation queue: {e}"))?;
+        }
+        Ok(())
     }
 
     fn project_is_open(&self, path: &Path) -> bool {
@@ -90,15 +167,6 @@ impl AppData {
     }
 }
 
-struct QueuedSeparation {
-    project_id: Option<Uuid>,
-    source: PathBuf,
-    project: PathBuf,
-    profile_index: i32,
-    quality_model_index: i32,
-    allow_replace: bool,
-}
-
 struct SelectedSeparation {
     source: PathBuf,
     project: PathBuf,
@@ -108,6 +176,7 @@ struct SelectedSeparation {
 #[derive(Clone)]
 struct TakeChoice {
     id: String,
+    effect: VocalEffectPreset,
 }
 
 struct PendingTakeDeletion {
@@ -185,6 +254,21 @@ fn load_settings() -> (GuiSettings, bool) {
     }
 }
 
+fn open_queue_store(ui: &K3Window) -> Option<QueueStore> {
+    GuiSettings::path()
+        .ok()
+        .and_then(|path| match QueueStore::open(&path) {
+            Ok(store) => Some(store),
+            Err(error) => {
+                ui.set_separation_message(
+                    format!("Cannot open the separation queue: {error}").into(),
+                );
+                ui.set_separation_state(SeparationState::Error);
+                None
+            }
+        })
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let (settings, settings_writable) = load_settings();
     let startup = match &settings.projects_root {
@@ -197,6 +281,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let initial_volume = settings.volume;
     let ui = create_window()?;
     configure_window(&ui, &settings)?;
+    let queue_store = open_queue_store(&ui);
 
     let data = Arc::new(Mutex::new(AppData {
         settings,
@@ -209,6 +294,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         selected_take_id: None,
         take_operation_running: false,
         presented_project_generation: 0,
+        presented_lyrics: None,
         discard_snapshots_through_generation: None,
         scan_generation: 0,
         open_generation: 0,
@@ -216,7 +302,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         lyrics_context: None,
         lyrics_choices: Vec::new(),
         separation_running: false,
-        active_separation_project: None,
+        separation_task: None,
+        active_separation: None,
+        queue_store,
+        importing: Arc::default(),
+        failed_separations: HashSet::new(),
         reopen_after_separation: None,
         selected_separation_sources: Vec::new(),
         queued_separations: VecDeque::new(),
@@ -255,8 +345,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let ui_result = ui.run();
-    ui.invoke_cancel_calibration();
     netease_cancelled.store(true, Ordering::Release);
+    shutdown_separation(&data);
+    ui.invoke_cancel_calibration();
     let recording_result = finish_recording_on_close(&ui, &recording);
     if let Err(error) = &recording_result
         && let Ok(log) = DiagnosticLog::initialize()
@@ -265,6 +356,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     pump_running.store(false, Ordering::Release);
     let _ = snapshot_listener.join();
+    // Flush the final key edit even if a detached UI task still owns the service.
+    let unloaded = playback.execute(PlaybackCommand::Unload);
     let physical = ui.window().size();
     let logical = physical.to_logical(ui.window().scale_factor());
     if let Ok(mut data) = data.lock() {
@@ -277,7 +370,24 @@ fn run() -> Result<(), Box<dyn Error>> {
     settings_writer.finish();
     ui_result?;
     recording_result?;
+    if let Some(error) = unloaded?.error {
+        return Err(error.into());
+    }
     Ok(())
+}
+
+fn shutdown_separation(data: &Mutex<AppData>) {
+    // Let a local import finish copying and saving its job without waiting on the network.
+    let importing = Arc::clone(&data.lock().unwrap().importing);
+    drop(importing.lock());
+    let task = data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .separation_task
+        .take();
+    if let Some(task) = task {
+        task.shutdown();
+    }
 }
 
 fn finish_recording_on_close(
@@ -329,7 +439,6 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
         logical_dimension(settings.window.height),
     ));
     ui.set_volume(settings.volume);
-    ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
     let format = RECORDING_FORMATS
         .iter()
@@ -564,7 +673,7 @@ fn install_callbacks(
 
 // Reflow only the active line on a resize. Measured advances come from the
 // same Slint font as the two layers of each word.
-fn wrap_words(words: &ModelRc<TimedWord>, available: f32) -> ModelRc<ModelRc<TimedWord>> {
+fn wrap_words(words: &ModelRc<WordGroup>, available: f32) -> ModelRc<ModelRc<WordGroup>> {
     use slint::Model;
     let mut rows = Vec::new();
     let mut row = Vec::new();
@@ -589,6 +698,7 @@ fn install_lyrics_callbacks(
     recording: &Arc<Mutex<GuiRecordingController>>,
 ) {
     ui.on_wrap_words(|words, available| wrap_words(&words, available));
+    readings::install(ui, data);
     install_begin_lyrics_callback(ui, data, recording);
     install_close_lyrics_callback(ui, data);
     install_search_lyrics_callback(ui, data, recording);
@@ -907,6 +1017,29 @@ fn install_separation_callbacks(
     install_choose_separation_source(ui, data);
     install_queue_selected_sources(ui, data);
     install_start_separation(ui, data, playback, settings_writer);
+    let state = Arc::clone(data);
+    ui.on_pause_separation(move |pause| {
+        if let Ok(state) = state.lock()
+            && let Some(task) = &state.separation_task
+        {
+            task.send(if pause {
+                separation::Control::Pause
+            } else {
+                separation::Control::Resume
+            });
+        }
+    });
+    let state = Arc::clone(data);
+    ui.on_stop_separation(move || {
+        if let Ok(mut state) = state.lock()
+            && let Some(task) = &mut state.separation_task
+        {
+            task.stop();
+            if let Err(error) = state.save_queue() {
+                eprintln!("{error}");
+            }
+        }
+    });
 }
 
 fn select_separation_sources(
@@ -1047,25 +1180,40 @@ fn install_queue_selected_sources(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
                 ));
                 continue;
             }
-            if state.active_separation_project.as_ref() == Some(&project)
-                || state
-                    .queued_separations
-                    .iter()
-                    .any(|job| job.project == project)
-            {
+            if state.pending(&project) {
                 skipped.push(format!("{name}: already queued or separating"));
                 continue;
             }
             let quality_model_index = state.settings.separation_quality_model.index();
-            state.queued_separations.push_back(QueuedSeparation {
-                project_id: None,
-                source: selected.source,
-                project,
-                profile_index,
-                quality_model_index,
-                allow_replace: selected.allow_replace,
-            });
+            let job = if exists {
+                let Ok(target) = FileProjectRepository.open(&project) else {
+                    skipped.push(format!(
+                        "{name}: destination changed; select the file again"
+                    ));
+                    continue;
+                };
+                QueuedSeparation::existing(
+                    project,
+                    target.id(),
+                    profile_index,
+                    quality_model_index,
+                    false,
+                )
+            } else {
+                QueuedSeparation {
+                    project_id: None,
+                    source: selected.source,
+                    project,
+                    profile_index,
+                    quality_model_index,
+                    initial: true,
+                }
+            };
+            state.queued_separations.push_back(job);
             added += 1;
+        }
+        if let Err(error) = state.save_queue() {
+            skipped.push(error);
         }
         drop(state);
         ui.set_separation_source(SharedString::default());
@@ -1077,7 +1225,9 @@ fn install_queue_selected_sources(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
         } else {
             format!("{summary}\n{}", skipped.join("\n")).into()
         });
-        start_next_queued_separation(&ui, &data);
+        if added > 0 {
+            start_submitted_separations(&ui, &data, !skipped.is_empty());
+        }
     });
 }
 
@@ -1104,6 +1254,38 @@ fn separation_request(
             .flatten(),
         allow_replace,
     }
+}
+
+fn prepare_separation(
+    ui: &K3Window,
+    data: &Mutex<AppData>,
+    request: &SeparationRequest,
+) -> Result<(PathBuf, Option<Uuid>), String> {
+    let (project, exists) = request.destination()?;
+    let script = separation::bundled_script()?;
+    let mut state = data
+        .lock()
+        .map_err(|_| "Could not access the project library")?;
+    let job = state
+        .active_separation
+        .as_ref()
+        .ok_or("Could not access the separation queue")?;
+    if state.separation_running || !job.can_start(&request.projects_root) || job.project != project
+    {
+        return Err("The project has changed. Refresh the project list and try again.".into());
+    }
+    if state.take_operation_running && state.project_is_open(&project) {
+        return Err("Wait for take rendering to finish".into());
+    }
+    if ui.get_recording_state() != RecordingState::Idle && state.project_is_open(&project) {
+        return Err("Stop the recording before replacing this project's stems".into());
+    }
+    let reload_id = (exists && !job.initial)
+        .then(|| state.open_project_id(&project))
+        .flatten();
+    state.separation_running = true;
+    state.failed_separations.remove(&project);
+    Ok((script, reload_id))
 }
 
 fn install_start_separation(
@@ -1143,52 +1325,19 @@ fn install_start_separation(
             allow_replace,
             project_id,
         );
-        let (project, exists) = match request.destination() {
-            Ok(destination) => destination,
+        let (script, reload_id) = match prepare_separation(&ui, &data, &request) {
+            Ok(prepared) => prepared,
             Err(error) => {
                 ui.set_separation_state(SeparationState::Error);
                 ui.set_separation_message(error.into());
                 return;
             }
         };
-        let script = match separation::bundled_script() {
-            Ok(script) => script,
-            Err(error) => {
-                ui.set_separation_state(SeparationState::Error);
-                ui.set_separation_message(error.into());
-                return;
-            }
-        };
-        let Ok(mut state) = data.lock() else {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message("Could not access the project library".into());
-            return;
-        };
-        if state.separation_running {
-            return;
-        }
-        if state.take_operation_running && state.project_is_open(&project) {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message("Wait for take rendering to finish".into());
-            return;
-        }
-        if ui.get_recording_state() != RecordingState::Idle && state.project_is_open(&project) {
-            ui.set_separation_state(SeparationState::Error);
-            ui.set_separation_message(
-                "Stop the recording before replacing this project's stems".into(),
-            );
-            return;
-        }
-        let reload_id = exists.then(|| state.open_project_id(&project)).flatten();
-        state.separation_running = true;
-        state.active_separation_project = Some(project);
-        drop(state);
         if let Some(id) = reload_id
             && let Err(message) = unload_for_separation(&playback, &data, id)
         {
             if let Ok(mut state) = data.lock() {
                 state.separation_running = false;
-                state.active_separation_project = None;
             }
             ui.set_separation_state(SeparationState::Error);
             ui.set_separation_message(message.into());
@@ -1199,13 +1348,16 @@ fn install_start_separation(
         }
         show_separation_started(&ui, &request);
         publish_projects(&ui, &data, ui.get_search_query().as_str());
-        run_separation_task(
+        let task = run_separation_task(
             weak.clone(),
             Arc::clone(&data),
             settings_writer.clone(),
             request,
             script,
         );
+        data.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .separation_task = Some(task);
     });
 }
 
@@ -1233,6 +1385,9 @@ fn unload_for_separation(
 
 fn show_separation_started(ui: &K3Window, request: &SeparationRequest) {
     ui.set_separation_state(SeparationState::Running);
+    ui.set_separation_pause_requested(false);
+    ui.set_separation_paused(false);
+    ui.set_separation_stopping(false);
     ui.set_separation_progress(-1.0);
     ui.set_separation_stage(separation::ProgressPhase::Preparing.label().into());
     ui.set_separation_elapsed_seconds(0);
@@ -1250,15 +1405,17 @@ fn run_separation_task(
     settings_writer: SettingsWriterHandle,
     request: SeparationRequest,
     script: PathBuf,
-) {
-    thread::spawn(move || {
+) -> separation::Task {
+    separation::Task::spawn(move |commands| {
         let root = request.projects_root.clone();
         let progress_ui = weak.clone();
-        let result = separation::run(&request, &script, move |progress| {
+        let result = separation::run(&request, &script, &commands, move |progress| {
             let weak = progress_ui.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_separation_stage(progress.phase.label().into());
+                    ui.set_separation_pause_requested(progress.pause_requested);
+                    ui.set_separation_paused(progress.paused);
                     ui.set_separation_progress(progress.fraction.unwrap_or(-1.0));
                     ui.set_separation_elapsed_seconds(
                         i32::try_from(progress.elapsed.as_secs()).unwrap_or(i32::MAX),
@@ -1270,10 +1427,19 @@ fn run_separation_task(
             let mut reopen_id = None;
             if let Ok(mut state) = data.lock() {
                 state.separation_running = false;
-                state.active_separation_project = None;
+                if let Some(job) = state.active_separation.take()
+                    && result.is_err()
+                {
+                    state.failed_separations.insert(job.project);
+                }
+                if let Err(error) = state.save_queue() {
+                    state.separation_errors.push(error);
+                }
+                state.separation_task = None;
                 reopen_id = state.reopen_after_separation.take();
                 match &result {
-                    Ok(_) => state.separation_completed += 1,
+                    Ok(Some(_)) => state.separation_completed += 1,
+                    Ok(None) => {}
                     Err(error) => state
                         .separation_errors
                         .push(format!("{}: {error}", request.source.display())),
@@ -1284,7 +1450,13 @@ fn run_separation_task(
             };
             publish_projects(&ui, &data, ui.get_search_query().as_str());
             match result {
-                Ok(_) => {
+                Ok(None) => {
+                    ui.set_separation_state(SeparationState::Idle);
+                    ui.set_separation_message(
+                        "Separation stopped. Separate again to retry.".into(),
+                    );
+                }
+                Ok(Some(_)) => {
                     ui.set_separation_state(SeparationState::Success);
                     ui.set_separation_message(
                         "Separation complete. Select the song in the project list.".into(),
@@ -1307,52 +1479,46 @@ fn run_separation_task(
             }
             start_next_queued_separation(&ui, &data);
         });
-    });
+    })
 }
 
 fn queue_netease_separation(
-    ui: &K3Window,
-    data: &Arc<Mutex<AppData>>,
-    source: PathBuf,
-    projects_root: &Path,
-    profile_index: i32,
-    quality_model_index: i32,
-    allow_replace: bool,
-) -> usize {
-    // The download handler already validated the file and destination.
-    let project = source
-        .file_stem()
-        .map_or_else(|| source.clone(), |name| projects_root.join(name));
-    let Ok(mut state) = data.lock() else {
-        ui.set_separation_message("Could not access the separation queue".into());
-        return 0;
-    };
+    data: &Mutex<AppData>,
+    project: PathBuf,
+    id: Uuid,
+    profile: i32,
+    model: i32,
+) -> Result<(), String> {
+    let mut state = data
+        .lock()
+        .map_err(|_| "Could not access the separation queue")?;
+    if state.pending(&project) {
+        return Ok(());
+    }
     if !state.separation_running && state.queued_separations.is_empty() {
         state.separation_completed = 0;
         state.separation_errors.clear();
     }
-    if state.active_separation_project.as_ref() != Some(&project)
-        && !state
-            .queued_separations
-            .iter()
-            .any(|job| job.project == project)
-    {
-        state.queued_separations.push_back(QueuedSeparation {
-            project_id: None,
-            source,
-            project,
-            profile_index,
-            quality_model_index,
-            allow_replace,
-        });
-    }
-    drop(state);
+    state
+        .queued_separations
+        .push_back(QueuedSeparation::existing(
+            project, id, profile, model, true,
+        ));
+    state.save_queue()
+}
+
+// Only a user submission should change the panel. Advancing the queue in the
+// background must leave a manually reopened panel alone.
+fn start_submitted_separations(ui: &K3Window, data: &Arc<Mutex<AppData>>, has_warnings: bool) {
     start_next_queued_separation(ui, data);
-    update_separation_queue_count(ui, data)
+    let failed_to_start = ui.get_separation_state() == SeparationState::Error
+        && ui.get_separation_queued_count() == 0;
+    ui.set_separation_panel_open(has_warnings || failed_to_start);
 }
 
 fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
     loop {
+        publish_projects(ui, data, ui.get_search_query().as_str());
         let next = {
             let Ok(mut state) = data.lock() else { return };
             if state.separation_running {
@@ -1374,7 +1540,9 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
                 ui.set_separation_queued_count(i32::try_from(waiting).unwrap_or(i32::MAX));
                 return;
             }
-            state.queued_separations.pop_front()
+            let next = state.queued_separations.pop_front();
+            state.active_separation.clone_from(&next);
+            next
         };
         let Some(next) = next else {
             ui.set_separation_queued_count(0);
@@ -1404,7 +1572,7 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             path_text(&next.source),
             next.profile_index,
             next.quality_model_index,
-            next.allow_replace,
+            next.project_id.is_some(),
             next.project_id
                 .map(|id| id.to_string().into())
                 .unwrap_or_default(),
@@ -1413,6 +1581,11 @@ fn start_next_queued_separation(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             return;
         }
         if let Ok(mut state) = data.lock() {
+            state.active_separation = None;
+            state.failed_separations.insert(next.project.clone());
+            if let Err(error) = state.save_queue() {
+                state.separation_errors.push(error);
+            }
             state.separation_errors.push(format!(
                 "{}: {}",
                 next.source.display(),
@@ -1657,6 +1830,7 @@ fn install_open_project_callback(
 enum TakePlayback {
     SavedPaused,
     FromStart,
+    ApplyEffect(VocalEffectPreset),
     ApplyVocalLevel(u16),
     ApplyCorrection(i32),
     KeepPosition,
@@ -1671,10 +1845,14 @@ fn request_project_open(
     take_id: Option<String>,
     take_playback: Option<TakePlayback>,
 ) {
-    if data
-        .lock()
-        .is_ok_and(|data| data.project_is_separating(id) || data.take_operation_running)
-    {
+    if data.lock().is_ok_and(|data| {
+        (data.project_is_separating(id)
+            && data
+                .active_separation
+                .as_ref()
+                .is_some_and(|job| !job.initial))
+            || data.take_operation_running
+    }) {
         return;
     }
     if recording
@@ -1711,7 +1889,7 @@ fn request_project_open(
     };
     if let Some(ui) = ui.upgrade() {
         if take_playback.is_some() {
-            ui.set_take_busy(true);
+            ui.set_take_operation_running(true);
         }
         ui.set_opening_saved_take(take_playback == Some(TakePlayback::SavedPaused));
         if take_playback == Some(TakePlayback::KeepPosition) {
@@ -1933,6 +2111,63 @@ fn install_level_callbacks(
     });
 }
 
+fn install_select_effect_callback(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    let playback = Arc::clone(playback);
+    let recording = Arc::clone(recording);
+    let settings_writer = settings_writer.clone();
+    ui.on_select_effect(move |index| {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_recording_state() != RecordingState::Idle
+            || window.get_take_busy()
+            || window.get_loading()
+            || window.get_current_project_separating()
+        {
+            return;
+        }
+        let Some(effect) = effect_for_index(index) else {
+            return;
+        };
+        window.set_take_effect_message(SharedString::default());
+        let selected = data.lock().ok().and_then(|mut state| {
+            let project_id = state.selected_id?;
+            if state.takes.is_empty() {
+                let effects = &mut state.settings.recording.first_take_effects;
+                if effect == VocalEffectPreset::Clean {
+                    effects.remove(&project_id);
+                } else {
+                    effects.insert(project_id, effect);
+                }
+                if state.settings_writable {
+                    settings_writer.persist(state.settings.clone());
+                }
+                return None;
+            }
+            let take_id = state.selected_take_id.as_ref()?;
+            let take = state.takes.iter().find(|take| take.id == *take_id)?;
+            (take.effect != effect).then(|| (project_id, take.id.clone()))
+        });
+        if let Some((project_id, take_id)) = selected {
+            request_project_open(
+                &weak,
+                &data,
+                &playback,
+                &recording,
+                project_id,
+                Some(take_id),
+                Some(TakePlayback::ApplyEffect(effect)),
+            );
+        }
+    });
+}
+
 fn install_recording_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -1943,6 +2178,7 @@ fn install_recording_callbacks(
     install_level_callbacks(ui, data, playback, recording, settings_writer);
     install_calibration_callbacks(ui, data, playback, recording, settings_writer);
     install_automatic_calibration(ui, data);
+    install_select_effect_callback(ui, data, playback, recording, settings_writer);
     {
         let weak = ui.as_weak();
         let data = Arc::clone(data);
@@ -1953,48 +2189,6 @@ fn install_recording_callbacks(
                 && window.get_recording_state() == RecordingState::Recording
             {
                 discard_gui_recording(&window, Arc::clone(&data), Arc::clone(&recording));
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let data = Arc::clone(data);
-        let playback = Arc::clone(playback);
-        let recording = Arc::clone(recording);
-        let settings_writer = settings_writer.clone();
-        ui.on_select_effect(move |index| {
-            let Some(window) = weak.upgrade() else { return };
-            if window.get_recording_state() != RecordingState::Idle
-                || window.get_take_busy()
-                || window.get_loading()
-                || window.get_current_project_separating()
-            {
-                return;
-            }
-            let Some(effect) = effect_for_index(index) else {
-                return;
-            };
-            window.set_take_effect_message(SharedString::default());
-            let selected = data.lock().ok().and_then(|mut state| {
-                state.settings.recording.default_effect = effect;
-                if state.settings_writable {
-                    settings_writer.persist(state.settings.clone());
-                }
-                let project_id = state.selected_id?;
-                let take_id = state.selected_take_id.as_ref()?;
-                let take = state.takes.iter().find(|take| take.id == *take_id)?;
-                Some((project_id, take.id.clone()))
-            });
-            if let Some((project_id, take_id)) = selected {
-                request_project_open(
-                    &weak,
-                    &data,
-                    &playback,
-                    &recording,
-                    project_id,
-                    Some(take_id),
-                    Some(TakePlayback::FromStart),
-                );
             }
         });
     }
@@ -2127,7 +2321,7 @@ fn install_delete_take_callbacks(
         if !valid {
             return;
         }
-        window.set_take_busy(true);
+        window.set_take_operation_running(true);
         window.set_recording_message("Deleting selected take…".into());
         begin_project_load(&window);
         let data = Arc::clone(&data);
@@ -2183,7 +2377,7 @@ fn delete_selected_take(
                         .map(|take| take.id().to_owned());
                 }
             }
-            window.set_take_busy(false);
+            window.set_take_operation_running(false);
             window.set_take_effect_message(SharedString::default());
             request_project_open(
                 &weak,
@@ -2318,9 +2512,10 @@ fn start_gui_recording(
             .iter()
             .find(|project| project.id == selected)?;
         let settings = &data.settings.recording;
+        let (_, effect) = data.take_selection(selected);
         Some((
             project.path.clone(),
-            settings.default_effect,
+            effect,
             settings.format,
             settings.monitoring,
             settings.levels,
@@ -2460,7 +2655,11 @@ fn show_save_stage(ui: &K3Window, stage: RecordingSaveStage) {
         RecordingSaveStage::CompressingMix => ("Compressing mix…", -1),
         RecordingSaveStage::SavingProject => ("Saving project…", -1),
     };
-    ui.set_recording_message(message.into());
+    if ui.get_take_busy() {
+        ui.set_take_effect_message(message.into());
+    } else {
+        ui.set_recording_message(message.into());
+    }
     ui.set_recording_mix_percent(percent);
 }
 
@@ -2607,12 +2806,33 @@ fn install_playback_callbacks(
         });
     }
 
+    install_key_callbacks(ui, playback, recording);
+    install_track_switch_callback(ui, data, playback, recording);
+}
+
+fn install_key_callbacks(
+    ui: &K3Window,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+) {
+    {
+        let ui = ui.as_weak();
+        let playback = Arc::clone(playback);
+        ui.unwrap().on_adjust_key(move |delta| {
+            if let Ok(delta) = i8::try_from(delta) {
+                dispatch_playback(&ui, &playback, PlaybackCommand::AdjustKeyShift(delta));
+            }
+        });
+    }
     {
         let ui = ui.as_weak();
         let playback = Arc::clone(playback);
         let recording = Arc::clone(recording);
         ui.unwrap().on_set_key(move |semitones| {
-            if ui.upgrade().is_some_and(|window| window.get_take_busy()) {
+            if ui
+                .upgrade()
+                .is_some_and(|window| window.get_take_operation_running())
+            {
                 return;
             }
             let Ok(semitones) = i8::try_from(semitones) else {
@@ -2625,8 +2845,6 @@ fn install_playback_callbacks(
             dispatch_playback(&ui, &playback, PlaybackCommand::SetKeyShift(semitones));
         });
     }
-
-    install_track_switch_callback(ui, data, playback, recording);
 }
 
 fn install_track_switch_callback(
@@ -2794,17 +3012,13 @@ fn scan_library(
                             } else {
                                 None
                             };
-                            let project_changed = data.selected_id.as_ref().is_some_and(|id| {
-                                projects
-                                    .iter()
-                                    .find(|project| project.id == *id)
-                                    .is_none_or(|project| {
-                                        project.document_revision != data.selected_document_revision
-                                    })
-                            });
+                            let project_changed = data.selection_changed(&projects);
                             let settings = (intent.adopts_root() && data.settings_writable)
                                 .then(|| data.settings.clone());
                             data.projects = projects;
+                            if !matches!(intent, ScanIntent::Refresh) {
+                                data.restore_queue(&root);
+                            }
                             Some((last_project, project_changed, settings))
                         })
                     else {
@@ -2823,6 +3037,9 @@ fn scan_library(
                     }
                     if let Some(id) = last_project {
                         ui.invoke_open_project(id.into());
+                    }
+                    if !matches!(intent, ScanIntent::Refresh) {
+                        start_next_queued_separation(&ui, &data);
                     }
                 }
                 Err(error) => {
@@ -2865,6 +3082,8 @@ fn reset_root_selection(ui: &K3Window, data: &Mutex<AppData>, root: &Path) {
     ui.set_background_progress(BackgroundProgress::default());
     ui.set_take_options(ModelRc::new(VecModel::default()));
     ui.set_selected_take_index(0);
+    ui.set_effect_index(0);
+    ui.set_current_project_id(SharedString::default());
     ui.set_take_effect_message(SharedString::default());
     ui.set_separation_source(SharedString::default());
     ui.set_separation_selected_count(0);
@@ -2886,11 +3105,18 @@ fn open_project(
 ) {
     thread::spawn(move || {
         let loaded = load_project_for_playback(
-            &data,
             &playback,
             &project.path,
             preferred_take,
             take_playback,
+            &mut |stage| {
+                let data = Arc::clone(&data);
+                let _ = ui.upgrade_in_event_loop(move |window| {
+                    if window.get_take_busy() && is_current_open(&data, generation) {
+                        show_save_stage(&window, stage);
+                    }
+                });
+            },
         );
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
@@ -2903,7 +3129,11 @@ fn open_project(
                 if let Ok(mut state) = data.lock() {
                     state.take_operation_running = false;
                 }
-                ui.set_take_busy(false);
+                if !ui.get_take_effect_message().is_empty() {
+                    ui.set_opening_saved_take(loaded.is_ok());
+                    ui.set_take_effect_message(SharedString::default());
+                }
+                ui.set_take_operation_running(false);
             }
             let PreparedPlayback {
                 command,
@@ -2914,42 +3144,40 @@ fn open_project(
                 Ok(loaded) => loaded,
                 Err(error) => {
                     clear_pending_open(&data, generation);
+                    if let Ok(state) = data.lock()
+                        && let Some(id) = state.selected_id
+                    {
+                        sync_take_selection(&ui, &state, id);
+                    }
                     ui.set_loading(false);
                     show_error(&ui, error);
                     start_next_queued_separation(&ui, &data);
                     return;
                 }
             };
-            let selected_index = selected
-                .as_ref()
-                .and_then(|id| takes.iter().position(|take| take.id == *id))
-                .unwrap_or(0);
-            let take_options = take_options(
+            ui.set_take_options(take_options(
                 takes.len(),
                 GuiLanguage::from_index(ui.get_language_index()).unwrap_or_default(),
-            );
-            let mut reorder = false;
+            ));
+            let mut refresh_projects = false;
             if let Ok(mut state) = data.lock() {
                 if let Some(row) = state.projects.iter_mut().find(|row| row.id == project.id)
-                    && row.last_recorded_at != last_recorded_at
+                    && (row.take_count != takes.len() || row.last_recorded_at != last_recorded_at)
                 {
+                    row.take_count = takes.len();
                     row.last_recorded_at = last_recorded_at;
-                    reorder = matches!(
-                        state.settings.project_order,
-                        ProjectOrder::RecordedNewest | ProjectOrder::RecordedOldest
-                    );
+                    refresh_projects = true;
                 }
                 if state.selected_id != Some(project.id) {
                     ui.set_take_effect_message(SharedString::default());
                 }
                 state.takes = takes;
-                state.selected_take_id.clone_from(&selected);
+                state.selected_take_id = selected;
+                sync_take_selection(&ui, &state, project.id);
             }
-            if reorder {
+            if refresh_projects {
                 publish_projects(&ui, &data, ui.get_search_query().as_str());
             }
-            ui.set_take_options(take_options);
-            ui.set_selected_take_index(i32::try_from(selected_index).unwrap_or(i32::MAX));
             match playback.dispatch(command) {
                 Ok(()) => {}
                 Err(error) => {
@@ -2965,12 +3193,22 @@ fn open_project(
     });
 }
 
+fn sync_take_selection(ui: &K3Window, state: &AppData, project_id: Uuid) {
+    let (index, effect) = state.take_selection(project_id);
+    ui.set_selected_take_index(index);
+    ui.set_effect_index(effect_index(effect));
+}
+
 fn render_selected_take(
-    data: &Mutex<AppData>,
     project: &mut k3_core::Project,
     take_id: &str,
     action: TakePlayback,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<(), String> {
+    let saved_effect = project
+        .take(take_id)
+        .ok_or("The selected take is no longer available")?
+        .effect_preset();
     let staged = match action {
         TakePlayback::ApplyVocalLevel(percent) => {
             Some(project.with_take_vocal_level(take_id, percent))
@@ -2984,23 +3222,18 @@ fn render_selected_take(
             Some(project.with_take_correction(take_id, ms))
         }
         TakePlayback::SavedPaused => return Ok(()),
-        TakePlayback::FromStart | TakePlayback::KeepPosition => None,
+        TakePlayback::FromStart | TakePlayback::KeepPosition | TakePlayback::ApplyEffect(_) => None,
     };
     let rendered = if let Some(updated) = staged {
         *project = updated.map_err(|error| error.to_string())?;
-        let effect = project
-            .take(take_id)
-            .ok_or("The selected take is no longer available")?
-            .effect_preset();
-        k3_app::render_and_save_take(project, take_id, effect).map(Some)
+        k3_app::render_and_save_take_with_progress(project, take_id, saved_effect, progress)
+            .map(Some)
     } else {
-        let effect = data
-            .lock()
-            .map_err(|error| error.to_string())?
-            .settings
-            .recording
-            .default_effect;
-        ensure_take_render(project, take_id, effect)
+        let effect = match action {
+            TakePlayback::ApplyEffect(effect) => effect,
+            _ => saved_effect,
+        };
+        ensure_take_render_with_progress(project, take_id, effect, progress)
     }
     .map_err(|error| error.to_string())?;
     if let Some(warning) = rendered.and_then(|rendered| rendered.cleanup_warning)
@@ -3019,11 +3252,11 @@ struct PreparedPlayback {
 }
 
 fn load_project_for_playback(
-    data: &Mutex<AppData>,
     playback: &PlaybackService,
     root: &Path,
     preferred_take: Option<String>,
     take_playback: Option<TakePlayback>,
+    progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<PreparedPlayback, String> {
     // Capture transport before releasing the old audio for take rendering.
     let resume = if take_playback == Some(TakePlayback::SavedPaused) {
@@ -3052,22 +3285,26 @@ fn load_project_for_playback(
                 .map_err(|error| error.to_string())?;
         }
     }
-    let mut project = FileProjectRepository
+    let project = FileProjectRepository
         .open(root)
         .map_err(|error| error.to_string())?;
-    let takes = project
-        .takes()
-        .iter()
-        .map(|take| TakeChoice {
-            id: take.id().to_owned(),
-        })
-        .collect::<Vec<_>>();
-    let selected = preferred_take.filter(|id| takes.iter().any(|take| take.id == *id));
+    prepare_project_playback(project, preferred_take, take_playback, resume, progress)
+}
+
+fn prepare_project_playback(
+    mut project: k3_core::Project,
+    preferred_take: Option<String>,
+    take_playback: Option<TakePlayback>,
+    resume: Option<(Duration, bool)>,
+    progress: &mut dyn FnMut(RecordingSaveStage),
+) -> Result<PreparedPlayback, String> {
+    let selected = preferred_take.filter(|id| project.take(id).is_some());
     // Never fall back to the latest take for a write requested on another one.
     if matches!(
         take_playback,
         Some(
             TakePlayback::SavedPaused
+                | TakePlayback::ApplyEffect(_)
                 | TakePlayback::ApplyVocalLevel(_)
                 | TakePlayback::ApplyCorrection(_)
         )
@@ -3075,12 +3312,20 @@ fn load_project_for_playback(
     {
         return Err("The selected take is no longer available".into());
     }
-    let selected = selected.or_else(|| takes.last().map(|take| take.id.clone()));
+    let selected = selected.or_else(|| project.takes().last().map(|take| take.id().to_owned()));
     if let Some(action) = take_playback
         && let Some(take_id) = selected.as_deref()
     {
-        render_selected_take(data, &mut project, take_id, action)?;
+        render_selected_take(&mut project, take_id, action, progress)?;
     }
+    let takes = project
+        .takes()
+        .iter()
+        .map(|take| TakeChoice {
+            id: take.id().to_owned(),
+            effect: take.effect_preset(),
+        })
+        .collect();
     let loaded = match selected.as_deref() {
         Some(take_id) => LoadedProject::from_project_with_lyrics_for_take(&project, take_id)
             .map_err(|error| error.to_string())?,
@@ -3242,12 +3487,33 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
             id: project.id.to_string().into(),
             title: project.title.as_str().into(),
             path: path_text(&project.path),
-            status: if data.active_separation_project.as_ref() == Some(&project.path) {
-                ProjectState::Separating
-            } else if project.source_available {
-                ProjectState::Ready
-            } else {
+            take_count: i32::try_from(project.take_count).unwrap_or(i32::MAX),
+            status: if !project.source_available {
                 ProjectState::RepairNeeded
+            } else if let Some(active) = data
+                .active_separation
+                .as_ref()
+                .filter(|job| job.project == project.path)
+            {
+                if active.initial {
+                    ProjectState::Preparing
+                } else {
+                    ProjectState::Separating
+                }
+            } else if data
+                .queued_separations
+                .iter()
+                .any(|job| job.project == project.path)
+            {
+                ProjectState::Queued
+            } else if project.separation == k3_app::ProjectSeparation::Failed
+                || data.failed_separations.contains(&project.path)
+            {
+                ProjectState::Failed
+            } else if project.separation == k3_app::ProjectSeparation::Original {
+                ProjectState::Original
+            } else {
+                ProjectState::Ready
             },
             selected: data.selected_id == Some(project.id),
         })
@@ -3257,7 +3523,7 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
 
 fn apply_published_snapshot(
     ui: &K3Window,
-    data: &Mutex<AppData>,
+    data: &Arc<Mutex<AppData>>,
     settings_writer: &SettingsWriterHandle,
     snapshot: &PlaybackSnapshot,
 ) {
@@ -3280,7 +3546,7 @@ fn apply_published_snapshot(
         }
         // The paused backing still publishes snapshots while the new take loads
         // for the same project. Only the new generation can finish this load.
-        if ui.get_opening_saved_take()
+        if (ui.get_opening_saved_take() || data.take_operation_running)
             && ui.get_loading()
             && snapshot.project_generation == data.presented_project_generation
         {
@@ -3295,6 +3561,9 @@ fn apply_published_snapshot(
             snapshot,
         );
         data.presented_project_generation = snapshot.project_generation;
+        if presentation_changed {
+            data.presented_lyrics.clone_from(&snapshot.lyrics);
+        }
         if selected_changed {
             background_root = data
                 .projects
@@ -3303,7 +3572,17 @@ fn apply_published_snapshot(
                 .map(|row| row.path.clone());
             data.selected_id = Some(project_id);
             data.settings.last_project_id = Some(project_id.to_string());
-            settings = data.settings_writable.then(|| data.settings.clone());
+        }
+        let first_take_saved = presentation_changed
+            && !data.takes.is_empty()
+            && data
+                .settings
+                .recording
+                .first_take_effects
+                .remove(&project_id)
+                .is_some();
+        if data.settings_writable && (selected_changed || first_take_saved) {
+            settings = Some(data.settings.clone());
         }
         if !snapshot.reload_required {
             data.selected_document_revision
@@ -3315,13 +3594,14 @@ fn apply_published_snapshot(
         ui.set_current_project_id(project_id.to_string().into());
         ui.set_project_changed(false);
         apply_project_snapshot(ui, snapshot);
+        readings::load(ui, data);
     }
     if selected_changed {
         project_actions::load_background(ui, background_root);
         publish_projects(ui, data, ui.get_search_query().as_str());
-        if let Some(settings) = settings {
-            settings_writer.persist(settings);
-        }
+    }
+    if let Some(settings) = settings {
+        settings_writer.persist(settings);
     }
     apply_snapshot(ui, snapshot);
 }
@@ -3359,9 +3639,10 @@ fn apply_project_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
         })
         .unwrap_or_default();
     ui.set_follow_lyrics(false);
+    ui.set_readings(ModelRc::default());
     ui.set_lyrics(ModelRc::new(VecModel::from(lyrics)));
     ui.set_active_lyric(-1);
-    set_active_words(ui, snapshot, 0);
+    readings::set_active_words(ui, snapshot.lyrics.as_deref(), 0);
     ui.set_lyric_countdown_index(-1);
     ui.set_lyric_countdown_dots(0);
     ui.set_lyric_scroll_y(0.0);
@@ -3386,6 +3667,7 @@ fn apply_transport_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
     ui.set_duration_seconds(snapshot.duration.map_or(0.0, |value| value.as_secs_f32()));
     ui.set_volume(snapshot.volume);
     ui.set_key_shift(i32::from(snapshot.key_shift_semitones));
+    ui.set_saving_take_key(snapshot.saving_take_key);
     ui.set_playback_state(playback_state(snapshot.status));
     if let Some(track) = snapshot.track {
         ui.set_active_track(match track {
@@ -3418,37 +3700,13 @@ fn apply_transport_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
     );
     ui.set_lyric_countdown_dots(countdown.map_or(0, |countdown| i32::from(countdown.seconds)));
     if active != ui.get_active_lyric() {
-        set_active_words(ui, snapshot, usize::try_from(active).unwrap_or_default());
+        readings::set_active_words(
+            ui,
+            snapshot.lyrics.as_deref(),
+            usize::try_from(active).unwrap_or_default(),
+        );
         ui.set_active_lyric(active);
     }
-}
-
-// Before playback reaches the first line, the GUI already displays that line
-// at singing size. Keep its words unfilled during the initial countdown.
-fn set_active_words(ui: &K3Window, snapshot: &PlaybackSnapshot, index: usize) {
-    let Some(line) = snapshot
-        .lyrics
-        .as_ref()
-        .and_then(|lyrics| lyrics.lines().get(index))
-        .filter(|line| !line.words.is_empty())
-    else {
-        ui.set_active_words(ModelRc::default());
-        return;
-    };
-    let words = line
-        .words
-        .iter()
-        .map(|word| {
-            let text = SharedString::from(word.text.as_str());
-            TimedWord {
-                advance: ui.invoke_measure_word(text.clone()),
-                text,
-                start: word.at.as_secs_f32(),
-                length: word.duration.as_secs_f32(),
-            }
-        })
-        .collect::<Vec<_>>();
-    ui.set_active_words(ModelRc::new(VecModel::from(words)));
 }
 
 fn track_available(snapshot: &PlaybackSnapshot, kind: TrackKind) -> bool {
@@ -3519,7 +3777,68 @@ mod interaction_tests;
 mod selection_tests {
     use std::fs;
 
-    use super::select_separation_sources;
+    use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
+
+    use super::{TakePlayback, prepare_project_playback, select_separation_sources};
+
+    #[test]
+    fn switching_takes_reuses_each_saved_effect_and_mix() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path();
+        let document = r#"{
+            "schema_version": 1, "id": "135a282d-5915-4b7f-a8da-1c5beff3eee3",
+            "title": "Effects", "source": "song.wav", "separation": {"status": "not_requested"},
+            "takes": [
+                {"id": "one", "dry_audio": "one.wav", "mix_audio": "one-mix.wav", "effect_preset": "ktv"},
+                {"id": "two", "dry_audio": "two.wav", "mix_audio": "two-mix.wav", "effect_preset": "theater"}
+            ],
+            "latency_compensation_ms": 0, "effects_schema_version": 1
+        }"#;
+        fs::write(root.join("project.json"), document).unwrap();
+        fs::write(root.join("one-mix.wav"), b"first mix").unwrap();
+        fs::write(root.join("two-mix.wav"), b"second mix").unwrap();
+        let prepare = |id: Option<&str>, action| {
+            prepare_project_playback(
+                FileProjectRepository.open(root).unwrap(),
+                id.map(str::to_owned),
+                action,
+                None,
+                &mut |_| panic!("cached playback must not start a render"),
+            )
+        };
+        let opened = prepare(None, None).unwrap();
+        assert_eq!(opened.selected.as_deref(), Some("two"));
+        for (id, action, effect) in [
+            ("one", TakePlayback::FromStart, VocalEffectPreset::Ktv),
+            (
+                "two",
+                TakePlayback::KeepPosition,
+                VocalEffectPreset::Theater,
+            ),
+            ("one", TakePlayback::KeepPosition, VocalEffectPreset::Ktv),
+        ] {
+            let prepared = prepare(Some(id), Some(action)).unwrap();
+            assert_eq!(prepared.selected.as_deref(), Some(id));
+            let take = prepared.takes.iter().find(|take| take.id == id).unwrap();
+            assert_eq!(take.effect, effect);
+        }
+        let change = TakePlayback::ApplyEffect(VocalEffectPreset::Studio);
+        assert!(matches!(
+            prepare(Some("deleted"), Some(change)),
+            Err(message) if message == "The selected take is no longer available"
+        ));
+        // Only an explicit change needs the backing track, absent from this fixture.
+        assert!(matches!(
+            prepare(Some("one"), Some(change)),
+            Err(message) if message == "project accompaniment is not ready"
+        ));
+        assert_eq!(
+            fs::read_to_string(root.join("project.json")).unwrap(),
+            document
+        );
+        assert_eq!(fs::read(root.join("one-mix.wav")).unwrap(), b"first mix");
+        assert_eq!(fs::read(root.join("two-mix.wav")).unwrap(), b"second mix");
+    }
 
     #[test]
     fn batch_allows_existing_projects_and_skips_colliding_names() {

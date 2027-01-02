@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import importlib.util
+import json
 import logging
 import os
 import shutil
@@ -14,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterator, Protocol
 
@@ -32,6 +33,7 @@ class RuntimeResult:
     backing_vocals: Path | None = None
     backing_vocals_checkpoint_sha256: str | None = None
     backing_vocals_runtime_options: dict[str, Any] | None = None
+    backend: str | None = None
 
 
 class SeparationRuntime(Protocol):
@@ -178,7 +180,7 @@ class AudioSeparatorRuntime:
         backing_dir = scratch_dir / "backing-vocals"
         primary_dir.mkdir()
         backing_dir.mkdir()
-        primary = self._separate_once(input_path, primary_dir, model, options)
+        primary = self._primary_pass(input_path, primary_dir, model, options)
         backing_options = dict(options)
         if (self._inference_backend() != "cpu" and backing_vocals_model.architecture == "mdx-net"
                 and backing_options.get("segment_size", 256) == 256):
@@ -203,7 +205,56 @@ class AudioSeparatorRuntime:
             backing_vocals,
             separated_vocals.checkpoint_sha256,
             {**backing_vocals_model.runtime_options, **backing_options},
+            backend=separated_vocals.backend,
         )
+
+    def _primary_pass(
+        self, source: Path, directory: Path, model: SeparationModel, options: dict[str, Any]
+    ) -> RuntimeResult:
+        """Reuse a complete first pass only for the same source and inference settings."""
+        if not os.environ.get("K3_SEPARATION_SCRATCH_ID"):
+            return self._separate_once(source, directory, model, options)
+
+        stems = directory.parent.parent
+        manifest = stems / ".k3-primary-v1.json"
+        tracks = ("vocals.wav", "accompaniment.wav")
+        settings = json.dumps([asdict(model), options, self._device, self._inference_backend()],
+                              sort_keys=True)
+        source_hash = _hash_file(source)
+        if manifest.is_file() and not manifest.is_symlink():
+            try:
+                if manifest.stat().st_size > 64 * 1024:
+                    raise ValueError("Oversized separation metadata")
+                cached = json.loads(manifest.read_text(encoding="utf-8"))
+                if (cached["settings"] == settings and cached["source"] == source_hash
+                        and cached["model"] == self._checkpoint_digest(model)):
+                    for name in tracks:
+                        track = stems / f".k3-primary-{name}"
+                        if track.is_symlink() or not track.is_file():
+                            raise ValueError("Missing cached track")
+                        _link_or_copy(track, directory / name)
+                        if _hash_file(directory / name) != cached[name]:
+                            raise ValueError("Incomplete cached track")
+                    return RuntimeResult(directory / tracks[0], directory / tracks[1], cached["model"])
+            except (OSError, ValueError, TypeError, KeyError, RecursionError, WorkerError):
+                for name in tracks:
+                    (directory / name).unlink(missing_ok=True)
+
+        result = self._separate_once(source, directory, model, options)
+        try:
+            # Publish the manifest last. A partial or mismatched pair is never reused.
+            metadata = {"settings": settings, "source": source_hash, "model": result.checkpoint_sha256}
+            for name in tracks:
+                metadata[name] = _hash_file(directory / name)
+                temporary = directory / f".resume-{name}"
+                _link_or_copy(directory / name, temporary)
+                os.replace(temporary, stems / f".k3-primary-{name}")
+            temporary = directory / ".resume.json"
+            temporary.write_text(json.dumps(metadata), encoding="utf-8")
+            os.replace(temporary, manifest)
+        except OSError as error:
+            logging.warning("Could not save separation progress: %s", error)
+        return result
 
     def _separate_once(
         self,
@@ -299,7 +350,7 @@ class AudioSeparatorRuntime:
             self._validate_audio(vocals, "vocals")
             self._validate_audio(accompaniment, "accompaniment")
             digest = self._checkpoint_digest(model)
-            return RuntimeResult(vocals, accompaniment, digest)
+            return RuntimeResult(vocals, accompaniment, digest, backend=backend)
         except WorkerError:
             raise
         except Exception as error:
@@ -465,6 +516,13 @@ class AudioSeparatorRuntime:
                 f"SHA-256 mismatch for {model.id}: expected {model.expected_sha256}, got {digest}",
             )
         return digest
+
+
+def _link_or_copy(source: Path, destination: Path) -> None:
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copyfile(source, destination)
 
 
 def _hash_file(path: Path) -> str:

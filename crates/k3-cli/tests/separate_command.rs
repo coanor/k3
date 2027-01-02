@@ -6,13 +6,9 @@ use k3_core::{
     CreateProject, FileProjectRepository, ProjectRepository, SeparationProfile, SeparationState,
 };
 
-#[test]
-fn separate_command_runs_worker_and_persists_ready_project() {
-    let (sandbox, project_root) = project_fixture("Worker integration");
-
-    let worker = sandbox.path().join("fake-worker");
+fn write_two_pass_worker(worker: &std::path::Path) {
     fs::write(
-        &worker,
+        worker,
         r#"#!/usr/bin/env python3
 import json
 import os
@@ -44,7 +40,10 @@ print(json.dumps({
             "checkpoint_id": request["params"]["model_id"],
             "checkpoint_sha256": "a" * 64,
             "profile": request["params"]["profile"],
+            "backend": "cpu",
+            "runtime_options": {"segment_size": 128, "overlap": 0.25, "batch_size": 1},
             "backing_vocals_model": {
+                "runtime_options": {"segment_size": 64, "overlap": 0.5},
                 "provider": "fake-python",
                 "architecture": "mdx-net",
                 "checkpoint_id": "uvr-mdx-karaoke-2",
@@ -56,7 +55,14 @@ print(json.dumps({
 "#,
     )
     .unwrap();
-    make_executable(&worker);
+    make_executable(worker);
+}
+
+#[test]
+fn separate_command_runs_worker_and_persists_ready_project() {
+    let (sandbox, project_root) = project_fixture("Worker integration");
+    let worker = sandbox.path().join("fake-worker");
+    write_two_pass_worker(&worker);
     let log_dir = sandbox.path().join("logs");
     fs::create_dir_all(&log_dir).unwrap();
     fs::write(log_dir.join("separate.log"), "旧分离日志").unwrap();
@@ -101,6 +107,7 @@ print(json.dumps({
     assert_eq!(manifest.provenance.provider, "fake-python");
     assert_eq!(manifest.provenance.checkpoint_id, "chosen-model");
     assert_eq!(manifest.provenance.profile, SeparationProfile::Quality);
+    assert_saved_settings(&project_root);
 
     let request = read_json(&project_root.join("stems/request.json"));
     assert_eq!(
@@ -112,6 +119,43 @@ print(json.dumps({
     assert_eq!(request["params"]["preserve_backing_vocals"], true);
 
     assert_overwrite_rerun(&project_root, &worker, &log_dir);
+}
+
+fn assert_saved_settings(root: &std::path::Path) {
+    let document = read_json(&root.join("project.json"));
+    let details = &document["separation"]["details"];
+    let config = &details["config"];
+    assert_eq!(config["device"], "cpu");
+    assert_eq!(config["backend"], "cpu");
+    assert_eq!(config["requested_model"], "chosen-model");
+    assert_eq!(config["requested_segment_size"], 128);
+    assert_eq!(config["autocast"], true);
+    assert_eq!(config["preserve_backing_vocals"], true);
+    assert_eq!(config["runtime_options"]["overlap"], 0.25);
+    assert_eq!(config["runtime_options"]["batch_size"], 1);
+    assert_eq!(config["backing_vocals_runtime_options"]["segment_size"], 64);
+
+    let failed = Command::new(env!("CARGO_BIN_EXE_k3"))
+        .env("K3_LOG_DIR", root.join("logs"))
+        .arg("separate")
+        .arg("--project")
+        .arg(root)
+        .args([
+            "--device",
+            "gpu",
+            "--profile",
+            "fast",
+            "--overwrite",
+            "--worker",
+        ])
+        .arg(root.join("absent-worker"))
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(
+        &read_json(&root.join("project.json"))["separation"]["details"],
+        details
+    );
 }
 
 #[test]
@@ -197,6 +241,28 @@ print(json.dumps({
     let details = &project["separation"]["details"];
     assert!(details.get("backing_vocals").is_none());
     assert!(details["provenance"].get("backing_vocals_model").is_none());
+    assert_eq!(details["config"]["preserve_backing_vocals"], false);
+    assert!(details["config"].get("backend").is_none());
+    assert!(details["config"].get("runtime_options").is_none());
+
+    assert_legacy_project_loads(&project_root, project);
+}
+
+fn assert_legacy_project_loads(project_root: &std::path::Path, mut legacy: serde_json::Value) {
+    legacy["separation"]["details"]
+        .as_object_mut()
+        .unwrap()
+        .remove("config");
+    fs::write(
+        project_root.join("project.json"),
+        serde_json::to_vec(&legacy).unwrap(),
+    )
+    .unwrap();
+    let reopened = FileProjectRepository.open(project_root).unwrap();
+    let SeparationState::Ready(manifest) = reopened.separation() else {
+        panic!("legacy stems must stay playable");
+    };
+    assert!(manifest.config.is_none());
 }
 
 fn make_executable(path: &std::path::Path) {
@@ -236,6 +302,7 @@ fn assert_overwrite_rerun(
             "quality",
             "--model",
             "replacement-model",
+            "--no-autocast",
             "--worker",
             worker.to_str().unwrap(),
             "--overwrite",
@@ -252,6 +319,13 @@ fn assert_overwrite_rerun(
         panic!("expected replaced separation state")
     };
     assert_eq!(manifest.provenance.checkpoint_id, "replacement-model");
+    let settings = manifest.config.as_ref().unwrap();
+    assert!(!settings.autocast);
+    assert_eq!(
+        settings.requested_model.as_deref(),
+        Some("replacement-model")
+    );
+    assert_eq!(settings.requested_segment_size, None);
     let request = read_json(&project_root.join("stems/request.json"));
     assert_eq!(request["params"]["overwrite"], true);
 }

@@ -22,6 +22,7 @@ impl StemSeparator for SuccessfulSeparator {
             vocals: ProjectPath::new("stems/vocals.wav").unwrap(),
             accompaniment: ProjectPath::new("stems/accompaniment.wav").unwrap(),
             backing_vocals: None,
+            config: None,
             provenance: ModelProvenance {
                 provider: "local-worker".into(),
                 architecture: "mel-band-roformer".into(),
@@ -48,6 +49,7 @@ impl StemSeparator for VersionedSeparator {
             vocals: ProjectPath::new("stems/vocals-new.wav").unwrap(),
             accompaniment: ProjectPath::new("stems/accompaniment-new.wav").unwrap(),
             backing_vocals: None,
+            config: None,
             provenance: ModelProvenance {
                 provider: "local-worker".into(),
                 architecture: "mel-band-roformer".into(),
@@ -82,6 +84,7 @@ impl StemSeparator for InvalidManifestSeparator {
             vocals: ProjectPath::new("stems/vocals.wav").unwrap(),
             accompaniment: ProjectPath::new("exports/not-a-stem.wav").unwrap(),
             backing_vocals: None,
+            config: None,
             provenance: ModelProvenance {
                 provider: "broken".into(),
                 architecture: "broken".into(),
@@ -161,6 +164,7 @@ fn preparation_rejects_incomplete_model_provenance() {
                 vocals: ProjectPath::new("stems/vocals.wav").unwrap(),
                 accompaniment: ProjectPath::new("stems/accompaniment.wav").unwrap(),
                 backing_vocals: None,
+                config: None,
                 provenance: ModelProvenance {
                     provider: String::new(),
                     architecture: "model".into(),

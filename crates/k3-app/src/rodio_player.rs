@@ -18,10 +18,11 @@ use rodio::{
     mixer::{Mixer, mixer},
 };
 
-use crate::audio_config;
+use crate::audio_config::{self, OutputMode};
 
 #[cfg(any(windows, test))]
 mod device_clock;
+mod read_ahead;
 #[cfg(windows)]
 mod wasapi_output;
 
@@ -30,6 +31,8 @@ mod wasapi_output;
 /// This adapter deliberately knows nothing about the TUI or project format.
 pub struct AudioPlayer {
     device: Output,
+    decoder: Option<read_ahead::Decoder>,
+    mode: OutputMode,
     pub(crate) start: Arc<PlaybackStart>,
     player: Player,
     duration: Option<Duration>,
@@ -152,11 +155,11 @@ impl Output {
 
     // Keep Rodio's mixer but get presentation times from the render client.
     // Prefer the device playhead on Windows, then use CPAL callback timing.
-    fn open_timed(errors: &Arc<Mutex<Option<String>>>) -> Option<Self> {
+    fn open_timed(errors: &Arc<Mutex<Option<String>>>, mode: OutputMode) -> Option<Self> {
         let device = cpal::default_host().default_output_device()?;
         let supported = device.default_output_config().ok()?;
         let mut config = supported.config();
-        if let Some(size) = audio_config::output_buffer_size() {
+        if let Some(size) = audio_config::output_buffer_size(mode) {
             config.buffer_size = size;
         }
         #[cfg(windows)]
@@ -265,6 +268,8 @@ impl AudioPlayer {
         Some((
             Self {
                 device,
+                decoder: None,
+                mode: OutputMode::Recording,
                 player,
                 duration: None,
                 start: Arc::default(),
@@ -284,21 +289,6 @@ impl AudioPlayer {
         );
         self.player
             .append(clock.mark_source(silence, Arc::clone(&self.start)));
-    }
-
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(clippy::unused_self))]
-    pub(crate) fn is_duplex(&self) -> bool {
-        #[cfg(any(windows, target_os = "linux"))]
-        if matches!(
-            self.device,
-            Output::Timed {
-                _stream: RenderStream::Duplex,
-                ..
-            }
-        ) {
-            return true;
-        }
-        false
     }
 
     /// Presentation cursor of the output buffer being filled. Use the
@@ -333,7 +323,7 @@ impl AudioPlayer {
     /// fall back to an untimed device for a latency measurement.
     pub(crate) fn calibration(samples: Vec<f32>, rate: u32, volume: f32) -> Option<Self> {
         let stream_error = Arc::new(Mutex::new(None));
-        let device = Output::open_timed(&stream_error)?;
+        let device = Output::open_timed(&stream_error, OutputMode::Recording)?;
         let Output::Timed { clock, .. } = &device else {
             return None;
         };
@@ -357,6 +347,8 @@ impl AudioPlayer {
         }
         Some(Self {
             device,
+            decoder: None,
+            mode: OutputMode::Recording,
             start,
             player,
             duration: None,
@@ -370,7 +362,7 @@ impl AudioPlayer {
     ///
     /// Returns an audio device, file, decode, or seek error.
     pub fn open(path: &Path, key_shift_semitones: i8) -> Result<Self, Box<dyn Error>> {
-        Self::open_with_state(path, key_shift_semitones, true)
+        Self::open_with_state(path, key_shift_semitones, true, OutputMode::Playback)
     }
 
     /// Opens a media file without starting playback.
@@ -379,21 +371,31 @@ impl AudioPlayer {
     ///
     /// Returns an audio device, file, decode, or seek error.
     pub fn open_paused(path: &Path, key_shift_semitones: i8) -> Result<Self, Box<dyn Error>> {
-        Self::open_with_state(path, key_shift_semitones, false)
+        Self::open_with_state(path, key_shift_semitones, false, OutputMode::Playback)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_for_recording(path: &Path, shift: i8) -> Result<Self, Box<dyn Error>> {
+        Self::open_with_state(path, shift, false, OutputMode::Recording)
+    }
+
+    pub(crate) fn recording_output(&self) -> bool {
+        self.mode == OutputMode::Recording
     }
 
     fn open_with_state(
         path: &Path,
         key_shift_semitones: i8,
         should_play: bool,
+        mode: OutputMode,
     ) -> Result<Self, Box<dyn Error>> {
         let stream_error = Arc::new(Mutex::new(None));
-        let device = if let Some(output) = Output::open_timed(&stream_error) {
+        let device = if let Some(output) = Output::open_timed(&stream_error, mode) {
             output
         } else {
             let callback_state = Arc::clone(&stream_error);
             let mut builder = DeviceSinkBuilder::from_default_device()?;
-            if let Some(buffer_size) = audio_config::output_buffer_size() {
+            if let Some(buffer_size) = audio_config::output_buffer_size(mode) {
                 builder = builder.with_buffer_size(buffer_size);
             }
             let mut sink = builder
@@ -405,6 +407,8 @@ impl AudioPlayer {
         let player = Player::connect_new(device.mixer());
         let mut this = Self {
             device,
+            decoder: None,
+            mode,
             start: Arc::default(),
             player,
             duration: None,
@@ -428,27 +432,40 @@ impl AudioPlayer {
     ) -> Result<(), Box<dyn Error>> {
         let decoder = crate::take_audio::playback_source(path)?;
         let duration = decoder.total_duration();
-        self.player.clear();
-        self.start = Arc::default();
         let source = PitchShiftSource::new(decoder, key_shift_semitones);
+        let (decoder, track) = read_ahead::Decoder::start(source, position)?;
+        self.player.clear();
+        // Rodio's mixer keeps one converter per queue. Buffered tracks have an
+        // unbounded span, so clearing that queue cannot change its input format.
+        if self
+            .decoder
+            .as_ref()
+            .is_some_and(|old| !old.same_format(&decoder))
+        {
+            let player = Player::connect_new(self.device.mixer());
+            player.set_volume(self.player.volume());
+            self.player = player;
+        }
+        self.start = Arc::default();
+        self.append_source(track, should_play);
+        self.decoder = Some(decoder);
+        self.duration = duration;
+        Ok(())
+    }
+
+    fn append_source(&self, source: read_ahead::BufferedTrack, should_play: bool) {
+        if !should_play {
+            self.player.pause();
+        }
         if let Output::Timed { clock, .. } = &self.device {
             self.player
                 .append(clock.mark_source(source, Arc::clone(&self.start)));
         } else {
             self.player.append(source);
         }
-        // A new duplex source begins at zero before its driver has started.
-        // Waiting for a seek acknowledgement here would block its first callback.
-        if !self.is_duplex() || !position.is_zero() {
-            self.player.try_seek(position)?;
-        }
         if should_play {
             self.player.play();
-        } else {
-            self.player.pause();
         }
-        self.duration = duration;
-        Ok(())
     }
 
     pub fn toggle(&self) {
@@ -485,7 +502,17 @@ impl AudioPlayer {
     ///
     /// Returns an error when the decoder cannot seek to the target position.
     pub fn seek_to(&self, position: Duration) -> Result<(), Box<dyn Error>> {
-        self.player.try_seek(position)?;
+        if let Some(decoder) = &self.decoder {
+            let position = self
+                .duration
+                .map_or(position, |duration| duration.min(position));
+            let track = decoder.seek(position)?;
+            let should_play = !self.player.is_paused();
+            self.player.clear();
+            self.append_source(track, should_play);
+        } else {
+            self.player.try_seek(position)?;
+        }
         Ok(())
     }
 
@@ -498,7 +525,9 @@ impl AudioPlayer {
     }
 
     pub fn position(&self) -> Duration {
-        self.player.get_pos()
+        self.decoder
+            .as_ref()
+            .map_or_else(|| self.player.get_pos(), read_ahead::Decoder::position)
     }
 
     pub fn duration(&self) -> Option<Duration> {
@@ -704,6 +733,54 @@ mod tests {
         sync::{Arc, Mutex},
         time::Duration,
     };
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn switching_track_formats_keeps_playback_at_real_time() {
+        let dir = tempfile::tempdir().unwrap();
+        for output_rate in [44_100, 48_000] {
+            let (mut player, mut output, _) = super::AudioPlayer::duplex(output_rate).unwrap();
+            player.set_volume(0.5);
+            // Count output frames instead of sleeping. The whole clip fits in the
+            // decoder's initial buffer, so scheduling cannot affect this clock.
+            let samples_per_tick = (output_rate / 100 * 2) as usize;
+            for (rate, channels) in [(44_100, 2), (48_000, 2), (44_100, 2), (44_100, 1)] {
+                let path = dir.path().join(format!("{rate}-{channels}.wav"));
+                let spec = hound::WavSpec {
+                    channels,
+                    sample_rate: rate,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                };
+                let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+                for _ in 0..rate / 100 * 7 * u32::from(channels) {
+                    wav.write_sample(16_384_i16).unwrap();
+                }
+                wav.finalize().unwrap();
+
+                player.load(&path, Duration::ZERO, false, 0).unwrap();
+                assert!(player.is_paused());
+                assert!(output.by_ref().take(2 * samples_per_tick).all(|s| s == 0.0));
+                assert_eq!(player.position(), Duration::ZERO);
+                player.play_prepared();
+                output.nth(2 * samples_per_tick - 1).unwrap();
+                let start = player.position();
+                assert!(
+                    output
+                        .by_ref()
+                        .take(3 * samples_per_tick)
+                        .all(|s| (s - 0.25).abs() < 0.001)
+                );
+                let elapsed = player.position().checked_sub(start).unwrap();
+                assert!(
+                    elapsed.abs_diff(Duration::from_millis(30)) < Duration::from_micros(100),
+                    "{rate} Hz, {channels} channels on {output_rate} Hz output advanced {elapsed:?}"
+                );
+                output.nth(6 * samples_per_tick - 1).unwrap();
+                assert!(player.is_finished());
+            }
+        }
+    }
 
     #[test]
     fn timestamps_first_unpaused_source_frame_even_during_silence() {

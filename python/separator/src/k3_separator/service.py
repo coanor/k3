@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import tempfile
@@ -116,7 +117,12 @@ class SeparationService:
         if existing and not overwrite:
             raise WorkerError("output_exists", f"refusing to overwrite: {', '.join(existing)}")
 
-        scratch = Path(tempfile.mkdtemp(prefix=".k3-separate-", dir=output_dir))
+        scratch_id = os.environ.get("K3_SEPARATION_SCRATCH_ID", "")
+        if len(scratch_id) == 32 and all(c in "0123456789abcdef" for c in scratch_id):
+            scratch = output_dir / f".k3-separate-{scratch_id}"
+            scratch.mkdir(mode=0o700)
+        else:
+            scratch = Path(tempfile.mkdtemp(prefix=".k3-separate-", dir=output_dir))
         moved: list[Path] = []
         try:
             result = self._runtime.separate(
@@ -153,6 +159,12 @@ class SeparationService:
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 
+        if scratch_id:
+            for name in (".k3-primary-v1.json", ".k3-primary-vocals.wav",
+                         ".k3-primary-accompaniment.wav"):
+                with contextlib.suppress(OSError):
+                    (output_dir / name).unlink(missing_ok=True)
+
         provenance = {
             "provider": model.provider,
             "architecture": model.architecture,
@@ -163,6 +175,8 @@ class SeparationService:
             "source_url": model.source_url,
             "runtime_options": {**model.runtime_options, **options},
         }
+        if result.backend is not None:
+            provenance["backend"] = result.backend
         if backing_vocals_model is not None:
             provenance["backing_vocals_model"] = {
                 "provider": backing_vocals_model.provider,

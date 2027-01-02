@@ -150,10 +150,16 @@ def remove_empty_directories(root: Path) -> None:
                 pass
 
 
-def replace_installation(root: Path, staged: Path) -> None:
+def replace_installation(root: Path, staged: Path, *, programs_only: bool = False) -> None:
     """Replace owned files, preserve additions, and roll back any failed move."""
     old, new = load_state(root), load_state(staged)
-    names = set(old["files"]) | set(new["files"]) | {STATE}
+    names = set(new["files"]) | {STATE}
+    if programs_only:
+        # Retain ownership and signatures of all untouched runtime and model files.
+        new["files"] = old["files"] | new["files"]
+        (staged / STATE).write_text(json.dumps(new, indent=2), encoding="utf-8")
+    else:
+        names.update(old["files"])
     # Detect edited managed files and new-file collisions before touching the installation.
     for name in sorted(names - {STATE}):
         target = safe_path(root, name)
@@ -194,7 +200,8 @@ def replace_installation(root: Path, staged: Path) -> None:
                 backup.rename(recovery)
                 raise RuntimeError(f"Rollback failed; original files are preserved in {recovery}") from rollback_error
             raise
-    remove_empty_directories(root)
+    if not programs_only:
+        remove_empty_directories(root)
 
 
 def uninstall(root: Path) -> None:

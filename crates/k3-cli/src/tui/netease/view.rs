@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -18,7 +16,7 @@ use crate::{
     },
 };
 
-use super::{LoginJob, NeteaseModal, NeteasePanel, NeteaseView};
+use super::{NeteaseModal, NeteasePanel, NeteaseView};
 
 pub(in crate::tui) fn draw_netease_sources(frame: &mut Frame, area: Rect, library: &MediaLibrary) {
     let Some(panel) = &library.netease else {
@@ -123,7 +121,7 @@ pub(in crate::tui) fn netease_song_label(song: &Song, selected: bool) -> String 
 }
 
 pub(in crate::tui) fn netease_sign_in_hint() -> &'static str {
-    "Press c to import Chrome login · i for QR"
+    "Press c to import Chrome login"
 }
 
 pub(in crate::tui) fn netease_download_busy_hint() -> &'static str {
@@ -131,7 +129,7 @@ pub(in crate::tui) fn netease_download_busy_hint() -> &'static str {
 }
 
 pub(in crate::tui) fn netease_session_expired_hint() -> &'static str {
-    "NetEase session expired · press c to import Chrome login · i for QR"
+    "NetEase session expired · press c to import Chrome login"
 }
 
 pub(in crate::tui) fn draw_netease_modal(frame: &mut Frame, library: &MediaLibrary) {
@@ -147,7 +145,6 @@ pub(in crate::tui) fn draw_netease_modal(frame: &mut Frame, library: &MediaLibra
     };
     match modal {
         NeteaseModal::Risk => draw_netease_risk(frame),
-        NeteaseModal::Login(job) => draw_netease_login(frame, job),
         NeteaseModal::Search(query) => draw_netease_search(frame, query),
         NeteaseModal::ConfirmDownload => {
             draw_netease_download_confirmation(frame, panel.selected_ids.len());
@@ -201,48 +198,6 @@ pub(in crate::tui) fn draw_netease_risk(frame: &mut Frame) {
                 .border_style(Style::default().fg(Color::Yellow)),
         )
         .wrap(Wrap { trim: false }),
-        popup,
-    );
-}
-
-pub(in crate::tui) fn draw_netease_login(frame: &mut Frame, job: &LoginJob) {
-    let qr_width = job
-        .qr_lines
-        .iter()
-        .map(|line| UnicodeWidthStr::width(line.as_str()))
-        .max()
-        .unwrap_or(1);
-    let width = u16::try_from(qr_width.saturating_add(4))
-        .unwrap_or(u16::MAX)
-        .clamp(24, frame.area().width.saturating_sub(2).max(1));
-    let height = u16::try_from(job.qr_lines.len().saturating_add(4))
-        .unwrap_or(u16::MAX)
-        .clamp(5, frame.area().height.saturating_sub(2).max(1));
-    let popup = centered_popup(frame.area(), width, height);
-    let mut lines = job
-        .qr_lines
-        .iter()
-        .cloned()
-        .map(Line::from)
-        .collect::<Vec<_>>();
-    let remaining = Duration::from_mins(3).saturating_sub(job.started.elapsed());
-    let status = if job.status.contains("expired") {
-        job.status.clone()
-    } else {
-        format!("{} · expires in {}s", job.status, remaining.as_secs())
-    };
-    lines.push(Line::from(status));
-    lines.push(Line::from("c import Chrome · r refresh · Esc cancel"));
-    frame.render_widget(Clear, popup);
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(
-                Block::default()
-                    .title(" Scan with NetEase Cloud Music ")
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Yellow)),
-            )
-            .wrap(Wrap { trim: false }),
         popup,
     );
 }

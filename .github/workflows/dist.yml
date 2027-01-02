@@ -61,6 +61,11 @@ jobs:
           PYTHONPATH: python/separator/src
         run: python3 -m unittest discover -s python/separator/tests -p test_model_downloads.py -v
 
+      - name: Test separation service and reported settings
+        env:
+          PYTHONPATH: python/separator/src
+        run: python3 -m unittest discover -s python/separator/tests -p test_service.py -v
+
       - name: Run tests
         run: cargo test --workspace --locked
 

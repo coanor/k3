@@ -1,0 +1,18 @@
+K3 pronunciation dictionaries
+
+The Jyutping table adapts rime-cantonese (revision ce0be9e) by the
+rime-cantonese contributors, via Vincent Tam's rust-canto 0.3.4.
+https://github.com/rime/rime-cantonese/tree/ce0be9e
+https://github.com/VincentTam/rust-canto
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+K3 selects one reading per entry, adds simplified forms using OpenCC
+TSCharacters 1.1.9 and compresses the character and phrase tables.
+OpenCC by BYVoid and contributors, Apache License 2.0 (OpenCC.txt).
+https://github.com/BYVoid/OpenCC/tree/ver.1.1.9
+
+The Japanese reading table is a compressed selection of surface forms
+and readings from MeCab IPADIC 2.7.0 (IPADIC.txt).
+https://Lindera.dev/mecab-ipadic-2.7.0-20250920.tar.gz
+Kana conversion uses wana_kana by Pascal Seitz (wana_kana.txt).
