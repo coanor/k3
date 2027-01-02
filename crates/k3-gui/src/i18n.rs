@@ -28,6 +28,7 @@ const TEMPLATES: &[&str] = &[
     "Lyrics search failed: {error}",
     "Saved lyrics: {artist} - {track} · {origin}",
     "Cannot save synchronized lyrics: {error}",
+    "Cannot update pronunciation: {error}",
     "Queued {count} audio file(s)",
     "{count} files: {names}",
     "{name}: another selected file has the same project name",

@@ -200,16 +200,16 @@ struct Dictionary {
 }
 
 impl Dictionary {
-    fn load(bytes: &[u8]) -> Self {
+    fn decompress(bytes: &[u8]) -> String {
         let mut text = String::new();
         ZlibDecoder::new(bytes)
             .read_to_string(&mut text)
             .expect("embedded dictionary");
-        let rows: Vec<_> = text
-            .leak()
-            .lines()
-            .filter_map(|s| s.split_once('\t'))
-            .collect();
+        text
+    }
+
+    fn index(text: &'static str) -> Self {
+        let rows: Vec<_> = text.lines().filter_map(|s| s.split_once('\t')).collect();
         let longest = rows
             .iter()
             .map(|(key, _)| key.chars().count())
@@ -235,8 +235,9 @@ impl Dictionary {
 }
 
 fn cantonese(line: &LyricsLine) -> Reading {
-    static DICT: LazyLock<Dictionary> =
-        LazyLock::new(|| Dictionary::load(include_bytes!("../assets/readings/jyutping.z")));
+    static TABLE: LazyLock<String> =
+        LazyLock::new(|| Dictionary::decompress(include_bytes!("../assets/readings/jyutping.z")));
+    static DICT: LazyLock<Dictionary> = LazyLock::new(|| Dictionary::index(&TABLE));
     let mut rest = line.text.as_str();
     let mut units = Vec::new();
     let mut found = false;
@@ -260,13 +261,17 @@ fn cantonese(line: &LyricsLine) -> Reading {
 }
 
 fn japanese(line: &LyricsLine, mode: Mode) -> Reading {
-    static DICT: LazyLock<Dictionary> =
-        LazyLock::new(|| Dictionary::load(include_bytes!("../assets/readings/kana.z")));
+    static TABLE: LazyLock<String> =
+        LazyLock::new(|| Dictionary::decompress(include_bytes!("../assets/readings/kana.z")));
+    static DICT: LazyLock<Dictionary> = LazyLock::new(|| Dictionary::index(&TABLE));
     let mut rest = line.text.as_str();
     let mut units = Vec::new();
+    let mut phrase = String::new();
+    let mut boundary = false;
     while let Some(first) = rest.chars().next() {
-        let (size, kana) = if let Some((phrase, reading)) = DICT.prefix(rest) {
-            (phrase.len(), reading)
+        let entry = DICT.prefix(rest);
+        let (size, kana) = if let Some((word, reading)) = entry {
+            (word.len(), reading)
         } else if is_kana(first) {
             // Keep small kana, gemination and vowel length with their syllable.
             let mut size = first.len_utf8();
@@ -291,10 +296,19 @@ fn japanese(line: &LyricsLine, mode: Mode) -> Reading {
         } else {
             kana.to_romaji()
         };
+        if !reading.is_empty() {
+            if !phrase.is_empty() && (boundary || entry.is_some()) {
+                phrase.push(' ');
+            }
+            phrase.push_str(&reading);
+        }
+        boundary = entry.is_some() || reading.is_empty();
         units.push((size, reading));
         rest = &rest[size..];
     }
-    align(line, units, "")
+    let mut aligned = align(line, units, "");
+    aligned.text = phrase;
+    aligned
 }
 
 // Intersect lexical and timing boundaries. A kanji compound can have one
@@ -366,6 +380,10 @@ mod tests {
         let kana = read(raw, Mode::Kana, "[00:01]hanabi");
         assert_eq!(kana[0].text, "はなび");
         assert_eq!(kana[1].text, "ねこ");
+        assert_eq!(
+            read("[00:01]今日 花火", Mode::Romaji, "")[0].text,
+            "kyou hanabi"
+        );
     }
 
     #[test]

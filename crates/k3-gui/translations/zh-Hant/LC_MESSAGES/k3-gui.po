@@ -715,6 +715,9 @@ msgstr "歌詞搜尋失敗：{error}"
 msgid "Saved lyrics: {artist} - {track} · {origin}"
 msgstr "已保存歌詞：{artist} - {track} · {origin}"
 
+msgid "Cannot update pronunciation: {error}"
+msgstr "無法更新讀音：{error}"
+
 msgid "Cannot save synchronized lyrics: {error}"
 msgstr "無法保存同步歌詞：{error}"
 

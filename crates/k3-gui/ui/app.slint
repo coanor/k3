@@ -1159,15 +1159,15 @@ export component K3Window inherits Window {
                     }
 
                     HorizontalLayout {
-                        height: 30px;
+                        height: 22px;
                         spacing: 4px;
                         if root.separation-panel-open || root.lyrics.length == 0: SectionLabel {
                             text: root.separation-panel-open ? Strings.song-preparation : Strings.lyric-cue;
                             vertical-alignment: center;
                         }
                         if !root.separation-panel-open && root.lyrics.length > 0: reading-select := ComboBox {
-                            width: 172px;
-                            height: 30px;
+                            width: 162px;
+                            height: 28px;
                             accessible-label: Strings.pronunciation;
                             model: [Strings.reading-auto, Strings.reading-off, Strings.jyutping, Strings.romaji, Strings.kana];
                             current-index <=> root.reading-mode;
@@ -1181,7 +1181,7 @@ export component K3Window inherits Window {
                             enabled: !root.loading && !root.reading-busy && !root.recording-active && root.edit-reading-index < 0;
                             clicked => {
                                 root.edit-reading-index = max(0, root.active-lyric);
-                                root.reading-draft = root.readings[root.edit-reading-index].text;
+                                root.reading-draft = root.edit-reading-index < root.readings.length ? root.readings[root.edit-reading-index].text : "";
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
@@ -1313,7 +1313,9 @@ export component K3Window inherits Window {
                                     init => { self.follow-current-lyric(); }
                                     changed following-current => { self.follow-current-lyric(); }
                                     changed follow-offset => { self.follow-current-lyric(); }
-                                    height: max(lyrics-list.minimum-row-height, max(lyric-measure.preferred-height, self.word-rows.length * (word-measure.preferred-height + self.annotation-height)) + self.line-reading-height + 20px + (self.countdown ? 8px : 0px));
+                                    height: max(lyrics-list.minimum-row-height,
+                                        max(lyric-measure.preferred-height, self.word-rows.length * (word-measure.preferred-height + self.annotation-height))
+                                        + self.line-reading-height + 18px + (self.countdown && self.reading != "" ? 8px : 0px));
                                     background: transparent;
 
                                     Rectangle {
