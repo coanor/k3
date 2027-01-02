@@ -286,6 +286,7 @@ export component K3Window inherits Window {
     in property <bool> cloud-cached;
     in property <bool> cloud-session;
     in property <string> cloud-status;
+    in property <string> cloud-profile-error;
     in property <string> cloud-progress;
     in property <string> cloud-task;
     in property <int> cloud-count;
@@ -2571,7 +2572,16 @@ export component K3Window inherits Window {
                         Button { enabled: root.cloud-count > 0; text: Strings.cancel; clicked => { root.cloud-command("cancel", ""); } }
                     }
                 }
-                Text { text: root.cloud-message; font-size: 12px; color: Tokens.muted; wrap: word-wrap; }
+                if root.cloud-form && root.cloud-profile-error != "": CopyableMessage {
+                    height: 72px;
+                    message: root.localize-message(root.cloud-profile-error, root.language-index);
+                    message-color: Tokens.danger;
+                    message-font-size: 12px;
+                    copy-requested(message) => { root.copy-message(message); }
+                }
+                if !root.cloud-form || root.cloud-profile-error == "": Text {
+                    text: root.cloud-message; font-size: 12px; color: Tokens.muted; wrap: word-wrap;
+                }
                 HorizontalLayout {
                     height: 36px;
                     spacing: 8px;

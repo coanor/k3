@@ -64,14 +64,65 @@ msgstr "路徑式定址"
 msgid "Read only"
 msgstr "唯讀"
 
-msgid "Save in system keychain"
-msgstr "存入系統鑰匙圈"
+msgid "Remember keys (plaintext JSON if keychain is unavailable)"
+msgstr "記住金鑰（系統鑰匙圈無法使用時以明文存入 JSON）"
 
 msgid "Credentials are available for this session only."
 msgstr "金鑰僅在本次執行期間有效。"
 
 msgid "Anyone with bucket access can read uploaded recordings."
 msgstr "具備儲存桶讀取權限的人可存取已上傳的錄音。"
+
+msgid "Check the access key ID, secret and region."
+msgstr "請檢查存取金鑰 ID、密鑰和區域。"
+
+msgid "Check the bucket name, endpoint and region."
+msgstr "請檢查儲存桶名稱、服務位址和區域。"
+
+msgid "Check permissions for this operation on the bucket and prefix."
+msgstr "請檢查目前金鑰對儲存桶和前綴是否具有此操作的權限。"
+
+msgid "The request timed out. Check the endpoint and network."
+msgstr "請求逾時。請檢查服務位址和網路。"
+
+msgid "TLS failed. Check the endpoint and its certificate."
+msgstr "TLS 連線失敗。請檢查服務位址和憑證。"
+
+msgid "Cannot connect. Check the endpoint, DNS and network."
+msgstr "無法連線。請檢查服務位址、DNS 和網路。"
+
+msgid "Cloud connection test failed."
+msgstr "雲端儲存連線測試失敗。"
+
+msgid "Enter an HTTPS endpoint without a bucket, path or query."
+msgstr "請輸入 HTTPS 服務位址，不含儲存桶名稱、路徑或查詢參數。"
+
+msgid "Enter a profile name of 1 to 80 characters."
+msgstr "請輸入 1 到 80 個字元的設定檔名稱。"
+
+msgid "Enter a valid bucket name without the endpoint."
+msgstr "請輸入有效的儲存桶名稱，不含服務位址。"
+
+msgid "Enter a region such as cn-hangzhou or us-east-1."
+msgstr "請輸入區域，例如 cn-hangzhou 或 us-east-1。"
+
+msgid "Check the folder prefix. Use a path such as k3/."
+msgstr "請檢查前綴，使用 k3/ 這樣的路徑。"
+
+msgid "GetObject returned different test data."
+msgstr "GetObject 讀取的測試資料與寫入內容不符。"
+
+msgid "The bucket did not enforce conditional writes."
+msgstr "儲存桶未執行條件寫入。"
+
+msgid "Enter both the access key ID and the secret access key."
+msgstr "請同時輸入存取金鑰 ID 和密鑰。"
+
+msgid "Cannot write the local cloud configuration."
+msgstr "無法寫入本機雲端儲存設定。"
+
+msgid "Cannot read the local cloud configuration."
+msgstr "無法讀取本機雲端儲存設定。"
 
 msgid "Test and activate"
 msgstr "測試並啟用"

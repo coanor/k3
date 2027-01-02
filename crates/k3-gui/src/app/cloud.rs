@@ -1,4 +1,4 @@
-//! Private JSON-lines bridge to the bundled, optional storage worker.
+//! Connect the native transfer queue to the desktop event loop.
 use super::{
     AppData, CloudChoice, GuiSettings, K3Window, Overlay, ProjectSummary, RecordingState,
     publish_projects,
@@ -7,12 +7,10 @@ use k3_core::{FileProjectRepository, ProjectRepository};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{
+    cell::OnceCell,
     collections::HashMap,
-    io::{BufRead, BufReader, Write},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
-    thread,
+    path::PathBuf,
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
@@ -136,6 +134,7 @@ fn load_profile(ui: &K3Window, name: &str) {
         return;
     };
     let Some(p) = profiles.get(name) else { return };
+    ui.set_cloud_profile_error(SharedString::default());
     ui.set_cloud_name(string(&p["name"]).into());
     ui.set_cloud_provider(i32::from(p["provider"] == "oss"));
     ui.set_cloud_bucket(string(&p["bucket"]).into());
@@ -158,6 +157,7 @@ fn profile(ui: &K3Window, op: &str) -> Value {
     ui.set_cloud_access(SharedString::default());
     ui.set_cloud_secret(SharedString::default());
     ui.set_cloud_session(false);
+    ui.set_cloud_profile_error(SharedString::default());
     ui.set_cloud_status("pending".into());
     cmd
 }
@@ -228,7 +228,7 @@ pub(super) fn install(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
     };
     let weak = ui.as_weak();
     let data = Arc::clone(data);
-    let sender = Mutex::new(None::<mpsc::Sender<Value>>);
+    let worker = OnceCell::new();
     ui.on_cloud_command(move |operation, argument| {
         let Some(ui) = weak.upgrade() else { return };
         let op = operation.as_str();
@@ -258,125 +258,22 @@ pub(super) fn install(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
             }
             _ => json!({"op":op}),
         };
-        let Ok(mut sender) = sender.lock() else {
-            return;
-        };
-        if sender
-            .as_ref()
-            .is_some_and(|tx| tx.send(value.clone()).is_ok())
-        {
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        if op != "scan"
-            && let Some(v) = scan(&data)
-        {
-            let _ = tx.send(v);
-        }
-        let _ = tx.send(value);
-        *sender = Some(tx);
-        let dir = dir.clone();
-        let weak = weak.clone();
-        let data = Arc::clone(&data);
-        thread::spawn(move || {
-            let _ = run_worker(&dir, rx, &weak, &data);
-            let _ = weak.upgrade_in_event_loop(|ui| ui.set_cloud_status("failed".into()));
+        let queue = worker.get_or_init(|| {
+            let weak = weak.clone();
+            let state = Arc::clone(&data);
+            let queue = k3_cloud::start(dir.clone(), move |message| {
+                let data = Arc::clone(&state);
+                let _ = weak.upgrade_in_event_loop(move |ui| event(&ui, &data, &message));
+            });
+            if op != "scan"
+                && let Some(scan) = scan(&data)
+            {
+                queue.send(scan);
+            }
+            queue
         });
+        queue.send(value);
     });
-}
-
-fn python() -> std::io::Result<Command> {
-    let exe = std::env::current_exe()?;
-    let root = exe
-        .parent()
-        .ok_or_else(|| std::io::Error::other("Missing package directory"))?;
-    let runtime = if cfg!(windows) {
-        "runtime/python/python.exe"
-    } else {
-        "runtime/python/bin/python3"
-    };
-    let mut command = if let Some(path) =
-        [root.join(runtime), root.join("../Resources").join(runtime)]
-            .into_iter()
-            .find(|p| p.is_file())
-    {
-        let mut cmd = Command::new(path);
-        cmd.arg("-I");
-        cmd
-    } else {
-        let mut cmd =
-            Command::new(std::env::var_os("K3_CLOUD_PYTHON").unwrap_or_else(|| "python3".into()));
-        cmd.arg("-P");
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/separator/src");
-        if src.is_dir() {
-            cmd.env("PYTHONPATH", src);
-        }
-        cmd
-    };
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    command.args(["-B", "-X", "utf8", "-m", "k3_separator.cloud"]);
-    Ok(command)
-}
-
-fn run_worker(
-    dir: &Path,
-    rx: mpsc::Receiver<Value>,
-    weak: &slint::Weak<K3Window>,
-    data: &Arc<Mutex<AppData>>,
-) -> std::io::Result<()> {
-    let mut child = python()?
-        .arg(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let input = Arc::new(Mutex::new(child.stdin.take().unwrap()));
-    let writer = Arc::clone(&input);
-    let stdout = child.stdout.take().unwrap();
-    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let finished = Arc::clone(&done);
-    thread::spawn(move || {
-        while !finished.load(std::sync::atomic::Ordering::Relaxed) {
-            match rx.recv_timeout(std::time::Duration::from_millis(250)) {
-                Ok(v) => {
-                    if !writer.lock().is_ok_and(|mut f| writeln!(f, "{v}").is_ok()) {
-                        break;
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(_) => break,
-            }
-        }
-    });
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if v["event"] == "validate" {
-            let ok = FileProjectRepository
-                .open(Path::new(string(&v["stage"])))
-                .is_ok();
-            if let Ok(mut input) = input.lock() {
-                writeln!(input, "{}", json!({"op":"validated","ok":ok}))?;
-            }
-            continue;
-        }
-        let state = Arc::clone(data);
-        if weak
-            .upgrade_in_event_loop(move |ui| event(&ui, &state, &v))
-            .is_err()
-        {
-            break;
-        }
-    }
-    done.store(true, std::sync::atomic::Ordering::Relaxed);
-    drop(input);
-    child.wait()?;
-    Ok(())
 }
 
 fn profiles(ui: &K3Window, v: &Value) {
@@ -426,6 +323,9 @@ fn event(ui: &K3Window, data: &Mutex<AppData>, v: &Value) {
             publish_projects(ui, data, ui.get_search_query().as_str());
         }
         "status" => {
+            if let Some(detail) = v["detail"].as_str() {
+                ui.set_cloud_profile_error(detail.into());
+            }
             if v["code"] == "session" {
                 ui.set_cloud_session(true);
             } else {

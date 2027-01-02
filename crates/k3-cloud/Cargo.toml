@@ -1,0 +1,39 @@
+[package]
+name = "k3-cloud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+k3-core = { path = "../k3-core" }
+pollster = "0.4"
+quick-xml = { version = "0.41", features = ["serialize"] }
+reqsign-aliyun-oss = "4.0.1"
+reqsign-aws-v4 = "4.1.0"
+reqsign-core = "4.1.0"
+reqsign-crypto-rustcrypto = { version = "2", default-features = false }
+rustls = { version = "0.23", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile.workspace = true
+thiserror.workspace = true
+ureq = "3.4"
+url = "2"
+uuid.workspace = true
+zstd = { version = "0.13", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[dev-dependencies]
+base64 = "0.22"
+
+[lints]
+workspace = true

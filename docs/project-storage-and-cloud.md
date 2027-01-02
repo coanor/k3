@@ -63,7 +63,8 @@ system trash for this cleanup.
 
 ### Phase 2 — Connections and transfer rules
 
-Cloud storage is off by default. K3 connects directly to S3-compatible storage
+Cloud storage is off by default. The Rust `k3-cloud` crate handles transfers
+independently of the Python separator. K3 connects directly to S3-compatible storage
 or native Alibaba Cloud OSS. Users supply their own bucket. Keep storage logic
 independent of the GUI. This release does not add cloud commands to the CLI or TUI.
 
@@ -78,9 +79,12 @@ reference. Support path-style addressing for S3-compatible endpoints.
 - Activate one profile at a time. Isolate indexes, transfer history, deletion
   markers and queued work by storage destination. Pause the previous profile's
   tasks on switch. Editing a destination must never redirect pending transfers.
-- Store credentials in macOS Keychain, Windows Credential Manager or Linux
-  Secret Service. If unavailable, allow session-only credentials. Never write
-  secrets to settings, manifests, logs, queue records or cloud objects.
+- When users choose to remember keys, prefer macOS Keychain, Windows Credential
+  Manager or Linux Secret Service. If saving there fails, store the pair in
+  plaintext under its profile reference in the local `cloud/profiles.json`
+  (mode `0600` on Unix). Remove that pair after a successful keychain save.
+  Keep session-only keys in memory. Exclude secrets from GUI events, project
+  manifests, logs, queue records and cloud objects.
 - Use HTTPS and inherit the bucket's encryption policy. K3 does not change
   bucket settings or apply client-side encryption. Anyone with read access to
   a prefix can retrieve the recordings in it. Use a separate bucket or prefix

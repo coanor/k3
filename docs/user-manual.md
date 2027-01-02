@@ -241,9 +241,14 @@ Choose **Read only** to prevent writes. S3 endpoints can use path-style addressi
 and connects. A writable bucket must support conditional writes. K3 writes and
 removes a small test object in the prefix.
 
-K3 uses the system keychain when available. If you choose session storage or the
-keychain is unavailable, enter the keys again after restarting K3. K3 inherits
-bucket encryption. Anyone with read access can retrieve your uploaded recordings.
+With **Remember keys** enabled, K3 tries the system keychain first. If that fails,
+K3 stores the keys **in plaintext** in `cloud/profiles.json` in the K3 configuration
+directory. Keep this file private. To remove the plaintext copy, enter the keys
+again and save the same profile once the keychain works. Clear **Remember keys**
+to use newly entered keys only for the current session.
+
+K3 inherits bucket encryption. Anyone with read access can retrieve your
+uploaded recordings.
 Use a private prefix and grant only the required list, read, write and delete permissions.
 
 - Right-click a local project and open **Project details → Upload**. Choose any
@@ -262,9 +267,8 @@ Use a private prefix and grant only the required list, read, write and delete pe
   cloud**. Cloud deletion leaves a marker that prevents stale uploads. A bucket
   with versioning may retain old data under its own retention policy.
 
-For a source build, install the dependencies from `python/separator/requirements-runtime.txt`
-in the worker environment and set `K3_CLOUD_PYTHON` to its Python executable.
-The GUI uses the packaged runtime automatically when present.
+The desktop app connects to OSS and S3 directly. Cloud storage works without Python
+or the optional stem separator.
 
 ## 5. Record yourself
 
