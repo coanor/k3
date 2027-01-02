@@ -338,6 +338,22 @@ Stop preview and change **TAKE FX** to rebuild only the selected recording's mix
 K3 preserves the original microphone recording and the preset for future takes.
 Wait for processing to finish before switching takes or recording again.
 
+### Microphone meters
+
+In the desktop app, start **Mic preview** or a recording. Sing the loudest
+line and check **Input peak**. It measures the selected input before effects,
+even when monitoring is off during recording. **CLIP** stays lit for about
+one second after a full-scale sample. Reduce the input gain on your mic,
+interface or system. Lowering the headphone volume cannot repair clipping.
+
+**Gain reduction** shows how much the monitor compressor turns the voice
+down. Clean and bypass read 0 dB. A dash means monitoring is off.
+
+**Monitor gap** means the headphone feed skipped audio. **Recording gap**
+means the recording lost frames. Check the take before moving on. Warnings
+remain until you stop preview or recording. If gaps recur, increase the
+audio buffer in your system or driver, for example from 128 to 256 frames.
+
 ### Custom vocal effects
 
 Open **Custom FX** in the rehearsal window or under **Settings → Recording levels**.

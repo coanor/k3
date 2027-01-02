@@ -10,7 +10,8 @@ case "$period" in
     *) echo "Usage: $0 [32|64|128|256|512]" >&2; exit 2 ;;
 esac
 
-cargo test --locked -p k3-app --lib --no-run
+# Exercise the optimized callback used by the distributed binaries.
+cargo test --release --locked -p k3-app --lib --no-run
 runtime=$(mktemp -d)
 export XDG_RUNTIME_DIR="$runtime" PIPEWIRE_RUNTIME_DIR="$runtime"
 export XDG_CONFIG_HOME="$runtime/config" PIPEWIRE_REMOTE=pipewire-0
@@ -42,5 +43,5 @@ for node in K3TestSink K3TestSource; do
         adapter.auto-port-config = { mode = dsp monitor = true position = preserve }
     }"
 done
-pw-jack -p "$period" cargo test --locked -p k3-app --lib recorder::linux::tests::virtual_ \
+pw-jack -p "$period" cargo test --release --locked -p k3-app --lib recorder::linux::tests::virtual_ \
     -- --ignored --test-threads=1 --nocapture

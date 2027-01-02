@@ -70,11 +70,26 @@ in these ways.
   new samples. Presets stay fixed during a take. The custom limiter acts
   on the vocal before mix gain. The real-time audit below remains open.
 
+The GUI samples atomic peaks every 50 ms. The selected mic feeds the input
+meter before mute and processing. The compressor reports its gain separately
+from the gate, limiter and monitor volume. Stream counters distinguish monitor
+starvation or overflow from lost recording frames. Capture diagnostics split
+the latter by device clock discontinuities, an empty capture pool and a full
+writer queue. The next packet still carries the total gap for timeline repair.
+
+JACK and ASIO compute the playback time origin once per block and carry
+fractional nanoseconds between frames. JACK reserves capture storage before
+starting. CPAL still allocates dry packets. With split clocks the monitor tap
+publishes complete batches. After each starvation the consumer reserves
+one more packet of input, up to 20 ms, without reducing a larger configured
+prefill. Muting resets the prefill.
+
 On Linux, [`scripts/verify-monitor.sh 128`](../scripts/verify-monitor.sh)
-starts a private PipeWire server with two virtual sinks. The JACK probe sends
-an impulse into input two, records the stereo output, and compares it with
-the offline processor. This checks routing and sample values. Physical
-round-trip latency requires a hardware loopback.
+runs release tests on a private PipeWire server with two virtual sinks.
+The JACK probe sends an impulse into input two, compares the stereo return
+with the offline processor and reports the first audible return in frames
+and microseconds for preview and recording. This interval includes virtual
+routing. Physical round-trip latency requires a hardware loopback.
 
 ## Where the audio goes
 

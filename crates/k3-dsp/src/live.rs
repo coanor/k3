@@ -19,6 +19,7 @@ pub(super) struct Dynamics {
     compressor: Envelope,
     de_esser: Envelope,
     compression: f32,
+    pub(super) compressor_gain: f32,
     de_ess_limit: f32,
 }
 
@@ -33,6 +34,7 @@ impl Dynamics {
             compressor: Envelope::new(hz, 0.008, 0.120),
             de_esser: Envelope::new(hz, 0.001, 0.060),
             compression: 2.0 / 3.0,
+            compressor_gain: 1.0,
             de_ess_limit: 0.5,
         }
     }
@@ -42,6 +44,7 @@ impl Dynamics {
         self.presence.reset();
         self.sibilance.reset();
         self.compressor.peak = 0.0;
+        self.compressor_gain = 1.0;
         self.de_esser.peak = 0.0;
     }
 
@@ -55,6 +58,7 @@ impl Dynamics {
         } else {
             1.0
         };
+        self.compressor_gain = gain;
         let hiss = self.de_esser.follow(high);
         let de_ess = (0.1 / hiss.max(0.1)).max(self.de_ess_limit);
         voice.map(|x| x * gain * de_ess)

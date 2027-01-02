@@ -150,6 +150,14 @@ impl GuiRecordingController {
     }
 
     #[must_use]
+    pub fn take_meter(&self) -> Option<crate::VocalMeter> {
+        self.preview
+            .as_ref()
+            .map(|preview| preview.control.take_meter())
+            .or_else(|| self.active.as_ref().map(|take| take.recorder.take_meter()))
+    }
+
+    #[must_use]
     pub fn is_recording(&self) -> bool {
         self.active.is_some()
     }

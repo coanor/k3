@@ -22,7 +22,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::{
     AudioPlayer, AudioRecorder, CaptureState, InputStream, Monitor, duplex_clock::DuplexClock,
-    frame_duration, packet_sink,
+    packet_sink,
 };
 use crate::rodio_player::OutputClock;
 
@@ -68,7 +68,7 @@ impl Route {
 struct Block {
     samples: Vec<f32>,
     capture: Instant,
-    missed: u64,
+    missed: super::MissedFrames,
 }
 
 struct Render {
@@ -79,7 +79,7 @@ struct Render {
     rate: u32,
     free: Consumer<Vec<f32>>,
     send: Producer<Block>,
-    missed: u64,
+    missed: super::MissedFrames,
     last: Option<u32>,
     position: u64,
 }
@@ -100,13 +100,23 @@ impl Render {
         let (capture, output, gap) =
             self.timeline
                 .switch(Instant::now(), Some(self.position), u64::from(frames));
-        self.missed += gap;
+        self.missed.clock += gap;
         if let Ok(mut samples) = self.free.pop() {
-            samples.resize(frames as usize * inputs.len(), 0.0);
-            for (ch, port) in inputs.iter().enumerate() {
-                let data = port.as_slice(ps);
-                for (frame, sample) in samples.chunks_exact_mut(inputs.len()).zip(data) {
-                    frame[ch] = *sample;
+            let first = inputs[0].as_slice(ps);
+            if inputs.len() == 1 {
+                samples.clear();
+                samples.extend_from_slice(first);
+            } else {
+                let second = inputs[1].as_slice(ps);
+                samples.resize(first.len() * 2, 0.0);
+                for ((frame, &l), &r) in samples
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(first)
+                    .zip(second)
+                {
+                    *frame = [l, r];
                 }
             }
             // One slot per vector in the pool, so a free vector always
@@ -114,17 +124,16 @@ impl Render {
             let _ = self.send.push(Block {
                 samples,
                 capture,
-                missed: self.missed,
+                missed: std::mem::take(&mut self.missed),
             });
-            self.missed = 0;
         } else {
-            self.missed += u64::from(frames);
+            self.missed.pool += u64::from(frames);
         }
         let mic_left = inputs[0].as_slice(ps);
         let mic_right = inputs[inputs.len() - 1].as_slice(ps);
+        let mut cursor = self.clock.block(output, self.rate);
         for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
-            self.clock
-                .set_frame(output + frame_duration(i as u64, self.rate));
+            cursor.mark_frame();
             let backing = [
                 self.samples.next().unwrap_or_default(),
                 self.samples.next().unwrap_or_default(),
@@ -293,7 +302,9 @@ impl Graph {
         let (mut recycle, free) = RingBuffer::new(QUEUE);
         let (send, mut blocks) = RingBuffer::<Block>::new(QUEUE);
         for _ in 0..QUEUE {
-            let _ = recycle.push(Vec::with_capacity(channels * MAX_FRAMES));
+            let mut samples = Vec::with_capacity(channels * MAX_FRAMES);
+            samples.resize(channels * self.timing.buffer_frames as usize, 0.0);
+            let _ = recycle.push(samples);
         }
         let timeline = DuplexClock::new(
             rate,
@@ -314,7 +325,7 @@ impl Graph {
                 rate,
                 free,
                 send,
-                missed: 0,
+                missed: super::MissedFrames::default(),
                 last: None,
                 position: 0,
             })))
@@ -560,7 +571,7 @@ mod tests {
                 ],
             },
         );
-        preview
+        let control = preview
             .start_preview(crate::MonitorConfig {
                 enabled: true,
                 level: 100,
@@ -572,20 +583,28 @@ mod tests {
         probe.toggle();
         thread::sleep(Duration::from_millis(450));
         let path = dir.path().join("headphones.wav");
-        headphones.stop_on_timeline(&path).unwrap();
-        let audio = hound::WavReader::open(path)
-            .unwrap()
-            .samples::<f32>()
+        let result = headphones.stop_on_timeline(&path).unwrap();
+        assert!(result.warning.is_none(), "{:?}", result.warning);
+        assert!(control.take_meter().input_peak > 0.01);
+        let reader = hound::WavReader::open(path).unwrap();
+        let rate = reader.spec().sample_rate;
+        let audio = reader
+            .into_samples::<f32>()
             .collect::<std::result::Result<Vec<_>, _>>()
             .unwrap();
-        assert!(
-            audio
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .any(|s| s[0].abs() > 0.001 && s[1].abs() > 0.001),
-            "no microphone signal in headphones before recording"
-        );
+        report_monitor_return(audio.as_chunks::<2>().0, rate, "preview");
+    }
+
+    // The probe generates its impulse 100 ms into its own transport. Its
+    // aligned recording sees the return through the monitor and both virtual sinks.
+    fn report_monitor_return(audio: &[[f32; 2]], rate: u32, mode: &str) {
+        let arrival = audio
+            .iter()
+            .position(|s| s[0].abs() > 0.01 && s[1].abs() > 0.01)
+            .expect("no microphone signal in both headphones");
+        let offset = i64::try_from(arrival).unwrap() - i64::from(rate / 10);
+        let micros = offset * 1_000_000 / i64::from(rate);
+        println!("Virtual {mode} return at {rate} Hz: {offset} frames ({micros} us)");
     }
 
     #[test]
@@ -639,6 +658,7 @@ mod tests {
         player.toggle();
         probe.toggle();
         thread::sleep(Duration::from_millis(450));
+        let peak = recorder.take_meter().input_peak;
         let read = |capture: AudioRecorder, root: &Path| {
             let path = root.join("aligned.wav");
             let result = capture.stop_on_timeline(&path).unwrap();
@@ -655,7 +675,10 @@ mod tests {
         let (_, wet) = read(headphones, probe_dir.path());
         let dry = dry.as_chunks::<2>().0;
         let wet = wet.as_chunks::<2>().0;
+        report_monitor_return(wet, rate, "recording");
         assert!(dry.iter().all(|s| s[0].abs() < 1e-6));
+        let dry_peak = dry.iter().map(|s| s[1].abs()).fold(0.0, f32::max);
+        assert!((peak - dry_peak).abs() < 1e-6);
         let onset = dry.iter().position(|s| s[1].abs() > 1e-6).unwrap();
         let heard = wet.iter().position(|s| s[0].abs() > 1e-6).unwrap();
         let mut reference = k3_dsp::VocalChain::live(rodio::SampleRate::new(rate).unwrap());

@@ -222,6 +222,11 @@ You can close Settings and play a song while listening. Press `M` in the
 rehearsal window to start or stop preview. Starting a take ends preview
 and uses **Monitor while recording**.
 
+Watch **Input peak** while singing the loudest line. If **CLIP** lights up,
+lower the input gain on the microphone, interface or system. The meter
+keeps working during recording with monitoring off. See the
+[meter guide](docs/user-manual.md#microphone-meters) for gap warnings.
+
 In the TUI, press `Shift+M` before recording to cycle effects for the next take.
 Press `m` to toggle monitoring. To apply Live to a selected take, press
 `e` then `6`. Library mode reads `recording.default_effect` and

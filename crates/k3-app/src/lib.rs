@@ -42,7 +42,7 @@ pub use lyrics_download::{
     save_lyrics_choice, save_project_lyrics,
 };
 pub use mix::{ensure_take_render, render_and_save_take, render_recorded_take, render_take_mix};
-pub use monitor::{MonitorConfig, MonitorControl, MonitorInput, MonitorTap};
+pub use monitor::{MonitorConfig, MonitorControl, MonitorInput, MonitorTap, VocalMeter};
 pub use playback::{
     AudioCommand, AudioSnapshot, PlaybackBackend, PlaybackCommand, PlaybackEngine, PlaybackService,
     PlaybackServiceError, PlaybackSnapshot, PlaybackStatus,

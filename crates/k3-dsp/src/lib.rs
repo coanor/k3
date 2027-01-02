@@ -131,6 +131,16 @@ impl VocalChain {
         }
     }
 
+    /// Linear compressor gain for the last frame, excluding the gate, de-esser and limiter.
+    #[must_use]
+    pub fn compressor_gain(&self) -> f32 {
+        match (&self.tuner, &self.dynamics) {
+            (Some(tuner), _) => tuner.compressor_gain(),
+            (_, Some(dynamics)) => dynamics.compressor_gain,
+            _ => 1.0,
+        }
+    }
+
     /// No lookahead. Delay and reverb affect only the wet path.
     #[must_use]
     pub fn process(&mut self, mut input: Stereo) -> Stereo {

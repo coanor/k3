@@ -69,12 +69,44 @@ pub(crate) struct OutputClock {
     frame_ns: AtomicU64,
 }
 
+/// Advance the sample timestamp without building an Instant or dividing per frame.
+/// Carry the fractional nanoseconds so the last frame stays sample accurate.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) struct OutputBlock<'a> {
+    cursor: &'a AtomicU64,
+    ns: u64,
+    step: u64,
+    fraction: u64,
+    remainder: u64,
+    rate: u64,
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+impl OutputBlock<'_> {
+    pub(crate) fn mark_frame(&mut self) {
+        self.cursor.store(self.ns, Ordering::Relaxed);
+        self.ns += self.step;
+        self.remainder += self.fraction;
+        if self.remainder >= self.rate {
+            self.remainder -= self.rate;
+            self.ns += 1;
+        }
+    }
+}
+
 impl OutputClock {
-    #[cfg(any(windows, target_os = "linux"))]
-    pub(crate) fn set_frame(&self, at: Instant) {
-        let ns =
-            u64::try_from(at.saturating_duration_since(self.origin).as_nanos()).unwrap_or(u64::MAX);
-        self.frame_ns.store(ns, Ordering::Relaxed);
+    #[cfg(any(windows, target_os = "linux", test))]
+    pub(crate) fn block(&self, at: Instant, rate: u32) -> OutputBlock<'_> {
+        let rate = u64::from(rate);
+        OutputBlock {
+            cursor: &self.frame_ns,
+            ns: u64::try_from(at.saturating_duration_since(self.origin).as_nanos())
+                .unwrap_or_default(),
+            step: 1_000_000_000 / rate,
+            fraction: 1_000_000_000 % rate,
+            remainder: 0,
+            rate,
+        }
     }
 
     fn new() -> Self {
@@ -583,6 +615,23 @@ mod tests {
         sync::{Arc, Mutex},
         time::Duration,
     };
+
+    #[test]
+    fn duplex_clock_preserves_each_frame_time_across_buffer_sizes() {
+        let clock = OutputClock::new();
+        for rate in [44_100, 48_000, 96_000] {
+            for offset in [0, 1_023_456_789] {
+                let mut block = clock.block(clock.origin + Duration::from_nanos(offset), rate);
+                for frame in 0..8192 {
+                    block.mark_frame();
+                    assert_eq!(
+                        clock.frame_ns.load(Ordering::Relaxed),
+                        offset + frame * 1_000_000_000 / u64::from(rate)
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn timestamps_first_unpaused_source_frame_even_during_silence() {

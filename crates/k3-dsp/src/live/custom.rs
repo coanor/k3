@@ -159,6 +159,14 @@ pub(crate) struct Tuner {
 }
 
 impl Tuner {
+    pub(crate) fn compressor_gain(&self) -> f32 {
+        if self.current.bypass {
+            1.0
+        } else {
+            self.current.dynamics.compressor_gain
+        }
+    }
+
     pub(crate) fn new(rate: NonZeroU32, current: PreparedVoice) -> Self {
         let frames = u16::try_from(rate.get() / 100).unwrap_or(u16::MAX).max(1);
         Self {

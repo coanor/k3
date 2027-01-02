@@ -43,6 +43,44 @@ use timeline::{CaptureLog, Change, Stamp};
 
 const WRITER_QUEUE_DEPTH: usize = 64;
 
+/// Frame counts pass through the duplex queue with the next good block.
+#[derive(Clone, Copy, Default)]
+struct MissedFrames {
+    clock: u64,
+    pool: u64,
+}
+
+#[derive(Default)]
+struct CaptureLoss {
+    clock: AtomicU64,
+    pool: AtomicU64,
+    writer: AtomicU64,
+}
+
+impl CaptureLoss {
+    fn total(&self) -> u64 {
+        self.clock.load(Ordering::Relaxed)
+            + self.pool.load(Ordering::Relaxed)
+            + self.writer.load(Ordering::Relaxed)
+    }
+
+    fn warning(&self, error: Option<String>) -> Option<String> {
+        if self.total() == 0 {
+            return error;
+        }
+        let reason = format!(
+            "Dropped recording frames (device clock {}, capture queue {}, disk queue {})",
+            self.clock.load(Ordering::Relaxed),
+            self.pool.load(Ordering::Relaxed),
+            self.writer.load(Ordering::Relaxed),
+        );
+        Some(match error {
+            Some(error) => format!("{reason}. {error}"),
+            None => reason,
+        })
+    }
+}
+
 enum WriterMessage {
     Samples(Vec<f32>, Stamp),
     Finish,
@@ -111,7 +149,7 @@ struct CaptureState {
     epoch: Option<StreamEpoch>,
     first_capture: Arc<CaptureTimes>,
     sender: SyncSender<WriterMessage>,
-    overrun: Arc<AtomicBool>,
+    loss: Arc<CaptureLoss>,
     captured_samples: Arc<AtomicU64>,
     pause: Arc<PauseGate>,
     stream_error: Arc<Mutex<Option<String>>>,
@@ -297,7 +335,7 @@ pub struct AudioRecorder {
     sender: SyncSender<WriterMessage>,
     writer: JoinHandle<Result<CaptureLog, String>>,
     changes: Vec<Change>,
-    overrun: Arc<AtomicBool>,
+    loss: Arc<CaptureLoss>,
     stream_error: Arc<Mutex<Option<String>>>,
     device: String,
     sample_rate: u32,
@@ -445,7 +483,7 @@ impl AudioRecorder {
         let (sender, receiver) = mpsc::sync_channel(WRITER_QUEUE_DEPTH);
         let writer_thread = thread::spawn(move || spool_capture(writer, &receiver, channels));
 
-        let overrun = Arc::new(AtomicBool::new(false));
+        let loss = Arc::new(CaptureLoss::default());
         let captured_samples = Arc::new(AtomicU64::new(0));
         let pause = Arc::new(PauseGate::default());
         let stream_error = Arc::new(Mutex::new(None));
@@ -455,7 +493,7 @@ impl AudioRecorder {
                 epoch: monitor_player.and_then(AudioPlayer::epoch),
                 first_capture: Arc::clone(&first_capture),
                 sender: sender.clone(),
-                overrun: Arc::clone(&overrun),
+                loss: Arc::clone(&loss),
                 captured_samples: Arc::clone(&captured_samples),
                 pause: Arc::clone(&pause),
                 stream_error: Arc::clone(&stream_error),
@@ -482,7 +520,7 @@ impl AudioRecorder {
             sender,
             writer: writer_thread,
             changes: Vec::new(),
-            overrun,
+            loss,
             stream_error,
             device,
             sample_rate,
@@ -503,6 +541,16 @@ impl AudioRecorder {
         if let Some(control) = &self.monitor_control {
             control.set_level(percent);
         }
+    }
+
+    pub(crate) fn take_meter(&self) -> crate::VocalMeter {
+        let mut meter = self
+            .monitor_control
+            .as_ref()
+            .map(MonitorControl::take_meter)
+            .unwrap_or_default();
+        meter.capture_frames_lost = self.loss.total();
+        meter
     }
 
     pub fn set_monitoring(&self, enabled: bool) {
@@ -603,15 +651,7 @@ impl AudioRecorder {
             .lock()
             .map_err(|_| "recording error state is poisoned")?
             .take();
-        let mut warning = match (
-            self.overrun.load(Ordering::Relaxed),
-            stream_error.as_deref(),
-        ) {
-            (true, Some(error)) => Some(format!("audio buffers were dropped; {error}")),
-            (true, None) => Some("audio buffers were dropped during recording".into()),
-            (false, Some(error)) => Some(error.to_owned()),
-            (false, None) => None,
-        };
+        let mut warning = self.loss.warning(stream_error);
         let mut timing =
             recording_timing(self.first_capture.median(), self.playback_start.as_deref());
         timing.asio = asio;
@@ -783,7 +823,7 @@ where
             if let Some(monitor) = &mut monitor {
                 monitor.send(&samples);
             }
-            submit(samples, capture, arrival, 0);
+            submit(samples, capture, arrival, MissedFrames::default());
         },
         move |error| {
             if let Ok(mut state) = error_state.lock() {
@@ -800,11 +840,11 @@ fn packet_sink(
     state: CaptureState,
     channels: u64,
     rate: u32,
-) -> impl FnMut(Vec<f32>, Option<Instant>, Instant, u64) {
+) -> impl FnMut(Vec<f32>, Option<Instant>, Instant, MissedFrames) {
     let CaptureState {
         first_capture,
         sender,
-        overrun,
+        loss,
         captured_samples,
         pause,
         ..
@@ -813,10 +853,11 @@ fn packet_sink(
     let mut lost_frames = 0;
     let mut resumed = false;
     move |samples, capture, arrival, skipped| {
-        if skipped != 0 {
-            lost_frames += skipped;
+        if skipped.clock != 0 || skipped.pool != 0 {
+            lost_frames += skipped.clock + skipped.pool;
             collected = CLOCK_PACKETS;
-            overrun.store(true, Ordering::Relaxed);
+            loss.clock.fetch_add(skipped.clock, Ordering::Relaxed);
+            loss.pool.fetch_add(skipped.pool, Ordering::Relaxed);
         }
         let stamp = Stamp {
             capture,
@@ -863,7 +904,8 @@ fn packet_sink(
             Err(TrySendError::Full(_)) => {
                 collected = CLOCK_PACKETS;
                 lost_frames += sample_count / channels;
-                overrun.store(true, Ordering::Relaxed);
+                loss.writer
+                    .fetch_add(sample_count / channels, Ordering::Relaxed);
             }
             Err(TrySendError::Disconnected(_)) => {}
         }
@@ -915,6 +957,46 @@ mod tests {
     };
     use rodio::cpal::{InputStreamTimestamp, StreamInstant};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn separate_loss_counts_preserve_the_total_gap_on_the_next_packet() {
+        use super::{CaptureLoss, CaptureState, MissedFrames, WriterMessage, packet_sink};
+        use std::sync::{Arc, mpsc};
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let loss = Arc::new(CaptureLoss::default());
+        let state = CaptureState {
+            first_capture: Arc::default(),
+            epoch: None,
+            sender,
+            loss: Arc::clone(&loss),
+            captured_samples: Arc::default(),
+            pause: Arc::default(),
+            stream_error: Arc::default(),
+        };
+        let mut submit = packet_sink(state, 2, 48_000);
+        let now = Instant::now();
+        submit(vec![0.0; 8], None, now, MissedFrames::default());
+        assert!(loss.warning(None).is_none());
+        submit(
+            vec![0.0; 8],
+            None,
+            now,
+            MissedFrames {
+                clock: 128,
+                pool: 64,
+            },
+        );
+        let _ = receiver.recv().unwrap();
+        submit(vec![0.0; 8], None, now, MissedFrames::default());
+        let WriterMessage::Samples(_, stamp) = receiver.recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(stamp.lost_frames, 196);
+        assert_eq!(loss.total(), 196);
+        let message = loss.warning(Some("device offline".into())).unwrap();
+        assert!(message.contains("device clock 128, capture queue 64, disk queue 4"));
+        assert!(message.contains("device offline"));
+    }
 
     #[test]
     fn capture_keeps_the_device_rate_and_channels_at_high_precision() {

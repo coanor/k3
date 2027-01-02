@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -24,6 +24,45 @@ pub enum MonitorInput {
     Stereo,
     Left,
     Right,
+}
+
+impl MonitorInput {
+    fn route(self, input: Stereo) -> Stereo {
+        match self {
+            Self::Stereo => input,
+            Self::Left => [input[0]; 2],
+            Self::Right => [input[1]; 2],
+        }
+        .map(|x| if x.is_finite() { x } else { 0.0 })
+    }
+}
+
+/// Peaks since the last meter read. Counters cover the entire stream.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VocalMeter {
+    pub input_peak: f32,
+    pub compression_db: f32,
+    pub capture_frames_lost: u64,
+    pub monitor_frames_lost: usize,
+    pub monitor_underruns: usize,
+}
+
+/// Positive finite floats sort by their unsigned bits. Avoid a contended
+/// read-modify-write on frames below the most recent peak.
+#[derive(Default)]
+struct Peak(AtomicU32);
+
+impl Peak {
+    fn observe(&self, amplitude: f32) {
+        let bits = amplitude.to_bits();
+        if bits > self.0.load(Relaxed) {
+            self.0.fetch_max(bits, Relaxed);
+        }
+    }
+
+    fn take(&self) -> f32 {
+        f32::from_bits(self.0.swap(0, Relaxed))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -47,6 +86,9 @@ impl MonitorConfig {
 }
 
 struct Controls {
+    input_peak: Peak,
+    reduction: Peak,
+    packet_frames: AtomicUsize,
     // Only control-side writers share this lock. The callback owns the reader.
     tuning: Option<(SampleRate, Mutex<triple_buffer::Input<PreparedVoice>>)>,
     // Odd generations are enabled. A fast off/on must also discard old audio.
@@ -61,6 +103,18 @@ struct Controls {
 pub struct MonitorControl(Arc<Controls>);
 
 impl MonitorControl {
+    #[must_use]
+    pub fn take_meter(&self) -> VocalMeter {
+        let gain = 1.0 - self.0.reduction.take();
+        VocalMeter {
+            input_peak: self.0.input_peak.take(),
+            compression_db: -20.0 * gain.max(1e-6).log10(),
+            capture_frames_lost: 0,
+            monitor_frames_lost: self.dropped_frames(),
+            monitor_underruns: self.underruns(),
+        }
+    }
+
     pub(crate) fn tune(&self, settings: VocalSettings) {
         if let Some((rate, writer)) = &self.0.tuning
             && let Ok(mut writer) = writer.lock()
@@ -127,6 +181,9 @@ impl Monitor {
             _ => (None, None),
         };
         let control = MonitorControl(Arc::new(Controls {
+            input_peak: Peak::default(),
+            reduction: Peak::default(),
+            packet_frames: AtomicUsize::new(0),
             tuning: writer,
             generation: AtomicUsize::new(generation),
             closed: AtomicBool::new(false),
@@ -168,19 +225,22 @@ impl Monitor {
         }
         let target = self.control.gain();
         self.gain += (target - self.gain).clamp(-self.step, self.step);
-        let routed = match self.input {
-            MonitorInput::Stereo => input,
-            MonitorInput::Left => [input[0]; 2],
-            MonitorInput::Right => [input[1]; 2],
-        };
-        self.chain
-            .process(routed.map(|x| if x.is_finite() { x } else { 0.0 }))
-            .map(|sample| (sample * self.gain).clamp(-1.0, 1.0))
+        let voice = self.chain.process(input);
+        self.control
+            .0
+            .reduction
+            .observe(1.0 - self.chain.compressor_gain());
+        voice.map(|sample| (sample * self.gain).clamp(-1.0, 1.0))
     }
 
     #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn mix(&mut self, backing: Stereo, input: Stereo) -> Stereo {
         self.sync();
+        let input = self.input.route(input);
+        self.control
+            .0
+            .input_peak
+            .observe(input[0].abs().max(input[1].abs()));
         if self.generation.is_multiple_of(2) {
             return backing;
         }
@@ -195,6 +255,7 @@ impl Monitor {
 /// Capture-side handle. The dry writer keeps all original input channels.
 pub struct MonitorTap {
     producer: rtrb::Producer<(usize, Stereo)>,
+    input: MonitorInput,
     channels: usize,
     control: MonitorControl,
 }
@@ -210,17 +271,27 @@ impl MonitorTap {
     {
         use rodio::cpal::Sample;
         let generation = self.control.0.generation.load(Relaxed);
-        if generation.is_multiple_of(2) {
-            return;
-        }
-        let mut frames = samples.chunks_exact(self.channels);
-        while let Some(frame) = frames.next() {
-            let stereo = [frame[0], frame[self.channels.min(2) - 1]].map(f32::from_sample);
-            if self.producer.push((generation, stereo)).is_err() {
-                self.control.0.dropped.fetch_add(1 + frames.len(), Relaxed);
-                break;
+        let mut peak = 0.0_f32;
+        let mut frames = samples.chunks_exact(self.channels).map(|frame| {
+            let pair = [frame[0], frame[self.channels.min(2) - 1]].map(f32::from_sample);
+            let routed = self.input.route(pair);
+            peak = peak.max(routed[0].abs()).max(routed[1].abs());
+            (generation, routed)
+        });
+        if !generation.is_multiple_of(2) && frames.len() > 0 {
+            self.control.0.packet_frames.store(frames.len(), Relaxed);
+            // Publish one contiguous batch per callback, including at ring wrap.
+            let count = frames.len().min(self.producer.slots());
+            if let Ok(chunk) = self.producer.write_chunk_uninit(count) {
+                chunk.fill_from_iter(&mut frames);
+            }
+            if frames.len() > 0 {
+                self.control.0.dropped.fetch_add(frames.len(), Relaxed);
             }
         }
+        // Keep capture metering independent of playback, mute and queue capacity.
+        frames.for_each(drop);
+        self.control.0.input_peak.observe(peak);
     }
 }
 
@@ -228,6 +299,7 @@ pub(crate) struct LiveMonitorSource {
     consumer: rtrb::Consumer<(usize, Stereo)>,
     monitor: Monitor,
     prefill: usize,
+    initial_prefill: usize,
     started: bool,
     right: Option<f32>,
     dropped: usize,
@@ -244,6 +316,7 @@ pub(crate) fn queued(
     let (producer, consumer) = rtrb::RingBuffer::new(capacity);
     let tap = MonitorTap {
         producer,
+        input: monitor.input,
         channels: usize::from(channels.max(1)),
         control: monitor.control.clone(),
     };
@@ -253,6 +326,7 @@ pub(crate) fn queued(
             consumer,
             monitor,
             prefill,
+            initial_prefill: prefill,
             started: false,
             right: None,
             dropped: 0,
@@ -264,6 +338,7 @@ impl LiveMonitorSource {
     fn frame(&mut self) -> Stereo {
         if self.monitor.sync() {
             self.started = false;
+            self.prefill = self.initial_prefill;
         }
         let generation = self.monitor.generation;
         let dropped = self.monitor.control.dropped_frames();
@@ -298,6 +373,13 @@ impl LiveMonitorSource {
             }
             Err(_) => {
                 self.monitor.control.0.underruns.fetch_add(1, Relaxed);
+                // Allow one more packet of jitter on each retry, even for
+                // short packets. Never lower an explicit larger prefill.
+                let packet = self.monitor.control.0.packet_frames.load(Relaxed);
+                let limit = self
+                    .initial_prefill
+                    .max(self.monitor.rate.get() as usize / 50);
+                self.prefill = self.prefill.max(packet).saturating_add(packet).min(limit);
                 self.monitor.chain.reset();
                 self.started = false;
                 [0.0; 2]
@@ -354,6 +436,96 @@ mod tests {
 
     fn frame(source: &mut LiveMonitorSource) -> Stereo {
         [source.next().unwrap(), source.next().unwrap()]
+    }
+
+    #[test]
+    fn raw_input_meter_follows_the_route_even_with_monitoring_off() {
+        let mut direct = monitor(VocalEffectPreset::Live, MonitorInput::Right);
+        direct.control.set_enabled(false);
+        assert_eq!(direct.mix([0.25; 2], [1.0, -0.125]), [0.25; 2]);
+        let reading = direct.control.take_meter();
+        assert_eq!(reading.input_peak.to_bits(), 0.125_f32.to_bits());
+        assert!(reading.compression_db.abs() < f32::EPSILON);
+        assert_eq!(direct.control.take_meter().input_peak.to_bits(), 0);
+
+        let (mut tap, mut source) = queued(4, direct, 0);
+        tap.send_typed(&[0i16, 32767, 0, 0, 0, 1, 0, 0]);
+        assert!(tap.control.take_meter().input_peak >= 32767.0 / 32768.0);
+        tap.send(&[1.0, f32::NAN, 1.0, 1.0]);
+        assert_eq!(tap.control.take_meter().input_peak.to_bits(), 0);
+        assert_eq!(frame(&mut source), [0.0; 2]);
+        assert_eq!(tap.control.underruns(), 0);
+    }
+
+    #[test]
+    fn compressor_readout_excludes_volume_and_bypass() {
+        for preset in [
+            VocalEffectPreset::Live,
+            VocalEffectPreset::Clean,
+            VocalEffectPreset::Custom(VocalSettings::default()),
+            VocalEffectPreset::Custom(VocalSettings {
+                bypass: true,
+                ..VocalSettings::default()
+            }),
+        ] {
+            let mut mic = monitor(preset, MonitorInput::Stereo);
+            mic.control.set_level(0);
+            for n in 0..4800 {
+                let input = if n % 100 < 50 { 0.75 } else { -0.75 };
+                let _ = mic.mix([0.0; 2], [input; 2]);
+            }
+            let reading = mic.control.take_meter();
+            assert_eq!(reading.input_peak.to_bits(), 0.75_f32.to_bits());
+            if matches!(
+                preset,
+                VocalEffectPreset::Live
+                    | VocalEffectPreset::Custom(VocalSettings { bypass: false, .. })
+            ) {
+                assert!((8.0..13.0).contains(&reading.compression_db));
+            } else {
+                assert!(reading.compression_db.abs() < f32::EPSILON);
+            }
+            assert!(mic.control.take_meter().compression_db.abs() < f32::EPSILON);
+        }
+    }
+
+    #[test]
+    fn queued_starvation_adds_headroom_until_the_next_unmute() {
+        let mic = monitor(VocalEffectPreset::Clean, MonitorInput::Stereo);
+        let (mut tap, mut source) = queued(1, mic, 1);
+        tap.send(&[0.25; 64]);
+        for _ in 0..64 {
+            assert_eq!(frame(&mut source), [0.25; 2]);
+        }
+        assert_eq!(frame(&mut source), [0.0; 2]);
+        tap.send(&[0.5; 64]);
+        assert_eq!(frame(&mut source), [0.0; 2]);
+        tap.send(&[0.125; 64]);
+        assert_eq!(frame(&mut source), [0.5; 2]);
+        assert_eq!(tap.control.take_meter().monitor_underruns, 1);
+        tap.control.set_enabled(false);
+        tap.control.set_enabled(true);
+        tap.send(&[0.375; 64]);
+        assert!(frame(&mut source)[0] > 0.0);
+    }
+
+    #[test]
+    fn short_packets_increase_the_reserve_only_up_to_twenty_ms() {
+        let mic = monitor(VocalEffectPreset::Clean, MonitorInput::Stereo);
+        let (mut tap, mut source) = queued(1, mic, 5);
+        // At 48 kHz the initial 5 ms needs four 64-frame packets.
+        // After each gap, wait one more packet up to 20 ms (15 packets).
+        for packets in (4..=15).chain([15, 15]) {
+            for _ in 1..packets {
+                tap.send(&[0.25; 64]);
+                assert_eq!(frame(&mut source), [0.0; 2]);
+            }
+            tap.send(&[0.25; 64]);
+            for _ in 0..packets * 64 {
+                assert_eq!(frame(&mut source), [0.25; 2]);
+            }
+            assert_eq!(frame(&mut source), [0.0; 2]);
+        }
     }
 
     #[test]

@@ -127,6 +127,81 @@ export struct NeteaseSongItem {
     downloaded: bool,
 }
 
+export struct VoiceMeter {
+    input: float,
+    reduction: float,
+    clip-ticks: int,
+    capture-gap: bool,
+    monitor-gap: bool,
+}
+
+component MeterBar inherits Rectangle {
+    in property <float> fraction;
+    in property <color> fill;
+    min-width: 38px;
+    horizontal-stretch: 1;
+    Rectangle {
+        height: 7px;
+        border-radius: 3px;
+        background: Tokens.raised;
+        Rectangle {
+            x: 0px;
+            width: parent.width * clamp(root.fraction, 0, 1);
+            border-radius: 3px;
+            background: root.fill;
+        }
+    }
+}
+
+component VocalMeters inherits HorizontalLayout {
+    in property <VoiceMeter> levels;
+    in property <bool> listening;
+    height: 24px;
+    spacing: 8px;
+    alignment: stretch;
+    Text {
+        text: Strings.meter-input;
+        font-size: 12px;
+        color: Tokens.muted;
+        vertical-alignment: center;
+    }
+    MeterBar {
+        fraction: root.levels.input / 60;
+        fill: root.levels.clip-ticks > 0 ? Tokens.danger : root.levels.input > 54 ? Tokens.amber : Tokens.downloaded;
+    }
+    Text {
+        width: 72px;
+        text: root.levels.clip-ticks > 0 ? Strings.meter-clip
+            : root.levels.input <= 0 ? "−∞ dBFS" : round(root.levels.input - 60) + " dBFS";
+        color: root.levels.clip-ticks > 0 ? Tokens.danger : Tokens.ink;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    Text {
+        text: Strings.meter-reduction;
+        font-size: 12px;
+        color: Tokens.muted;
+        vertical-alignment: center;
+    }
+    MeterBar {
+        fraction: root.listening ? root.levels.reduction / 24 : 0;
+        fill: Tokens.amber;
+    }
+    Text {
+        width: 48px;
+        text: root.listening ? round(root.levels.reduction * 10) / 10 + " dB" : "—";
+        color: Tokens.ink;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    if root.levels.capture-gap || root.levels.monitor-gap: Text {
+        text: root.levels.capture-gap ? Strings.capture-gap : Strings.monitor-gap;
+        color: root.levels.capture-gap ? Tokens.danger : Tokens.amber;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+}
+
 export struct VoiceTuning {
     input-db: int,
     gate-db: int,
@@ -349,6 +424,17 @@ export component K3Window inherits Window {
     property <string> preview-label: root.preview-busy ? "…" : root.preview-active ? Strings.stop-preview : Strings.start-preview;
     callback set-preview(bool);
     callback check-preview();
+    in-out property <VoiceMeter> voice-meter;
+    private property <bool> metering: (root.preview-active && !root.preview-busy) || root.recording-state == RecordingState.recording;
+    callback read-meter();
+    changed metering => {
+        if (!root.metering) { root.voice-meter = { input: 0, reduction: 0, clip-ticks: 0, capture-gap: false, monitor-gap: false }; }
+    }
+    Timer {
+        interval: 50ms;
+        running: root.metering;
+        triggered => { root.read-meter(); }
+    }
     Timer {
         interval: 1s;
         running: root.preview-active && !root.preview-busy;
@@ -409,7 +495,7 @@ export component K3Window inherits Window {
     property <length> song-row-height: 40px;
     property <bool> show-download-status: root.netease-download-running || root.netease-queued-count > 0 || root.separation-queued-count > 0;
     // Reserve space for the transport, header, page controls and status below the list.
-    property <length> transport-height: 140px;
+    property <length> transport-height: root.metering ? 168px : 140px;
     property <length> song-list-space: root.height - root.transport-height - 300px - (root.show-download-status ? 44px : 0px);
     property <length> song-list-height: root.song-row-height * clamp(floor(root.song-list-space / root.song-row-height), 2, 4);
     property <length> song-scroll-limit: max(0px, root.netease-songs.length * root.song-row-height - root.song-list-height);
@@ -1767,6 +1853,10 @@ export component K3Window inherits Window {
                 padding-bottom: 10px;
                 spacing: 4px;
 
+                if root.metering: VocalMeters {
+                    levels: root.voice-meter;
+                    listening: root.preview-active || root.monitoring;
+                }
                 HorizontalLayout {
                     height: 28px;
                     spacing: 12px;
@@ -2463,7 +2553,11 @@ export component K3Window inherits Window {
                         clicked => { root.overlay = Overlay.none; root.select-effect(6); }
                     }
                 }
-                ActionButton {
+                if root.preview-active && root.mic-effect-index == 6: VocalMeters {
+                    levels: root.voice-meter;
+                    listening: true;
+                }
+                if !root.preview-active || root.mic-effect-index != 6: ActionButton {
                     height: 32px;
                     primary: root.mic-effect-index != 6;
                     label: root.mic-effect-index == 6 ? Strings.fx-active : Strings.fx-start;
@@ -2561,7 +2655,11 @@ export component K3Window inherits Window {
                         selected => { root.update-mic-sound(); }
                     }
                 }
-                Text {
+                if root.metering: VocalMeters {
+                    levels: root.voice-meter;
+                    listening: root.preview-active || root.monitoring;
+                }
+                if !root.metering: Text {
                     text: root.preview-failed ? Strings.preview-error : Strings.monitor-hint;
                     color: root.preview-failed ? Tokens.danger : Tokens.muted;
                     font-size: 12px;

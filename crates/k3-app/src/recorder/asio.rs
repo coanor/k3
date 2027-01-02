@@ -14,7 +14,7 @@ use std::{
 
 use super::{
     AudioPlayer, AudioRecorder, CaptureState, InputStream, Monitor, asio_route,
-    duplex_clock::DuplexClock, frame_duration, packet_sink,
+    duplex_clock::DuplexClock, packet_sink,
 };
 use crate::rodio_player::OutputClock;
 use maolan_asio::{Driver, StreamConfig, abi, stream::event};
@@ -183,7 +183,7 @@ impl Prepared {
 struct Block {
     samples: Vec<f32>,
     capture: Instant,
-    missed: u64,
+    missed: super::MissedFrames,
 }
 
 fn run_duplex(
@@ -209,7 +209,7 @@ fn run_duplex(
         let _ = recycle.push(vec![0.0; channels * frames]);
     }
     let mut timeline = DuplexClock::new(format.rate, format.input, format.output);
-    let mut dropped_frames = 0;
+    let mut dropped_frames = super::MissedFrames::default();
     let mut stream = driver.stream(&format.config(), move |mut ctx| {
         let position = ctx
             .time()
@@ -217,7 +217,7 @@ fn run_duplex(
             .and_then(|t| u64::try_from(t.sample_position).ok());
         let (capture, output, missing) =
             timeline.switch(Instant::now(), position, u64::from(format.block));
-        dropped_frames += missing;
+        dropped_frames.clock += missing;
         if let Ok(mut input) = free.pop() {
             if read_input {
                 for (i, frame) in input.chunks_exact_mut(channels).enumerate() {
@@ -231,14 +231,14 @@ fn run_duplex(
             let _ = send.push(Block {
                 samples: input,
                 capture,
-                missed: dropped_frames,
+                missed: std::mem::take(&mut dropped_frames),
             });
-            dropped_frames = 0;
         } else {
-            dropped_frames += u64::from(format.block);
+            dropped_frames.pool += u64::from(format.block);
         }
+        let mut cursor = clock.block(output, format.rate);
         for i in 0..ctx.frames() {
-            clock.set_frame(output + frame_duration(i as u64, format.rate));
+            cursor.mark_frame();
             let backing = [samples.next().unwrap_or(0.0), samples.next().unwrap_or(0.0)];
             let [left, right] = match &mut monitor {
                 Some(monitor) => {

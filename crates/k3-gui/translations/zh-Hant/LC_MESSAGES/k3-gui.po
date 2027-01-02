@@ -655,6 +655,21 @@ msgstr "請戴上耳機。調整會套用到試麥和新錄音的成品。"
 msgid "Bypass is on. Preview and new mixes use the dry voice."
 msgstr "旁通已開啟。試麥和新錄音的成品將使用乾聲。"
 
+msgid "Input peak"
+msgstr "輸入峰值"
+
+msgid "Gain reduction"
+msgstr "壓縮衰減"
+
+msgid "CLIP"
+msgstr "過載"
+
+msgid "Recording gap"
+msgstr "錄音掉幀"
+
+msgid "Monitor gap"
+msgstr "耳返中斷"
+
 msgid "Custom FX selected for new takes"
 msgstr "新錄音將使用自訂效果"
 

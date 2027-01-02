@@ -4,7 +4,7 @@ use k3_app::GuiRecordingController;
 use k3_core::{VocalEffectPreset, VocalSettings};
 use slint::{ComponentHandle, SharedString, VecModel};
 
-use super::{AppData, K3Window, VoiceTuning, effect_index};
+use super::{AppData, K3Window, VoiceMeter, VoiceTuning, effect_index};
 use crate::settings::{RecordingSettings, SettingsWriterHandle};
 
 impl From<VocalSettings> for VoiceTuning {
@@ -71,6 +71,7 @@ pub(super) fn install(
     recording: &Arc<Mutex<GuiRecordingController>>,
     writer: &SettingsWriterHandle,
 ) {
+    install_meter(ui, Arc::clone(recording));
     ui.set_voice_writable(data.lock().is_ok_and(|state| state.settings_writable));
     ui.on_voice_defaults(|| VocalSettings::default().into());
     let shared = Arc::clone(data);
@@ -144,5 +145,34 @@ pub(super) fn install(
                 controller.tune_preview(voice);
             }
         }
+    });
+}
+
+fn install_meter(ui: &K3Window, recording: Arc<Mutex<GuiRecordingController>>) {
+    let weak = ui.as_weak();
+    ui.on_read_meter(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(meter) = recording
+            .try_lock()
+            .ok()
+            .and_then(|controller| controller.take_meter())
+        else {
+            return;
+        };
+        let last = ui.get_voice_meter();
+        // Display -60..0 dBFS with immediate attack, 3 dB release per tick and
+        // a one-second full-scale hold. Include the positive maximum of signed 16-bit PCM.
+        let input = 60.0 + 20.0 * meter.input_peak.clamp(0.001, 1.0).log10();
+        ui.set_voice_meter(VoiceMeter {
+            input: input.max(last.input - 3.0).max(0.0),
+            reduction: meter.compression_db.max(last.reduction - 3.0).max(0.0),
+            clip_ticks: if meter.input_peak >= 32767.0 / 32768.0 {
+                20
+            } else {
+                (last.clip_ticks - 1).max(0)
+            },
+            capture_gap: meter.capture_frames_lost != 0,
+            monitor_gap: meter.monitor_frames_lost != 0 || meter.monitor_underruns != 0,
+        });
     });
 }
