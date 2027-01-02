@@ -6,13 +6,9 @@ use k3_core::{
     CreateProject, FileProjectRepository, ProjectRepository, SeparationProfile, SeparationState,
 };
 
-#[test]
-fn separate_command_runs_worker_and_persists_ready_project() {
-    let (sandbox, project_root) = project_fixture("Worker integration");
-
-    let worker = sandbox.path().join("fake-worker");
+fn write_two_pass_worker(worker: &std::path::Path) {
     fs::write(
-        &worker,
+        worker,
         r#"#!/usr/bin/env python3
 import json
 import os
@@ -59,7 +55,14 @@ print(json.dumps({
 "#,
     )
     .unwrap();
-    make_executable(&worker);
+    make_executable(worker);
+}
+
+#[test]
+fn separate_command_runs_worker_and_persists_ready_project() {
+    let (sandbox, project_root) = project_fixture("Worker integration");
+    let worker = sandbox.path().join("fake-worker");
+    write_two_pass_worker(&worker);
     let log_dir = sandbox.path().join("logs");
     fs::create_dir_all(&log_dir).unwrap();
     fs::write(log_dir.join("separate.log"), "旧分离日志").unwrap();
