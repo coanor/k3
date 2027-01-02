@@ -1,0 +1,137 @@
+name: Verify K3 workflows
+on:
+  push:
+    branches: [verify-k3-077a84f-0d34]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TERM: xterm-256color
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 077a84f3d9947cc09a13f548e63fbe57917361db
+          persist-credentials: false
+      - name: Prepare the private desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig1-dev libxkbcommon-x11-0 pkg-config \
+            libegl1 libgl1-mesa-dri libgl1 libgles2 libx11-xcb1 libxcursor1 libxrandr2 libxi6 \
+            fonts-dejavu-core fonts-noto-cjk xvfb xauth xdotool x11-utils python3 python3-pil openbox libdbus-1-3 tmux
+      - name: Build both release programs
+        id: release
+        run: |
+          mkdir -p target/verify-k3
+          git rev-parse HEAD | tee target/verify-k3/revision.txt
+          test "$(git rev-parse HEAD)" = 077a84f3d9947cc09a13f548e63fbe57917361db
+          rustup show active-toolchain | tee target/verify-k3/toolchain.txt
+          make build CARGO_TARGET_DIR=target
+          sha256sum target/release/k3 target/release/k3-gui | tee target/verify-k3/binaries.txt
+          expected=$(/usr/bin/python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          test "$(target/release/k3 --version)" = "k3 $expected"
+      - name: Drive the CLI and single-project TUI
+        run: |
+          export PATH="/usr/bin:$PATH"
+          printf '</usr/share/alsa/alsa.conf>\npcm.!default { type null }\n' > "$RUNNER_TEMP/verify-asound.conf"
+          export ALSA_CONFIG_PATH="$RUNNER_TEMP/verify-asound.conf"
+          doctor() {
+            python3 --version && tmux -V && target/release/k3 --version && target/release/k3 tui --help
+          }
+          doctor | tee target/verify-k3/terminal-doctor.txt
+          grep -q -- '--project' target/verify-k3/terminal-doctor.txt
+          grep -q -- '--no-lyrics-download' target/verify-k3/terminal-doctor.txt
+          .agents/skills/verify-k3/scripts/verify || { doctor; exit 1; }
+      - name: Drive the Linux desktop
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          doctor() {
+            target/release/k3 --version && test -x target/release/k3-gui &&
+            command -v xprop && command -v openbox && command -v xdotool &&
+            xvfb-run -a python3 -c 'from PIL import ImageGrab; print(ImageGrab.grab().size)'
+          }
+          doctor | tee target/verify-k3/desktop-doctor.txt
+          .agents/skills/verify-k3/scripts/verify --gui || { doctor; exit 1; }
+      - name: Capture project icons and hover hints
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          doctor() {
+            target/release/k3 --version && test -x target/release/k3-gui &&
+            command -v xprop && command -v openbox && command -v xdotool &&
+            xvfb-run -a python3 -c 'from PIL import ImageGrab; print(ImageGrab.grab().size)'
+          }
+          for theme in light dark; do
+            proof="$GITHUB_WORKSPACE/target/verify-k3/$theme"
+            mkdir -p "$proof"
+            doctor | tee "$proof/doctor.txt"
+            work=$(mktemp -d /tmp/verify-k3-XXXXXXXX)
+            (
+              cd "$work"
+              export theme
+              python3 - <<'PYICON'
+          import os, wave, shutil, json, uuid, subprocess
+          from pathlib import Path
+          workspace=Path(os.environ["GITHUB_WORKSPACE"])
+          with wave.open('silent.wav','wb') as audio:
+              audio.setparams((1, 2, 44100, 0, 'NONE',''))
+              audio.writeframes(bytes(8*44100*2))
+          Path('cues.lrc').write_text('[00:00.00]Start here\n[00:04.00]Second cue\n')
+          subprocess.run([workspace/'target/release/k3','new','--root','project','--song','silent.wav','--lyrics','cues.lrc','--title','A. Original'],check=True)
+          for title, status, count in [
+              ('B. Separated', 'ready', 0),
+              ('C. Practice', 'ready', 2),
+              ('D. A long title with recordings and no separation yet', 'not_requested', 1),
+              ('E. Retry', 'failed', 1),
+              ('F. Missing source', 'missing', 0)]:
+              folder=Path(title[0])
+              shutil.copytree('project', folder)
+              file=folder/'project.json'
+              data=json.loads(file.read_text())
+              data.update(id=str(uuid.uuid4()),title=title)
+              if status=='ready':
+                  (folder/'stems').mkdir(exist_ok=True)
+                  manifest={'provenance':dict(provider='sample',architecture='sample',checkpoint_id='sample',checkpoint_sha256='a'*64,profile='balanced')}
+                  for stem in ['vocals','accompaniment']:
+                      manifest[stem]='stems/'+stem+'.wav'
+                      shutil.copyfile('silent.wav',folder/manifest[stem])
+                  data['separation']={'status':status,'details':manifest}
+              if status=='failed':
+                  data['separation']={'status':status,'details':{'message':'sample'}}
+              if status=='missing':
+                  (folder/data['source']).unlink()
+              for i in range(count):
+                  (folder/'takes').mkdir(exist_ok=True)
+                  dry='takes/'+str(i)+'.wav'
+                  shutil.copyfile('silent.wav',folder/dry)
+                  data['takes'].append({'id':'take-'+str(1704067200000+i),'dry_audio':dry})
+              file.write_text(json.dumps(data))
+          driver=(workspace/'.agents/skills/verify-k3/scripts/drive-gui').read_text()
+          if os.environ['theme']=='dark':
+              driver=driver.replace('"language": "en", "theme": "light"', '"language": "zh-Hant", "theme": "dark"')
+          pointer='''for hint, x, y in [('original',338,257), ('takes',338,353), ('both',308,401), ('failed',308,449)]:
+                              subprocess.run(['xdotool','mousemove',str(x),str(y)],check=True)
+                              time.sleep(1.3)
+                              snapshot(hint+'.png')
+                          subprocess.run(['xdotool','mousemove','800','500'],check=True)
+                          time.sleep(0.4)
+                          '''
+          driver=driver.replace('for action, filename in', pointer+'for action, filename in')
+          Path('drive').write_text(driver)
+          PYICON
+              xvfb-run -a -s '-screen 0 1440x900x24' python3 drive "$GITHUB_WORKSPACE/target/release/k3-gui" "$proof"
+            ) || { doctor; exit 1; }
+            rm -rf "$work"
+          done
+      - name: Keep evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-k3-077a84f
+          path: target/verify-k3/
+          retention-days: 7
