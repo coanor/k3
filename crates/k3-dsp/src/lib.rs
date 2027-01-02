@@ -3,6 +3,7 @@ use std::{num::NonZeroU32, time::Duration};
 
 mod live;
 use live::Dynamics;
+pub use live::{PreparedVoice, VocalSettings};
 
 const COMB_DELAYS_MS: [f32; 4] = [29.7, 37.1, 41.1, 43.7];
 
@@ -13,6 +14,7 @@ pub type Stereo = [f32; 2];
 pub struct VocalChain {
     engine: Option<StereoReverb>,
     dynamics: Option<Dynamics>,
+    tuner: Option<Box<live::Tuner>>,
     tail_frames: usize,
 }
 
@@ -21,6 +23,7 @@ impl VocalChain {
         Self {
             engine: Some(StereoReverb::new(settings, rate.get())),
             dynamics: None,
+            tuner: None,
             tail_frames: milliseconds_to_frames(settings.tail_ms, rate.get()),
         }
     }
@@ -105,23 +108,50 @@ impl VocalChain {
         }
     }
 
+    #[must_use]
+    pub fn custom(rate: NonZeroU32, settings: VocalSettings) -> Self {
+        let voice = PreparedVoice::new(rate, settings);
+        Self {
+            tail_frames: voice.tail_frames(),
+            tuner: Some(Box::new(live::Tuner::new(rate, voice))),
+            ..Self::studio(rate)
+        }
+    }
+
+    /// Accept the next prepared sound once the previous crossfade finishes.
+    #[must_use]
+    pub fn ready_to_retune(&self) -> bool {
+        self.tuner.as_ref().is_some_and(|tuner| tuner.ready())
+    }
+
+    pub fn retune(&mut self, voice: PreparedVoice) {
+        if let Some(tuner) = &mut self.tuner {
+            self.tail_frames = voice.tail_frames();
+            tuner.change(voice);
+        }
+    }
+
     /// No lookahead. Delay and reverb affect only the wet path.
     #[must_use]
     pub fn process(&mut self, mut input: Stereo) -> Stereo {
         if let Some(dynamics) = &mut self.dynamics {
             input = dynamics.process(input);
         }
-        match &mut self.engine {
-            Some(engine) => [
+        match (&mut self.engine, &mut self.tuner) {
+            (Some(engine), Some(tuner)) => tuner.process(input, engine),
+            (Some(engine), None) => [
                 engine.left.process(input[0]),
                 engine.right.process(input[1]),
             ],
-            None => input,
+            (None, _) => input,
         }
     }
 
     /// Discard all history without clearing sample buffers on the audio thread.
     pub fn reset(&mut self) {
+        if let Some(tuner) = &mut self.tuner {
+            tuner.reset();
+        }
         if let Some(engine) = &mut self.engine {
             engine.left.reset();
             engine.right.reset();
@@ -218,6 +248,11 @@ impl ReverbChannel {
     }
 
     fn process(&mut self, input: f32) -> f32 {
+        let [wet, echo] = self.returns(input);
+        input * self.settings.dry + wet * self.settings.wet + echo * self.settings.echo_gain
+    }
+
+    fn returns(&mut self, input: f32) -> Stereo {
         let room_input = self.pre_delay.process(input);
         let mut wet = self
             .combs
@@ -229,7 +264,7 @@ impl ReverbChannel {
             wet = diffuser.process(wet);
         }
         let echo = self.echo.process(input);
-        input * self.settings.dry + wet * self.settings.wet + echo * self.settings.echo_gain
+        [wet, echo]
     }
 }
 

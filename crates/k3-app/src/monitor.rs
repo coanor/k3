@@ -2,14 +2,14 @@
 //! complete frames to a Rodio source that owns the same processor.
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
 
 use k3_core::VocalEffectPreset;
-use k3_dsp::{Stereo, VocalChain};
+use k3_dsp::{PreparedVoice, Stereo, VocalChain, VocalSettings};
 use rodio::{ChannelCount, SampleRate, Source};
 
 const MONITOR_BUFFER_MS: usize = 250;
@@ -47,6 +47,8 @@ impl MonitorConfig {
 }
 
 struct Controls {
+    // Only control-side writers share this lock. The callback owns the reader.
+    tuning: Option<(SampleRate, Mutex<triple_buffer::Input<PreparedVoice>>)>,
     // Odd generations are enabled. A fast off/on must also discard old audio.
     generation: AtomicUsize,
     closed: AtomicBool,
@@ -59,6 +61,14 @@ struct Controls {
 pub struct MonitorControl(Arc<Controls>);
 
 impl MonitorControl {
+    pub(crate) fn tune(&self, settings: VocalSettings) {
+        if let Some((rate, writer)) = &self.0.tuning
+            && let Ok(mut writer) = writer.lock()
+        {
+            writer.write(PreparedVoice::new(*rate, settings));
+        }
+    }
+
     pub fn set_level(&self, percent: u16) {
         self.0
             .percent
@@ -96,6 +106,7 @@ impl MonitorControl {
 }
 
 pub(crate) struct Monitor {
+    tuning: Option<triple_buffer::Output<PreparedVoice>>,
     pub(crate) control: MonitorControl,
     generation: usize,
     rate: SampleRate,
@@ -108,7 +119,15 @@ pub(crate) struct Monitor {
 impl Monitor {
     pub(crate) fn new(config: MonitorConfig, rate: SampleRate) -> Self {
         let generation = usize::from(config.enabled);
+        let (writer, tuning) = match config.preset {
+            VocalEffectPreset::Custom(settings) => {
+                let (tx, rx) = triple_buffer::triple_buffer(&PreparedVoice::new(rate, settings));
+                (Some((rate, Mutex::new(tx))), Some(rx))
+            }
+            _ => (None, None),
+        };
         let control = MonitorControl(Arc::new(Controls {
+            tuning: writer,
             generation: AtomicUsize::new(generation),
             closed: AtomicBool::new(false),
             percent: AtomicU16::new(config.level.min(MAX_MONITOR_PERCENT)),
@@ -118,6 +137,7 @@ impl Monitor {
         // Slew by one unit of linear gain per 5 ms.
         let ramp = u16::try_from(rate.get() / 200).unwrap_or(u16::MAX).max(1);
         Self {
+            tuning,
             gain: control.gain(),
             generation,
             control,
@@ -140,6 +160,12 @@ impl Monitor {
     }
 
     fn process(&mut self, input: Stereo) -> Stereo {
+        if let Some(reader) = &mut self.tuning
+            && self.chain.ready_to_retune()
+            && reader.update()
+        {
+            self.chain.retune(*reader.output_buffer());
+        }
         let target = self.control.gain();
         self.gain += (target - self.gain).clamp(-self.step, self.step);
         let routed = match self.input {
@@ -328,6 +354,36 @@ mod tests {
 
     fn frame(source: &mut LiveMonitorSource) -> Stereo {
         [source.next().unwrap(), source.next().unwrap()]
+    }
+
+    #[test]
+    fn rapid_tuning_reaches_the_latest_setting_and_bypass_returns_dry_audio() {
+        let initial = VocalSettings {
+            bypass: true,
+            ..VocalSettings::default()
+        };
+        let mut voice = monitor(VocalEffectPreset::Custom(initial), MonitorInput::Stereo);
+        let input = [0.4, -0.2];
+        let dry = voice.mix([0.0; 2], input);
+        voice.control.tune(VocalSettings::default());
+        let first = voice.mix([0.0; 2], input);
+        assert!((first[0] - dry[0]).abs() < 0.01);
+        for _ in 0..600 {
+            let _ = voice.mix([0.0; 2], input);
+        }
+        assert!(voice.mix([0.0; 2], input)[0].abs() < 0.05);
+        for reverb in 0..=100 {
+            voice.control.tune(VocalSettings {
+                reverb,
+                ..VocalSettings::default()
+            });
+            let _ = voice.mix([0.0; 2], input);
+        }
+        voice.control.tune(initial);
+        for _ in 0..1000 {
+            let _ = voice.mix([0.0; 2], input);
+        }
+        assert_eq!(voice.mix([0.0; 2], input), dry);
     }
 
     #[test]

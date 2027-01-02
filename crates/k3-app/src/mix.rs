@@ -948,6 +948,26 @@ mod tests {
             reopened.take("take-1").unwrap().vocal_level_percent(),
             Some(75)
         );
+        let voice = k3_core::VocalSettings {
+            clarity_hz: 4100,
+            reverb: 37,
+            ..Default::default()
+        };
+        let custom = VocalEffectPreset::Custom(voice);
+        render_and_save_take(&mut reopened, "take-1", custom).unwrap();
+        let mut reopened = FileProjectRepository.open(root).unwrap();
+        assert_eq!(reopened.take("take-1").unwrap().effect_preset(), custom);
+        assert!(
+            ensure_take_render(&mut reopened, "take-1", custom)
+                .unwrap()
+                .is_none()
+        );
+        let changed = VocalEffectPreset::Custom(k3_core::VocalSettings { reverb: 0, ..voice });
+        assert!(
+            ensure_take_render(&mut reopened, "take-1", changed)
+                .unwrap()
+                .is_some()
+        );
         render_and_save_take(&mut reopened, "take-1", VocalEffectPreset::Church).unwrap();
         assert_eq!(
             reopened.take("take-1").unwrap().vocal_level_percent(),

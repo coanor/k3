@@ -5,14 +5,21 @@ use std::{
 
 use crate::Stereo;
 
+mod custom;
+pub(super) use custom::Tuner;
+pub use custom::{PreparedVoice, VocalSettings};
+
 /// A linked detector applies the same gain to both channels so a loud
 /// consonant on one microphone cannot move the stereo image.
+#[derive(Clone, Copy)]
 pub(super) struct Dynamics {
     rumble: Biquad,
     presence: Biquad,
     sibilance: Biquad,
     compressor: Envelope,
     de_esser: Envelope,
+    compression: f32,
+    de_ess_limit: f32,
 }
 
 impl Dynamics {
@@ -21,10 +28,12 @@ impl Dynamics {
         let hz = rate.get() as f32;
         Self {
             rumble: Biquad::high_pass(80.0, hz),
-            presence: Biquad::presence(hz),
+            presence: Biquad::peak(hz, 3000.0, 1.0, 2.0),
             sibilance: Biquad::high_pass(5_500.0, hz),
             compressor: Envelope::new(hz, 0.008, 0.120),
             de_esser: Envelope::new(hz, 0.001, 0.060),
+            compression: 2.0 / 3.0,
+            de_ess_limit: 0.5,
         }
     }
 
@@ -39,19 +48,20 @@ impl Dynamics {
     pub(super) fn process(&mut self, input: Stereo) -> Stereo {
         let voice = self.presence.process(self.rumble.process(input));
         let high = self.sibilance.process(voice);
-        // 3:1 above -18 dBFS. Limit the additional sibilance reduction to 6 dB.
+        // Live defaults to 3:1 above -18 dBFS and up to 6 dB of de-essing.
         let level = self.compressor.follow(voice);
         let gain = if level > 0.126 {
-            (0.126 / level).powf(2.0 / 3.0)
+            (0.126 / level).powf(self.compression)
         } else {
             1.0
         };
         let hiss = self.de_esser.follow(high);
-        let de_ess = (0.1 / hiss.max(0.1)).max(0.5);
+        let de_ess = (0.1 / hiss.max(0.1)).max(self.de_ess_limit);
         voice.map(|x| x * gain * de_ess)
     }
 }
 
+#[derive(Clone, Copy)]
 struct Envelope {
     attack: f32,
     release: f32,
@@ -60,7 +70,13 @@ struct Envelope {
 
 impl Envelope {
     fn new(rate: f32, attack: f32, release: f32) -> Self {
-        let step = |seconds: f32| 1.0 - (-1.0 / (rate * seconds)).exp();
+        let step = |seconds: f32| {
+            if seconds == 0.0 {
+                1.0
+            } else {
+                1.0 - (-1.0 / (rate * seconds)).exp()
+            }
+        };
         Self {
             attack: step(attack),
             release: step(release),
@@ -84,6 +100,7 @@ impl Envelope {
 }
 
 // Transposed direct form II. Normalize the coefficients once at stream setup.
+#[derive(Clone, Copy)]
 struct Biquad {
     b: [f32; 3],
     a: [f32; 2],
@@ -108,11 +125,10 @@ impl Biquad {
         Self::new([b, -2.0 * b, b], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
     }
 
-    fn presence(rate: f32) -> Self {
-        // Broad +2 dB peak at 3 kHz, Q = 1.
-        let (sin, cos) = (TAU * (3000.0 / rate).min(0.45)).sin_cos();
-        let alpha = sin / 2.0;
-        let gain = 10_f32.powf(2.0 / 40.0);
+    fn peak(rate: f32, frequency: f32, q: f32, db: f32) -> Self {
+        let (sin, cos) = (TAU * (frequency / rate).min(0.45)).sin_cos();
+        let alpha = sin / (2.0 * q);
+        let gain = 10_f32.powf(db / 40.0);
         Self::new(
             [1.0 + alpha * gain, -2.0 * cos, 1.0 - alpha * gain],
             [1.0 + alpha / gain, -2.0 * cos, 1.0 - alpha / gain],

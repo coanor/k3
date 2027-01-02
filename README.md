@@ -208,6 +208,13 @@ monitoring and the new take's mix use the same preset. Turning monitoring
 off still records the mic and applies the preset to the mix. K3 keeps
 the dry recording so you can change **TAKE FX** later.
 
+For a personalized sound, open **Custom FX** next to **Mic preview**.
+Wear headphones and start preview inside the panel. Adjust the voice as
+you sing, use **Bypass** for a dry comparison, then turn bypass off.
+Enter a name and click **Save preset** to reuse the sound. K3 remembers
+your current settings even without a name. Each take stores its own copy.
+See the [vocal controls](docs/user-manual.md#custom-vocal-effects).
+
 Wear headphones and click **Mic preview** to listen without recording.
 If your device also sends the mic directly to the headphones, turn off
 that hardware monitoring to avoid hearing your voice twice.

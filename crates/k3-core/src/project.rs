@@ -262,6 +262,7 @@ pub enum VocalEffectPreset {
     Theater,
     Church,
     Live,
+    Custom(crate::VocalSettings),
 }
 
 impl VocalEffectPreset {
@@ -273,7 +274,7 @@ impl VocalEffectPreset {
             Self::Ktv => Self::Theater,
             Self::Theater => Self::Live,
             Self::Live => Self::Church,
-            Self::Church => Self::Clean,
+            Self::Church | Self::Custom(_) => Self::Clean,
         }
     }
 
@@ -286,6 +287,7 @@ impl VocalEffectPreset {
             Self::Theater => "theater",
             Self::Church => "church",
             Self::Live => "live",
+            Self::Custom(_) => "custom",
         }
     }
 }

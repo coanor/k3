@@ -36,6 +36,7 @@ use uuid::Uuid;
 mod netease_gui;
 mod project_actions;
 mod updates_gui;
+mod vocal_fx;
 
 slint::include_modules!();
 
@@ -332,6 +333,7 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
     ui.set_volume(settings.volume);
     ui.set_monitoring(settings.recording.monitoring);
     ui.set_mic_effect_index(effect_index(settings.recording.default_effect));
+    vocal_fx::configure(ui, &settings.recording);
     ui.set_monitor_input_index(match settings.recording.monitor_input {
         k3_app::MonitorInput::Stereo => 0,
         k3_app::MonitorInput::Left => 1,
@@ -527,9 +529,6 @@ fn install_recording_preferences(
         let data = Arc::clone(data);
         let settings_writer = settings_writer.clone();
         ui.on_set_monitor_sound(move |effect, input| {
-            let Some(preset) = effect_for_index(effect) else {
-                return;
-            };
             let input = match input {
                 0 => k3_app::MonitorInput::Stereo,
                 1 => k3_app::MonitorInput::Left,
@@ -537,6 +536,15 @@ fn install_recording_preferences(
                 _ => return,
             };
             if let Ok(mut data) = data.lock() {
+                let Some(preset) =
+                    effect_for_index(effect, vocal_fx::current(&data.settings.recording))
+                else {
+                    return;
+                };
+                if let VocalEffectPreset::Custom(settings) = data.settings.recording.default_effect
+                {
+                    data.settings.recording.last_custom = Some(settings);
+                }
                 data.settings.recording.default_effect = preset;
                 data.settings.recording.monitor_input = input;
                 if data.settings_writable {
@@ -2020,6 +2028,17 @@ fn install_preview_callbacks(
                 let Some(window) = weak.upgrade() else { return };
                 window.set_preview_busy(false);
                 window.set_preview_active(enabled && result.is_ok());
+                // A first slider drag may continue while the custom stream opens.
+                if let Some(k3_app::MonitorConfig {
+                    preset: VocalEffectPreset::Custom(start),
+                    ..
+                }) = config
+                    && result.is_ok()
+                    && start != k3_core::VocalSettings::from(window.get_voice_tuning())
+                    && let Ok(controller) = recording.lock()
+                {
+                    controller.tune_preview(window.get_voice_tuning().into());
+                }
                 if let Err(error) = result {
                     window.set_preview_failed(true);
                     show_error(&window, format!("Cannot preview microphone: {error}"));
@@ -2037,6 +2056,7 @@ fn install_recording_callbacks(
     settings_writer: &SettingsWriterHandle,
 ) {
     install_preview_callbacks(ui, data, recording);
+    vocal_fx::install(ui, data, recording, settings_writer);
     install_level_callbacks(ui, data, playback, recording, settings_writer);
     install_calibration_callbacks(ui, data, playback, recording, settings_writer);
     install_automatic_calibration(ui, data);
@@ -2060,7 +2080,7 @@ fn install_recording_callbacks(
         let recording = Arc::clone(recording);
         ui.on_select_effect(move |index| {
             let Some(window) = weak.upgrade() else { return };
-            let Some(effect) = effect_for_index(index) else {
+            let Some(effect) = effect_for_index(index, window.get_voice_tuning().into()) else {
                 return;
             };
             request_take_open(
@@ -2348,7 +2368,7 @@ fn request_take_open(
     );
 }
 
-const fn effect_for_index(index: i32) -> Option<VocalEffectPreset> {
+const fn effect_for_index(index: i32, custom: k3_core::VocalSettings) -> Option<VocalEffectPreset> {
     match index {
         0 => Some(VocalEffectPreset::Clean),
         1 => Some(VocalEffectPreset::Studio),
@@ -2356,6 +2376,7 @@ const fn effect_for_index(index: i32) -> Option<VocalEffectPreset> {
         3 => Some(VocalEffectPreset::Theater),
         4 => Some(VocalEffectPreset::Church),
         5 => Some(VocalEffectPreset::Live),
+        6 => Some(VocalEffectPreset::Custom(custom)),
         _ => None,
     }
 }
@@ -2368,6 +2389,7 @@ const fn effect_index(effect: VocalEffectPreset) -> i32 {
         VocalEffectPreset::Theater => 3,
         VocalEffectPreset::Church => 4,
         VocalEffectPreset::Live => 5,
+        VocalEffectPreset::Custom(_) => 6,
     }
 }
 
@@ -3004,6 +3026,9 @@ fn open_project(
                 .unwrap_or(0);
             if let Some(take) = takes.get(selected_index) {
                 ui.set_effect_index(effect_index(take.effect));
+                if let VocalEffectPreset::Custom(voice) = take.effect {
+                    ui.set_take_tuning(voice.into());
+                }
             }
             let take_options = take_options(
                 takes.len(),

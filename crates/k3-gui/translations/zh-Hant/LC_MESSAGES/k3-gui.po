@@ -589,6 +589,81 @@ msgstr "現場"
 msgid "Monitor input"
 msgstr "耳返輸入"
 
+msgid "Input gain"
+msgstr "輸入增益"
+
+msgid "Noise gate"
+msgstr "噪音閘"
+
+msgid "Warmth"
+msgstr "溫暖度"
+
+msgid "Clarity"
+msgstr "清晰度"
+
+msgid "Clarity frequency"
+msgstr "清晰度頻率"
+
+msgid "Clarity Q"
+msgstr "清晰度 Q 值"
+
+msgid "Compression"
+msgstr "壓縮"
+
+msgid "De-esser"
+msgstr "齒音抑制"
+
+msgid "Reverb"
+msgstr "殘響"
+
+msgid "Delay"
+msgstr "延遲效果"
+
+msgid "Limiter ceiling"
+msgstr "限幅上限"
+
+msgid "Custom"
+msgstr "自訂"
+
+msgid "Custom FX"
+msgstr "自訂效果"
+
+msgid "Custom vocal effects"
+msgstr "自訂人聲效果"
+
+msgid "Bypass"
+msgstr "旁通"
+
+msgid "Off"
+msgstr "關閉"
+
+msgid "Preset name"
+msgstr "預設名稱"
+
+msgid "Saved presets"
+msgstr "已儲存的預設"
+
+msgid "Save preset"
+msgstr "儲存預設"
+
+msgid "Update preset"
+msgstr "更新預設"
+
+msgid "Use headphones. Changes apply to mic preview and new mixes."
+msgstr "請戴上耳機。調整會套用到試麥和新錄音的成品。"
+
+msgid "Bypass is on. Preview and new mixes use the dry voice."
+msgstr "旁通已開啟。試麥和新錄音的成品將使用乾聲。"
+
+msgid "Custom FX selected for new takes"
+msgstr "新錄音將使用自訂效果"
+
+msgid "Use custom FX"
+msgstr "啟用自訂效果"
+
+msgid "Load take settings"
+msgstr "載入錄音參數"
+
 msgid "Vocal effect"
 msgstr "人聲效果"
 

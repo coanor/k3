@@ -5,7 +5,7 @@ import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum BackgroundAction { choose, album, clear }
 export enum ViewMode { setup, rehearsal }
-export enum Overlay { none, about, settings, backgrounds, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-discard-recording, confirm-project-delete, confirm-project-separation, project-details }
+export enum Overlay { none, about, settings, backgrounds, levels, vocal-fx, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-discard-recording, confirm-project-delete, confirm-project-separation, project-details }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
@@ -125,6 +125,61 @@ export struct NeteaseSongItem {
     selected: bool,
     queued: bool,
     downloaded: bool,
+}
+
+export struct VoiceTuning {
+    input-db: int,
+    gate-db: int,
+    warmth-db: int,
+    clarity-db: int,
+    clarity-hz: int,
+    clarity-q-tenths: int,
+    compression: int,
+    de-ess: int,
+    reverb: int,
+    delay: int,
+    ceiling-db: int,
+    bypass: bool,
+}
+
+component FxRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> low;
+    in property <int> high;
+    in property <int> increment: 1;
+    in property <int> amount;
+    in property <string> unit: "%";
+    in property <string> readout: root.amount + root.unit;
+    callback edit(int, bool);
+    height: 28px;
+    spacing: 12px;
+    // A user drag writes the widget's value. Also follow recalled settings.
+    changed amount => { knob.value = root.amount; }
+    Text {
+        width: 140px;
+        text: root.label;
+        color: Tokens.ink;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    knob := Slider {
+        horizontal-stretch: 1;
+        minimum: root.low;
+        maximum: root.high;
+        step: root.increment;
+        value: root.amount;
+        accessible-label: root.label;
+        changed(v) => { root.edit(round(v), false); }
+        released(v) => { root.edit(round(v), true); }
+    }
+    Text {
+        width: 74px;
+        text: root.readout;
+        color: Tokens.cue;
+        font-size: 13px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
 }
 
 component LevelRow inherits HorizontalLayout {
@@ -266,7 +321,20 @@ export component K3Window inherits Window {
     in property <int> lyric-countdown-dots: 0;
     in-out property <RecordingState> recording-state: RecordingState.idle;
     in-out property <int> effect-index: 0;
-    private property <[string]> effect-names: [Strings.effect-clean, Strings.effect-studio, Strings.effect-ktv, Strings.effect-theater, Strings.effect-church, Strings.effect-live];
+    private property <[string]> effect-names: [Strings.effect-clean, Strings.effect-studio, Strings.effect-ktv, Strings.effect-theater, Strings.effect-church, Strings.effect-live, Strings.fx-custom];
+    in-out property <VoiceTuning> voice-tuning;
+    in property <VoiceTuning> take-tuning;
+    in property <[string]> voice-presets;
+    in property <bool> voice-writable;
+    private property <Overlay> fx-return;
+    callback voice-defaults() -> VoiceTuning;
+    callback load-voice(string) -> VoiceTuning;
+    callback save-voice(string) -> int;
+    callback edit-voice(bool);
+    function open-fx() {
+        root.fx-return = root.overlay;
+        root.overlay = Overlay.vocal-fx;
+    }
     in-out property <int> mic-effect-index: 0;
     private property <bool> show-mic-effect: root.recording-active || root.preview-active || root.take-options.length == 0;
     in-out property <int> monitor-input-index: 0;
@@ -508,6 +576,11 @@ export component K3Window inherits Window {
 
     public function close-top-layer() -> bool {
         if (root.project-deleting) { return true; }
+        if (root.overlay == Overlay.vocal-fx) {
+            if (root.mic-effect-index == 6) { root.edit-voice(true); }
+            root.overlay = root.fx-return;
+            return true;
+        }
         if (root.overlay == Overlay.calibration) {
             root.leave-calibration();
             return true;
@@ -1950,6 +2023,13 @@ export component K3Window inherits Window {
                         horizontal-stretch: 1;
                     }
                     if !root.recording-active: ActionButton {
+                        width: 110px;
+                        height: 32px;
+                        label: Strings.fx-editor;
+                        enabled: !root.preview-busy && !root.measuring && !root.take-busy && !root.loading;
+                        clicked => { root.open-fx(); }
+                    }
+                    if !root.recording-active: ActionButton {
                         width: 144px;
                         height: 32px;
                         label: root.preview-label + " (M)";
@@ -2200,6 +2280,200 @@ export component K3Window inherits Window {
         }
     }
 
+    if root.overlay == Overlay.vocal-fx: Rectangle {
+        background: Tokens.overlay;
+        Rectangle {
+            width: 656px;
+            height: 604px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Tokens.panel;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 5px;
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+                    Text {
+                        text: Strings.fx-voice;
+                        color: Tokens.ink;
+                        font-size: 21px;
+                        font-weight: 650;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        width: 146px;
+                        label: root.preview-label;
+                        primary: root.preview-active;
+                        enabled: !root.preview-busy;
+                        clicked => {
+                            if (!root.preview-active) { root.edit-voice(true); }
+                            root.toggle-monitoring();
+                        }
+                    }
+                    ActionButton {
+                        width: 34px;
+                        accessible-name: Strings.close;
+                        icon: @image-url("../assets/close.svg");
+                        clicked => { root.close-top-layer(); }
+                    }
+                }
+                Text {
+                    text: root.preview-failed ? Strings.preview-error : root.voice-tuning.bypass ? Strings.fx-bypassed : Strings.fx-hint;
+                    color: root.preview-failed ? Tokens.danger : root.voice-tuning.bypass ? Tokens.amber : Tokens.muted;
+                    font-size: 13px;
+                    height: 22px;
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    saved-voices := ComboBox {
+                        width: 180px;
+                        accessible-label: Strings.fx-saved-presets;
+                        model: root.voice-presets.length > 0 ? root.voice-presets : [Strings.fx-saved-presets];
+                        enabled: root.voice-presets.length > 0 && !root.preview-busy;
+                        selected(name) => {
+                            voice-name.text = name;
+                            root.voice-tuning = root.load-voice(name);
+                            root.edit-voice(true);
+                        }
+                    }
+                    voice-name := LineEdit {
+                        horizontal-stretch: 1;
+                        placeholder-text: Strings.fx-preset-name;
+                        accessible-label: Strings.fx-preset-name;
+                    }
+                    Button {
+                        width: 144px;
+                        text: root.voice-presets.length > 0 && saved-voices.current-value == voice-name.text ? Strings.fx-update : Strings.fx-save;
+                        enabled: root.voice-writable && voice-name.text != "";
+                        clicked => {
+                            root.edit-voice(true);
+                            saved-voices.current-index = root.save-voice(voice-name.text);
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Tokens.line; }
+                FxRow {
+                    label: Strings.fx-input-db;
+                    low: -12; high: 12; unit: " dB";
+                    amount: root.voice-tuning.input-db;
+                    edit(v, save) => { root.voice-tuning.input-db = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-gate-db;
+                    low: -80; high: -24; unit: " dB";
+                    amount: root.voice-tuning.gate-db;
+                    readout: self.amount == -80 ? Strings.fx-off : self.amount + " dB";
+                    edit(v, save) => { root.voice-tuning.gate-db = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-warmth-db;
+                    low: -9; high: 9; unit: " dB";
+                    amount: root.voice-tuning.warmth-db;
+                    edit(v, save) => { root.voice-tuning.warmth-db = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-clarity-db;
+                    low: -9; high: 9; unit: " dB";
+                    amount: root.voice-tuning.clarity-db;
+                    edit(v, save) => { root.voice-tuning.clarity-db = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-clarity-hz;
+                    low: 1000; high: 8000; increment: 100; unit: " Hz";
+                    amount: root.voice-tuning.clarity-hz;
+                    edit(v, save) => { root.voice-tuning.clarity-hz = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-clarity-q-tenths;
+                    low: 5; high: 30; unit: "";
+                    amount: root.voice-tuning.clarity-q-tenths;
+                    readout: self.amount / 10 + "";
+                    edit(v, save) => { root.voice-tuning.clarity-q-tenths = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-compression;
+                    low: 0; high: 100;
+                    amount: root.voice-tuning.compression;
+                    edit(v, save) => { root.voice-tuning.compression = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-de-ess;
+                    low: 0; high: 100;
+                    amount: root.voice-tuning.de-ess;
+                    edit(v, save) => { root.voice-tuning.de-ess = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-reverb;
+                    low: 0; high: 100;
+                    amount: root.voice-tuning.reverb;
+                    edit(v, save) => { root.voice-tuning.reverb = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-delay;
+                    low: 0; high: 100;
+                    amount: root.voice-tuning.delay;
+                    edit(v, save) => { root.voice-tuning.delay = v; root.edit-voice(save); }
+                }
+                FxRow {
+                    label: Strings.fx-ceiling-db;
+                    low: -12; high: 0; unit: " dB";
+                    amount: root.voice-tuning.ceiling-db;
+                    edit(v, save) => { root.voice-tuning.ceiling-db = v; root.edit-voice(save); }
+                }
+                Rectangle { height: 1px; background: Tokens.line; }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 6px;
+                    Switch {
+                        text: Strings.fx-bypass;
+                        property <bool> bypass-state: root.voice-tuning.bypass;
+                        checked: self.bypass-state;
+                        changed bypass-state => { self.checked = self.bypass-state; }
+                        toggled => { root.voice-tuning.bypass = self.checked; root.edit-voice(true); }
+                    }
+                    ActionButton {
+                        width: 76px;
+                        label: Strings.fx-reset;
+                        clicked => {
+                            voice-name.text = "";
+                            root.voice-tuning = root.voice-defaults();
+                            root.edit-voice(true);
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.take-options.length > 0 && root.effect-index == 6: ActionButton {
+                        width: 168px;
+                        label: Strings.fx-load-take;
+                        clicked => {
+                            voice-name.text = "";
+                            root.voice-tuning = root.take-tuning;
+                            root.edit-voice(true);
+                        }
+                    }
+                    if root.take-options.length > 0: Button {
+                        width: 190px;
+                        text: Strings.apply-vocal-level;
+                        enabled: !root.preview-busy && !root.take-busy && !root.loading && !root.current-project-separating;
+                        clicked => { root.overlay = Overlay.none; root.select-effect(6); }
+                    }
+                }
+                ActionButton {
+                    height: 32px;
+                    primary: root.mic-effect-index != 6;
+                    label: root.mic-effect-index == 6 ? Strings.fx-active : Strings.fx-start;
+                    enabled: root.mic-effect-index != 6 && !root.preview-busy;
+                    clicked => { root.edit-voice(true); }
+                }
+            }
+        }
+    }
+
     if root.overlay == Overlay.levels: Rectangle {
         background: Tokens.overlay;
         Rectangle {
@@ -2235,6 +2509,13 @@ export component K3Window inherits Window {
                     height: 32px;
                     SectionLabel { text: Strings.monitor-mix; }
                     Rectangle { horizontal-stretch: 1; }
+                    if !root.recording-active: ActionButton {
+                        width: 110px;
+                        height: 32px;
+                        label: Strings.fx-editor;
+                        enabled: !root.preview-busy && !root.measuring && !root.take-busy && !root.loading;
+                        clicked => { root.open-fx(); }
+                    }
                     if !root.recording-active: ActionButton {
                         width: 144px;
                         height: 32px;

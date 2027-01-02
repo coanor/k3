@@ -11,5 +11,6 @@ pub(crate) fn prepare(preset: VocalEffectPreset, rate: NonZeroU32) -> VocalChain
         VocalEffectPreset::Theater => VocalChain::theater(rate),
         VocalEffectPreset::Church => VocalChain::church(rate),
         VocalEffectPreset::Live => VocalChain::live(rate),
+        VocalEffectPreset::Custom(settings) => VocalChain::custom(rate, settings),
     }
 }

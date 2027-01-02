@@ -18,6 +18,28 @@ filter, a 2 dB presence boost at 3 kHz, linked compression, and a high-band
 detector for de-essing before the Studio room. These settings are starting
 points for listening tests. The original presets keep their existing sound.
 
+The desktop [Custom FX editor](../crates/k3-gui/src/app/vocal_fx.rs)
+adds a configurable chain based on Live. The [custom processor](../crates/k3-dsp/src/live/custom.rs)
+applies input gain, linked downward expansion, warmth EQ, the high-pass
+and presence filters, compression and de-essing, Studio room and echo,
+then a stereo sample-peak limiter. Bypass returns the original frame and
+adds no render tail. Headphone gain, mix balance and final mix peak control
+remain downstream.
+
+The preview control thread computes coefficients at the negotiated rate.
+A triple buffer publishes the latest complete parameter set to the audio
+reader. The reader can skip intermediate edits while crossfading over
+10 ms. Both filter paths feed one set of room and delay lines during the
+transition. Refreshing a custom preview requires no device reopen, lock
+or allocation in the callback. Switching between a built-in and Custom
+still replaces the preview stream.
+
+Named presets live in GUI settings. A custom take stores the full
+`{"custom": {...}}` value in `effect_preset`. Render reuse compares the
+whole value. Replacing a named preset cannot change an existing mix.
+Older K3 builds that only accept string presets cannot open projects
+containing custom takes.
+
 The design below records the initial proposal. The shipped interface differs
 in these ways.
 
@@ -31,7 +53,7 @@ in these ways.
   preference. It can run with the transport paused or playing. It owns
   a JACK graph on Linux when available, otherwise a CPAL input and output.
   It never creates a recording or starts a disk writer. Changing input or
-  preset reopens preview. Recording and calibration release it first.
+  built-in preset reopens preview. Recording and calibration release it first.
 * Mic preview, [`MonitorConfig`](../crates/k3-app/src/monitor.rs) and the
   saved take share one preset. Capture snapshots it even with monitoring
   disabled. Both processors receive the routed dry samples before level
@@ -45,8 +67,8 @@ in these ways.
   take a nonzero rate. All current processors have zero lookahead.
 * The control handle ramps level changes. Mute cuts the voice immediately
   and invalidates buffered audio and effect state. Re-enabling fades in
-  new samples. No live preset switching, master limiter, or adaptive drift
-  correction is available yet. The real-time audit below remains open.
+  new samples. Presets stay fixed during a take. The custom limiter acts
+  on the vocal before mix gain. The real-time audit below remains open.
 
 On Linux, [`scripts/verify-monitor.sh 128`](../scripts/verify-monitor.sh)
 starts a private PipeWire server with two virtual sinks. The JACK probe sends
@@ -155,10 +177,9 @@ the next call. Never change gain, mute, or configuration between those calls.
 Keep [`k3-core`](../crates/k3-core/src/project.rs) responsible for the
 persisted `VocalEffectPreset` and `Take`. Keep
 [`k3-audio`](../crates/k3-audio/src/lib.rs) responsible for backing pitch
-shift. Add one workspace member, `crates/k3-dsp`, when extracting the
-processor. It depends only on Rust's standard library. Only `k3-app` needs
-to depend on it. This keeps offline signal tests independent of audio devices,
-Rodio, project files, and UI dependencies.
+shift. The processor in `crates/k3-dsp` depends on the standard library
+and Serde. The core uses its serializable settings type and `k3-app`
+owns the processors. Signal tests run without audio devices or a UI.
 
 The proposed public interface uses one frame as the unit of work. These
 signatures omit implementations. A caller can loop over any block length.
@@ -183,7 +204,7 @@ number of zero-input frames to render after the last vocal frame.
 
 | Owner | Responsibility |
 | --- | --- |
-| [`k3-app/src/effects.rs`](../crates/k3-app/src/effects.rs) | Map the six persisted presets to settings once. Preserve Clean bypass and existing reverb, echo, and tail values. |
+| [`k3-app/src/effects.rs`](../crates/k3-app/src/effects.rs) | Map six built-ins and the stored custom settings to processors. Preserve Clean bypass and existing reverb, echo, and tail values. |
 | `k3-dsp::VocalChain` | Own filter, envelope, echo, and reverb state. Move the current reverb here first. Keep a fixed order. |
 | [`recorder.rs`](../crates/k3-app/src/recorder.rs) | Resolve the input route, select the transport, prepare state, and return the control handle. Keep dry packets independent of monitor availability. |
 | Duplex callback or `LiveMonitorSource` | Sole mutable owner of the live chain, gain ramp, and metering accumulators. Publish counters and peaks for control-side polling. |

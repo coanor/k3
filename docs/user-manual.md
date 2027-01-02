@@ -338,6 +338,33 @@ Stop preview and change **TAKE FX** to rebuild only the selected recording's mix
 K3 preserves the original microphone recording and the preset for future takes.
 Wait for processing to finish before switching takes or recording again.
 
+### Custom vocal effects
+
+Open **Custom FX** in the rehearsal window or under **Settings → Recording levels**.
+Put on headphones and click **Mic preview** inside the panel. You can start the
+backing track before opening the panel. Adjusting a control activates **Custom**
+for preview and future takes. The six built-in presets stay available.
+
+| Control | What to listen for |
+|---|---|
+| Input gain | Adjust how strongly the voice drives the effects. Keep the mic input itself below clipping. |
+| Noise gate | Raise the threshold to soften background noise between phrases. Lower it if quiet syllables disappear. The lowest position turns it off. |
+| Warmth | Cut or boost around 220 Hz. |
+| Clarity, frequency and Q | Adjust the gain and center frequency of the presence band. Higher Q narrows the band. |
+| Compression and de-esser | Tame loud notes and sharp S sounds. Set either to zero to disable it. |
+| Reverb and delay | Mix in room reflections and a short repeating echo. |
+| Limiter ceiling | Set the maximum sample peak of the processed voice before headphone volume or mix gain. |
+
+Use **Bypass** for a dry comparison and turn it off before recording if you
+want effects. **Reset** restores the custom starting values. Enter a name
+and click **Save preset** to recall this sound later. Saving under the same
+name replaces that preset.
+
+K3 locks the settings when recording starts and stores them in the take.
+For a custom take, **Load take settings** recalls that snapshot. Use
+**Apply to selected take** to rebuild the selected mix from the dry file.
+Older K3 versions without Custom support cannot open projects with custom takes.
+
 ## 6. Share or delete a recording
 
 To share a recording, open the song's `takes` folder. Preview the file with **`mix`** in its name

@@ -143,6 +143,12 @@ impl GuiRecordingController {
         Some(error)
     }
 
+    pub fn tune_preview(&self, settings: k3_core::VocalSettings) {
+        if let Some(preview) = &self.preview {
+            preview.control.tune(settings);
+        }
+    }
+
     #[must_use]
     pub fn is_recording(&self) -> bool {
         self.active.is_some()

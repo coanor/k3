@@ -6,6 +6,7 @@ mod project;
 mod recording;
 mod separation;
 
+pub use k3_dsp::VocalSettings;
 pub use lyrics::{LyricWord, LyricsLine, LyricsTimeline};
 pub use project::{
     AsioTiming, BackingVocalModelProvenance, CheckpointSha256, CreateProject, DuplexTiming,
