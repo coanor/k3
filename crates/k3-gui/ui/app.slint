@@ -43,6 +43,12 @@ export struct ProjectDetails {
     key-shift: int,
     lyrics: string,
     model: string,
+    profile: string,
+    backing-model: string,
+    device: string,
+    backend: string,
+    segments: string,
+    autocast: bool,
 }
 
 component SettingsCloseButton inherits Button {
@@ -2109,7 +2115,7 @@ export component K3Window inherits Window {
         TouchArea { clicked => { root.close-top-layer(); } }
         Rectangle {
             width: min(560px, root.width - 64px);
-            height: root.overlay == Overlay.project-details ? 506px : 316px;
+            height: root.overlay == Overlay.project-details ? (root.project-details.model != "" ? 602px : 506px) : 316px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Tokens.panel;
@@ -2163,7 +2169,7 @@ export component K3Window inherits Window {
                     vertical-stretch: 1;
                 }
                 if root.overlay == Overlay.project-details && !root.details-loading: VerticalLayout {
-                    spacing: 4px;
+                    spacing: 2px;
                     DetailRow { label: Strings.detail-source; value: root.project-details.source; }
                     DetailRow { label: Strings.detail-duration; value: root.project-details.duration; }
                     DetailRow { label: Strings.created; value: root.project-details.created; }
@@ -2171,7 +2177,31 @@ export component K3Window inherits Window {
                     DetailRow { label: Strings.detail-takes; value: root.project-details.takes; }
                     DetailRow { label: Strings.detail-key; value: root.project-details.key-shift; }
                     DetailRow { label: Strings.detail-lyrics; value: root.project-details.lyrics; }
-                    DetailRow { label: Strings.detail-model; value: root.project-details.model; }
+                    DetailRow {
+                        label: Strings.detail-model;
+                        value: root.project-details.model == "" ? "" : root.localize-message(root.project-details.profile, root.language-index) + " · " + root.project-details.model;
+                    }
+                    if root.project-details.model != "": DetailRow {
+                        label: Strings.detail-backing-model;
+                        value: root.project-details.backing-model == "" ? Strings.detail-off : root.project-details.backing-model;
+                    }
+                    if root.project-details.model != "": DetailRow {
+                        label: Strings.settings-device;
+                        value: {
+                            let selection = root.project-details.device == "cpu" ? Strings.device-cpu
+                                : root.project-details.device == "gpu" ? Strings.device-gpu
+                                : root.project-details.device == "auto" ? Strings.device-auto : "";
+                            return root.project-details.backend == "" ? selection : selection + " → " + root.project-details.backend;
+                        }
+                    }
+                    if root.project-details.model != "": DetailRow {
+                        label: Strings.detail-segment;
+                        value: root.project-details.segments;
+                    }
+                    if root.project-details.model != "": DetailRow {
+                        label: Strings.detail-autocast;
+                        value: root.project-details.device == "" ? "" : root.project-details.autocast ? Strings.detail-on : Strings.detail-off;
+                    }
                     DetailRow { label: Strings.detail-size; value: root.project-details.size; }
                 }
                 HorizontalLayout {

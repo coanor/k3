@@ -13,7 +13,8 @@ use std::{
 
 use k3_core::{
     BackingVocalModelProvenance, CheckpointSha256, ModelProvenance, Project, ProjectPath,
-    SeparationFailure, SeparationManifest, SeparationProfile, SeparationState, StemSeparator,
+    SeparationFailure, SeparationManifest, SeparationProfile, SeparationSettings, SeparationState,
+    StemSeparator,
 };
 use serde::{Deserialize, Serialize};
 
@@ -209,12 +210,14 @@ impl PythonStemSeparator {
             &self.config.project_root.join("stems"),
             "accompaniment",
         )?;
+        let mut backing_vocals_runtime_options = serde_json::Map::new();
         let backing_vocals = match (
             self.config.preserve_backing_vocals,
             result.backing_vocals,
             result.provenance.backing_vocals_model,
         ) {
             (true, Some(path), Some(model)) => {
+                backing_vocals_runtime_options = model.runtime_options;
                 let project_path = validated_project_path(
                     &path,
                     &self.config.project_root.join("stems"),
@@ -248,6 +251,16 @@ impl PythonStemSeparator {
             vocals,
             accompaniment,
             backing_vocals,
+            config: Some(Box::new(SeparationSettings {
+                device: self.config.device.as_str().into(),
+                backend: result.provenance.backend,
+                requested_model: self.config.model_id.clone(),
+                requested_segment_size: self.config.segment_size,
+                autocast: self.config.autocast,
+                preserve_backing_vocals: self.config.preserve_backing_vocals,
+                runtime_options: result.provenance.runtime_options,
+                backing_vocals_runtime_options,
+            })),
             provenance: ModelProvenance {
                 provider: result.provenance.provider,
                 architecture: result.provenance.architecture,
@@ -668,6 +681,9 @@ struct WorkerResult {
 
 #[derive(Debug, Deserialize)]
 struct WorkerProvenance {
+    backend: Option<String>,
+    #[serde(default)]
+    runtime_options: serde_json::Map<String, serde_json::Value>,
     provider: String,
     architecture: String,
     checkpoint_id: String,
@@ -678,6 +694,8 @@ struct WorkerProvenance {
 
 #[derive(Debug, Deserialize)]
 struct WorkerBackingVocalProvenance {
+    #[serde(default)]
+    runtime_options: serde_json::Map<String, serde_json::Value>,
     provider: String,
     architecture: String,
     checkpoint_id: String,

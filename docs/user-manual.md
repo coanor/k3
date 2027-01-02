@@ -180,6 +180,16 @@ moves the entire project folder, including all recordings and any other files
 inside it. Files outside that folder stay in place. If your system cannot trash
 the folder, K3 reports the error and leaves it in place.
 
+To compare separation settings, open **Project details** for each song. It shows
+the profile, primary and backing vocal models, device selection, reported backend,
+segment sizes (primary / backing vocals) and autocast setting. A dash means the
+setting was unavailable. Older projects keep the information they already have.
+
+K3 stores these settings in `project.json` under `separation.details.config` alongside
+the model IDs, hashes and profile in `separation.details.provenance`. A successful
+replacement updates the settings with the stems. A failed replacement keeps both.
+The project stores the current result only.
+
 ## 3. Add a song
 
 1. Click **Separate song**, then **Choose files**. Select one or more audio files.

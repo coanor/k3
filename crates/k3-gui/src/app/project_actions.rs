@@ -15,7 +15,10 @@ use k3_app::{
     PlaybackCommand, PlaybackService, PlaybackSnapshot, PlaybackStatus, ProjectLibrary,
     ProjectSummary,
 };
-use k3_core::{FileProjectRepository, Project, ProjectRepository, SeparationState, background};
+use k3_core::{
+    FileProjectRepository, Project, ProjectRepository, SeparationProfile, SeparationState,
+    background,
+};
 use lofty::file::AudioFile;
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, SharedString};
 use walkdir::WalkDir;
@@ -451,11 +454,7 @@ fn details(row: &ProjectSummary) -> Result<ProjectDetails, String> {
             let seconds = audio.properties().duration().as_secs();
             format!("{}:{:02}", seconds / 60, seconds % 60)
         });
-    let model = match project.separation() {
-        SeparationState::Ready(manifest) => manifest.provenance.checkpoint_id.as_str(),
-        _ => "",
-    };
-    Ok(ProjectDetails {
+    let mut details = ProjectDetails {
         source: project.source().as_str().into(),
         duration: duration.unwrap_or_default().into(),
         created: timestamp(row.created_at),
@@ -466,9 +465,52 @@ fn details(row: &ProjectSummary) -> Result<ProjectDetails, String> {
             .lyrics()
             .map_or("", k3_core::ProjectPath::as_str)
             .into(),
-        model: model.into(),
         size: folder_size(project.root()).unwrap_or_default().into(),
-    })
+        ..ProjectDetails::default()
+    };
+    if let SeparationState::Ready(manifest) = project.separation() {
+        details.model = manifest.provenance.checkpoint_id.as_str().into();
+        details.profile = match manifest.provenance.profile {
+            SeparationProfile::Fast => "Fast",
+            SeparationProfile::Balanced => "Balanced",
+            SeparationProfile::Quality => "Quality",
+            SeparationProfile::Compatible => "Compatible",
+        }
+        .into();
+        if let Some(model) = &manifest.provenance.backing_vocals_model {
+            details.backing_model = model.checkpoint_id.as_str().into();
+        }
+        if let Some(config) = manifest.config.as_deref() {
+            details.device = config.device.as_str().into();
+            details.backend = config
+                .backend
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_uppercase()
+                .into();
+            details.autocast = config.autocast;
+            details.segments = segment_sizes(config).into();
+        }
+    }
+    Ok(details)
+}
+
+fn segment_sizes(config: &k3_core::SeparationSettings) -> String {
+    let primary = config
+        .runtime_options
+        .get("segment_size")
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| config.requested_segment_size.map(u64::from));
+    let backing = config
+        .backing_vocals_runtime_options
+        .get("segment_size")
+        .and_then(serde_json::Value::as_u64);
+    match (primary, backing) {
+        (Some(first), Some(second)) => format!("{first} / {second}"),
+        (Some(size), None) => size.to_string(),
+        (None, Some(size)) => format!("— / {size}"),
+        (None, None) => String::new(),
+    }
 }
 
 fn folder_size(path: &Path) -> Option<String> {

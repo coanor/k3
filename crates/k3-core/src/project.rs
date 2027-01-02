@@ -179,6 +179,25 @@ pub struct BackingVocalModelProvenance {
     pub checkpoint_sha256: CheckpointSha256,
 }
 
+/// Settings for the current stems. The worker can resolve different defaults
+/// for the primary pass and the optional backing-vocal pass.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SeparationSettings {
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_segment_size: Option<u32>,
+    pub autocast: bool,
+    pub preserve_backing_vocals: bool,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub runtime_options: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub backing_vocals_runtime_options: serde_json::Map<String, serde_json::Value>,
+}
+
 /// Files produced by a two-stem separation run.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SeparationManifest {
@@ -187,6 +206,8 @@ pub struct SeparationManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backing_vocals: Option<ProjectPath>,
     pub provenance: ModelProvenance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<Box<SeparationSettings>>,
 }
 
 impl SeparationManifest {

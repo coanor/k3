@@ -33,6 +33,7 @@ class RuntimeResult:
     backing_vocals: Path | None = None
     backing_vocals_checkpoint_sha256: str | None = None
     backing_vocals_runtime_options: dict[str, Any] | None = None
+    backend: str | None = None
 
 
 class SeparationRuntime(Protocol):
@@ -204,6 +205,7 @@ class AudioSeparatorRuntime:
             backing_vocals,
             separated_vocals.checkpoint_sha256,
             {**backing_vocals_model.runtime_options, **backing_options},
+            backend=separated_vocals.backend,
         )
 
     def _primary_pass(
@@ -348,7 +350,7 @@ class AudioSeparatorRuntime:
             self._validate_audio(vocals, "vocals")
             self._validate_audio(accompaniment, "accompaniment")
             digest = self._checkpoint_digest(model)
-            return RuntimeResult(vocals, accompaniment, digest)
+            return RuntimeResult(vocals, accompaniment, digest, backend=backend)
         except WorkerError:
             raise
         except Exception as error:

@@ -11,7 +11,8 @@ pub use project::{
     AsioTiming, BackingVocalModelProvenance, CheckpointSha256, CreateProject, DuplexTiming,
     FileProjectRepository, KEY_SHIFT_RANGE, ModelProvenance, Project, ProjectError,
     ProjectMutation, ProjectPath, ProjectRepository, ProjectRevision, RecordingTiming,
-    SeparationManifest, SeparationProfile, SeparationState, Take, TakeDeletion, VocalEffectPreset,
+    SeparationManifest, SeparationProfile, SeparationSettings, SeparationState, Take, TakeDeletion,
+    VocalEffectPreset,
 };
 pub use recording::{RecordingError, RecordingSession, RecordingState};
 pub use separation::{SeparationFailure, SongPreparation, StemSeparator};

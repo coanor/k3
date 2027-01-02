@@ -25,7 +25,7 @@ class FakeRuntime:
             vocals.write_bytes(b"vocals")
             accompaniment.write_bytes(b"accompaniment")
             return RuntimeResult(
-                vocals, accompaniment, hashlib.sha256(b"model").hexdigest()
+                vocals, accompaniment, hashlib.sha256(b"model").hexdigest(), backend="cpu"
             )
         backing_vocals = scratch_dir / "backing-vocals.wav"
         vocals.write_bytes(b"lead vocals")
@@ -37,6 +37,7 @@ class FakeRuntime:
             hashlib.sha256(b"model").hexdigest(),
             backing_vocals,
             hashlib.sha256(b"backing model").hexdigest(),
+            backend="cuda",
         )
 
 
@@ -60,6 +61,7 @@ class SeparationServiceTests(unittest.TestCase):
                 result = service.handle({"method": "separate", "params": {
                     "input_path": str(source), "output_dir": str(root / name), **settings}})
                 provenance = result["provenance"]
+                self.assertEqual("cpu" if name == "balanced" else "cuda", provenance["backend"])
                 if name == "automatic":
                     self.assertEqual("fast", provenance["profile"])
                     self.assertEqual(128, provenance["runtime_options"]["segment_size"])

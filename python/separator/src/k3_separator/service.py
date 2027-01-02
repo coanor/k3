@@ -175,6 +175,8 @@ class SeparationService:
             "source_url": model.source_url,
             "runtime_options": {**model.runtime_options, **options},
         }
+        if result.backend is not None:
+            provenance["backend"] = result.backend
         if backing_vocals_model is not None:
             provenance["backing_vocals_model"] = {
                 "provider": backing_vocals_model.provider,

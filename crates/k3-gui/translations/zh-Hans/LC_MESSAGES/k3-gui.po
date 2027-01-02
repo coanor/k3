@@ -160,6 +160,21 @@ msgstr "变调（半音）"
 msgid "Lyrics file"
 msgstr "歌词文件"
 
+msgid "Backing vocals"
+msgstr "和声模型"
+
+msgid "Segment sizes"
+msgstr "分段大小"
+
+msgid "Autocast"
+msgstr "自动混合精度"
+
+msgid "On"
+msgstr "开启"
+
+msgid "Off"
+msgstr "关闭"
+
 msgid "Separation model"
 msgstr "分离模型"
 
