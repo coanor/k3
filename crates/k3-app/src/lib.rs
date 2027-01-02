@@ -28,6 +28,7 @@ pub use pipewire::prepare_pipewire;
 mod playback;
 mod recorder;
 mod recording;
+pub mod recording_effect;
 mod rodio_backend;
 mod rodio_player;
 mod session_playback;

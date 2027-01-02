@@ -224,7 +224,7 @@ the three-second countdown. Saving a YRC version keeps the original LRC file.
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
-2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
+2. Open a prepared song with a Backing track. In **Settings → Recording levels**, set **Vocal effect** to **Clean** to start.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Monitor while recording** in Settings or press **M** during a take to change the saved preference.
 5. Click **Stop**. K3 saves the recording automatically. The progress panel shows the current step, elapsed time, and the percentage of vocals mixed with the backing track.
@@ -239,7 +239,7 @@ To rehearse without recording, wear headphones, open **Settings → Recording le
 
 **Backing track** sets the backing level during recording. Neither headphone level changes the saved mix. If you use hardware direct monitoring, stop preview and turn off **Monitor while recording** in K3.
 
-Before recording, choose **Monitor input** and **Monitor effect** in the same
+Before recording, choose **Monitor input** and **Vocal effect** in the same
 panel. **Mono / stereo** sends a single input to both ears and preserves the
 first pair on devices with two or more channels. If a mic comes through in one
 ear, select **Input 1** or **Input 2** to center it. With a mono input all
@@ -249,9 +249,10 @@ presence, controls peaks and sibilance, and adds room reverb. If your device
 also plays the dry mic signal directly, turn off hardware monitoring to avoid
 hearing both signals.
 
-These choices apply only to your headphones. The dry take retains all captured
-channels. To hear Live in the saved mix, choose **Live** in the take effect
-menu. The saved mix centers a single active input automatically.
+Mic preview, monitoring and the new mix use the same vocal effect. During
+preview, **MIC FX** in the rehearsal window also changes this preset.
+Turning monitoring off leaves the effect on the new mix. The dry recording
+retains all captured channels. The mix centers a single active input automatically.
 
 **Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
 
@@ -333,8 +334,9 @@ For troubleshooting, launching K3 from a terminal with `K3_DIAGNOSE_BLEED=1` ena
 optional correlation report on standard error when a new recording is mixed. It does
 not change the saved timing.
 
-Change **Effect** to rebuild the selected recording's mix; the original microphone recording
-is preserved. Wait for processing to finish before switching takes or recording again.
+Stop preview and change **TAKE FX** to rebuild only the selected recording's mix.
+K3 preserves the original microphone recording and the preset for future takes.
+Wait for processing to finish before switching takes or recording again.
 
 ## 6. Share or delete a recording
 

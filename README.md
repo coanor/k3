@@ -202,9 +202,11 @@ In the desktop app, open **Settings → Recording levels** before recording.
 Leave **Mono / stereo** selected for a mono mic or a stereo pair. If a
 single mic comes through on only one side, choose **Input 1** or **Input 2**
 to hear it in both ears.
-Choose **Live** under **Monitor effect** for EQ, compression, de-essing,
-and a short room sound. **Clean** keeps the monitor dry. Select the saved
-mix effect separately in the rehearsal window.
+Choose **Live** under **Vocal effect** for EQ, compression, de-essing,
+and a short room sound. **Clean** bypasses processing. Mic preview,
+monitoring and the new take's mix use the same preset. Turning monitoring
+off still records the mic and applies the preset to the mix. K3 keeps
+the dry recording so you can change **TAKE FX** later.
 
 Wear headphones and click **Mic preview** to listen without recording.
 If your device also sends the mic directly to the headphones, turn off
@@ -213,9 +215,9 @@ You can close Settings and play a song while listening. Press `M` in the
 rehearsal window to start or stop preview. Starting a take ends preview
 and uses **Monitor while recording**.
 
-In the TUI, press `Shift+M` before recording to cycle monitor effects.
+In the TUI, press `Shift+M` before recording to cycle effects for the next take.
 Press `m` to toggle monitoring. To apply Live to a selected take, press
-`e` then `6`. Library mode reads `recording.monitor_effect` and
+`e` then `6`. Library mode reads `recording.default_effect` and
 `recording.monitor_input` from the [library config](docs/library-config.example.json).
 Input options are `stereo`, `left`, and `right`.
 

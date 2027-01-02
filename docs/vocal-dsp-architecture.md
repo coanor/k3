@@ -32,10 +32,14 @@ in these ways.
   a JACK graph on Linux when available, otherwise a CPAL input and output.
   It never creates a recording or starts a disk writer. Changing input or
   preset reopens preview. Recording and calibration release it first.
-* [`MonitorConfig`](../crates/k3-app/src/monitor.rs) selects an independent
-  preset and input for each capture. It defaults to dry stereo monitoring
-  in the frontends. The TUI starts with monitoring disabled. The input
-  selection only affects the monitor. Offline mixes retain automatic routing.
+* Mic preview, [`MonitorConfig`](../crates/k3-app/src/monitor.rs) and the
+  saved take share one preset. Capture snapshots it even with monitoring
+  disabled. Both processors receive the routed dry samples before level
+  adjustments. The TUI starts with monitoring disabled. Input selection
+  only affects monitoring. Offline mixes retain automatic routing.
+* GUI and library settings store `recording.default_effect`. Older settings
+  with `recording.monitor_effect` use that value on load so the next mix
+  matches the auditioned sound. Each saved take retains its own preset.
 * [`begin_capture_with_monitor`](../crates/k3-app/src/session_playback.rs)
   prepares one chain at the negotiated capture rate. Preset constructors
   take a nonzero rate. All current processors have zero lookahead.
@@ -59,7 +63,7 @@ Microphone at device rate
                                                          ↓ monitor level
                                       playback track → sum → device
 
-Dry take → input route → saved vocal gain → fresh VocalChain → processed vocal
+Dry take → input route → fresh VocalChain → saved vocal gain → processed vocal
                                                                  ↓
 Accompaniment → key shift → rate conversion → backing gain ────→ sum → peak control → mix
 ```
@@ -179,7 +183,7 @@ number of zero-input frames to render after the last vocal frame.
 
 | Owner | Responsibility |
 | --- | --- |
-| [`k3-app/src/effects.rs`](../crates/k3-app/src/effects.rs) | Map the five persisted presets to settings once. Preserve Clean bypass and existing reverb, echo, and tail values. |
+| [`k3-app/src/effects.rs`](../crates/k3-app/src/effects.rs) | Map the six persisted presets to settings once. Preserve Clean bypass and existing reverb, echo, and tail values. |
 | `k3-dsp::VocalChain` | Own filter, envelope, echo, and reverb state. Move the current reverb here first. Keep a fixed order. |
 | [`recorder.rs`](../crates/k3-app/src/recorder.rs) | Resolve the input route, select the transport, prepare state, and return the control handle. Keep dry packets independent of monitor availability. |
 | Duplex callback or `LiveMonitorSource` | Sole mutable owner of the live chain, gain ramp, and metering accumulators. Publish counters and peaks for control-side polling. |

@@ -105,7 +105,6 @@ pub struct GuiRecordingController {
     preview: Option<crate::recorder::MicPreview>,
     levels: RecordingLevels,
     format: RecordingFormat,
-    monitor_effect: VocalEffectPreset,
     monitor_input: crate::MonitorInput,
 }
 
@@ -153,8 +152,7 @@ impl GuiRecordingController {
         self.format = format;
     }
 
-    pub fn set_monitor_sound(&mut self, effect: VocalEffectPreset, input: crate::MonitorInput) {
-        self.monitor_effect = effect;
+    pub fn set_monitor_input(&mut self, input: crate::MonitorInput) {
         self.monitor_input = input;
     }
 
@@ -213,7 +211,7 @@ impl GuiRecordingController {
             crate::MonitorConfig {
                 enabled: monitoring,
                 level: self.levels.monitor,
-                preset: self.monitor_effect,
+                preset: effect_preset,
                 input: self.monitor_input,
             },
         )?;

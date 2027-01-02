@@ -532,8 +532,8 @@ msgstr "伴奏音量"
 msgid "Software monitor"
 msgstr "軟體耳返"
 
-msgid "Use headphones. Mic preview stays on during playback and stops when recording starts. It does not save audio."
-msgstr "請使用耳機。試麥時可以播放伴奏，不會儲存音訊。開始錄音時，試麥會結束。"
+msgid "Use headphones. Preview saves no audio. The same effect applies to preview, monitoring and new mixes."
+msgstr "請使用耳機。試麥不會儲存音訊。試麥、耳返和新錄音的成品都會套用同一個人聲效果。"
 
 msgid "Mic preview"
 msgstr "試麥"
@@ -589,8 +589,8 @@ msgstr "現場"
 msgid "Monitor input"
 msgstr "耳返輸入"
 
-msgid "Monitor effect"
-msgstr "耳返效果"
+msgid "Vocal effect"
+msgstr "人聲效果"
 
 msgid "Mono / stereo"
 msgstr "單聲道 / 立體聲"
@@ -607,8 +607,11 @@ msgstr "教堂"
 msgid "TAKE"
 msgstr "錄音片段"
 
-msgid "EFFECT"
-msgstr "效果"
+msgid "MIC FX"
+msgstr "麥克風"
+
+msgid "TAKE FX"
+msgstr "錄音效果"
 
 msgid "K3 · Rehearsal room"
 msgstr "K3 · 排練室"

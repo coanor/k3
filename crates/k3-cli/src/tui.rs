@@ -400,7 +400,6 @@ struct App {
     recording_message: Option<String>,
     project_dirty: bool,
     monitoring_enabled: bool,
-    monitor_effect: VocalEffectPreset,
     monitor_input: k3_app::MonitorInput,
     selected_take: Option<usize>,
     effect_selecting: bool,
@@ -431,7 +430,6 @@ impl App {
             recording_message: startup_message,
             project_dirty: false,
             monitoring_enabled: false,
-            monitor_effect: VocalEffectPreset::Clean,
             monitor_input: k3_app::MonitorInput::Stereo,
             selected_take,
             effect_selecting: false,
@@ -478,10 +476,10 @@ impl App {
         match (self.session.state(), key) {
             (_, KeyCode::Char('m')) => self.toggle_monitoring(),
             (RecordingState::Idle | RecordingState::Armed, KeyCode::Char('M')) => {
-                self.monitor_effect = self.monitor_effect.next();
+                self.default_effect = self.default_effect.next();
                 self.recording_message = Some(format!(
-                    "Monitor effect: {} · m toggles monitoring",
-                    self.monitor_effect.label()
+                    "Mic and new take effect: {} · m toggles monitoring",
+                    self.default_effect.label()
                 ));
             }
             (RecordingState::Idle, KeyCode::Char('a')) => self.arm(),
@@ -1006,7 +1004,7 @@ impl App {
         let recorder = match self.playback.begin_capture_with_monitor(
             &paths.dry_temporary_path,
             k3_app::MonitorConfig {
-                preset: self.monitor_effect,
+                preset: self.default_effect,
                 input: self.monitor_input,
                 ..k3_app::MonitorConfig::dry(self.monitoring_enabled)
             },
@@ -1218,7 +1216,6 @@ fn open_library_project(config: &LibraryConfig, path: &Path) -> Result<App, Box<
         &mut |_| {},
     )?;
     app.format = config.recording.format;
-    app.monitor_effect = config.recording.monitor_effect;
     app.monitor_input = config.recording.monitor_input;
     Ok(app)
 }
@@ -1927,7 +1924,7 @@ fn draw_project_footer(
             ),
             ("Enter start/stop", mode(FooterAction::RecordToggle)),
             ("m monitor", mode(FooterAction::Monitor)),
-            ("M monitor FX", mode(FooterAction::Arm)),
+            ("M new take FX", mode(FooterAction::Arm)),
         ]),
     ])
     .block(

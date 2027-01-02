@@ -532,8 +532,8 @@ msgstr "伴奏音量"
 msgid "Software monitor"
 msgstr "软件耳返"
 
-msgid "Use headphones. Mic preview stays on during playback and stops when recording starts. It does not save audio."
-msgstr "请使用耳机。试麦时可以播放伴奏，不会保存音频。开始录音时，试麦会结束。"
+msgid "Use headphones. Preview saves no audio. The same effect applies to preview, monitoring and new mixes."
+msgstr "请使用耳机。试麦不会保存音频。试麦、耳返和新录音的成品都会应用同一个人声效果。"
 
 msgid "Mic preview"
 msgstr "试麦"
@@ -589,8 +589,8 @@ msgstr "现场"
 msgid "Monitor input"
 msgstr "耳返输入"
 
-msgid "Monitor effect"
-msgstr "耳返效果"
+msgid "Vocal effect"
+msgstr "人声效果"
 
 msgid "Mono / stereo"
 msgstr "单声道 / 立体声"
@@ -607,8 +607,11 @@ msgstr "教堂"
 msgid "TAKE"
 msgstr "录音片段"
 
-msgid "EFFECT"
-msgstr "效果"
+msgid "MIC FX"
+msgstr "麦克风"
+
+msgid "TAKE FX"
+msgstr "录音效果"
 
 msgid "K3 · Rehearsal room"
 msgstr "K3 · 排练室"

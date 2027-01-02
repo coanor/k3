@@ -356,15 +356,14 @@ pub(crate) fn render_mix(
         let backing_left = backing.next();
         let backing_right = backing.next();
         let dry_frame = i64::try_from(frame)? + voice_offset_frames;
-        let left =
-            dry_sample(&dry_samples, dry_channels, frames, dry_frame, left_input) * voice_gain;
-        let right =
-            dry_sample(&dry_samples, dry_channels, frames, dry_frame, right_input) * voice_gain;
+        // Drive the compressor and de-esser at the same input level as the monitor.
+        let left = dry_sample(&dry_samples, dry_channels, frames, dry_frame, left_input);
+        let right = dry_sample(&dry_samples, dry_channels, frames, dry_frame, right_input);
         let [left, right] = effect.process([left, right]);
         // Float WAV can hold peaks above unity until the whole mix is measured.
         for sample in [
-            left + backing_left.unwrap_or(0.0) * BACKING_GAIN,
-            right + backing_right.unwrap_or(0.0) * BACKING_GAIN,
+            left * voice_gain + backing_left.unwrap_or(0.0) * BACKING_GAIN,
+            right * voice_gain + backing_right.unwrap_or(0.0) * BACKING_GAIN,
         ] {
             peak = peak.max(sample.abs());
             writer.write_sample(sample)?;
@@ -449,6 +448,49 @@ mod tests {
         stereo.extend([0.0, 0.6].repeat(200));
         let routed = super::vocal_inputs(&stereo, 2);
         assert!((mix.gain(&stereo, 2, routed, 1000) - 2.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn live_mix_matches_monitor_with_equal_output_levels_and_silent_backing() {
+        let dir = tempfile::tempdir().unwrap();
+        let dry = dir.path().join("dry.wav");
+        let backing = dir.path().join("backing.wav");
+        let mix = dir.path().join("mix.wav");
+        // A 0.24 RMS input gives a 0.25 mix gain at the 0.06 RMS target.
+        let samples: Vec<_> = (0..22_050)
+            .map(|frame| if frame % 100 < 50 { 0.24 } else { -0.24 })
+            .collect();
+        write_wav(&dry, 1, &samples);
+        write_wav(&backing, 1, &vec![0.0; samples.len()]);
+        let take = k3_core::Take::new("live", k3_core::ProjectPath::new("dry.wav").unwrap())
+            .with_effect_preset(VocalEffectPreset::Live)
+            .with_vocal_level(100);
+        super::render_recorded_take(
+            &backing,
+            &dry,
+            &mix,
+            0,
+            0,
+            &take,
+            &k3_core::RecordingTiming::default(),
+        )
+        .unwrap();
+        let mut monitor = crate::monitor::Monitor::new(
+            crate::MonitorConfig {
+                level: 25,
+                preset: take.effect_preset(),
+                ..crate::MonitorConfig::dry(true)
+            },
+            rodio::SampleRate::new(44_100).unwrap(),
+        );
+        let mut reader = hound::WavReader::open(&mix).unwrap();
+        let mut output = reader.samples::<f32>();
+        for sample in samples {
+            for expected in monitor.mix([0.0; 2], [sample; 2]) {
+                let actual = output.next().unwrap().unwrap();
+                assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+            }
+        }
     }
 
     #[test]
