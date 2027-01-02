@@ -102,6 +102,8 @@ pub struct GuiSettings {
     #[serde(default)]
     pub separation_profile: GuiSeparationProfile,
     #[serde(default)]
+    pub save_vocal_track: bool,
+    #[serde(default)]
     pub separation_quality_model: GuiQualityModel,
     #[serde(default)]
     pub separation_device: GuiSeparationDevice,
@@ -122,6 +124,7 @@ impl Default for GuiSettings {
             volume: 1.0,
             recording: RecordingSettings::default(),
             separation_profile: GuiSeparationProfile::default(),
+            save_vocal_track: false,
             separation_quality_model: GuiQualityModel::default(),
             separation_device: GuiSeparationDevice::default(),
             language: GuiLanguage::default(),

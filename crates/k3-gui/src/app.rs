@@ -33,8 +33,10 @@ use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, LogicalSize, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 
+mod cloud;
 mod netease_gui;
 mod project_actions;
+mod storage;
 mod updates_gui;
 
 slint::include_modules!();
@@ -230,6 +232,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let snapshots = playback.subscribe()?;
     install_callbacks(&ui, &data, &playback, &recording, &settings_writer_handle);
     install_preference_callbacks(&ui, &data, &settings_writer_handle);
+    cloud::install(&ui, &data);
     let netease_cancelled = netease_gui::install(&ui, &data);
     install_window_events(&ui, &data, &settings_writer_handle);
 
@@ -316,6 +319,7 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
             .unwrap_or_default(),
     );
     ui.set_separation_profile(settings.separation_profile.index());
+    ui.set_save_vocal_track(settings.save_vocal_track);
     ui.set_quality_model_index(settings.separation_quality_model.index());
     ui.set_separation_device_index(settings.separation_device.index());
     if let Ok(path) = GuiSettings::path() {
@@ -428,6 +432,7 @@ fn install_preference_callbacks(
         i18n::message(source.as_str(), language).into()
     });
     install_recording_preferences(ui, data, settings_writer);
+    storage::install(ui, data, settings_writer);
     updates_gui::install(ui);
     {
         let data = Arc::clone(data);
@@ -1093,6 +1098,7 @@ fn separation_request(
     let profile = Profile::from_index(profile_index);
     let quality_model = GuiQualityModel::from_index(model_index).unwrap_or_default();
     SeparationRequest {
+        save_vocal_track: ui.get_save_vocal_track(),
         device: GuiSeparationDevice::from_index(ui.get_separation_device_index())
             .unwrap_or_default(),
         source: PathBuf::from(source),
@@ -2084,6 +2090,12 @@ fn install_delete_take_callbacks(
                 })
             });
             if let Some(selection) = selection {
+                window.set_cloud_also(false);
+                window.set_cloud_has_take(cloud::has_take(
+                    &window,
+                    selection.project_id,
+                    &selection.take_id,
+                ));
                 window.set_delete_take_name(selection.take_id.clone().into());
                 if let Ok(mut pending) = pending.lock() {
                     *pending = Some(selection);
@@ -2182,6 +2194,12 @@ fn delete_selected_take(
                         .get(index.min(deleted.project.takes().len().saturating_sub(1)))
                         .map(|take| take.id().to_owned());
                 }
+            }
+            if result.is_ok() && window.get_cloud_also() && window.get_cloud_has_take() {
+                window.invoke_cloud_command(
+                    "delete-take".into(),
+                    selection.project_id.to_string().into(),
+                );
             }
             window.set_take_busy(false);
             window.set_take_effect_message(SharedString::default());
@@ -2821,9 +2839,7 @@ fn scan_library(
                     if let Some(settings) = settings {
                         settings_writer.persist(settings);
                     }
-                    if let Some(id) = last_project {
-                        ui.invoke_open_project(id.into());
-                    }
+                    cloud::after_scan(&ui, last_project);
                 }
                 Err(error) => {
                     let current_root = data.lock().ok().and_then(|data| {
@@ -3076,6 +3092,16 @@ fn load_project_for_playback(
         return Err("The selected take is no longer available".into());
     }
     let selected = selected.or_else(|| takes.last().map(|take| take.id.clone()));
+    if let Some(take_id) = selected.as_deref()
+        && project
+            .take(take_id)
+            .is_some_and(|t| t.mix_audio().is_none())
+        && matches!(project.separation(), k3_core::SeparationState::Ready(_))
+        && let Some(take) = project.take(take_id)
+    {
+        let preset = take.effect_preset();
+        ensure_take_render(&mut project, take_id, preset).map_err(|error| error.to_string())?;
+    }
     if let Some(action) = take_playback
         && let Some(take_id) = selected.as_deref()
     {
@@ -3236,9 +3262,11 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
             .is_some_and(|id| data.project_is_separating(id)),
     );
     ui.set_project_count(i32::try_from(data.projects.len()).unwrap_or(i32::MAX));
-    let items = ProjectLibrary::ordered(&data.projects, query, data.settings.project_order)
+    let (projects, states) = cloud::combined(ui, &data.projects);
+    let items = ProjectLibrary::ordered(&projects, query, data.settings.project_order)
         .into_iter()
         .map(|project| ProjectItem {
+            cloud_state: states.get(&project.id).cloned().unwrap_or_default(),
             id: project.id.to_string().into(),
             title: project.title.as_str().into(),
             path: path_text(&project.path),

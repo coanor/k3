@@ -92,7 +92,9 @@ import numpy as np
 import soundfile as sf
 project = Path(sys.argv[1])
 manifest = json.loads((project / 'project.json').read_text(encoding='utf-8'))['separation']['details']
-for name in ('vocals', 'accompaniment', 'backing_vocals'):
+if manifest.get('vocals') or manifest.get('backing_vocals') or not manifest['provenance'].get('backing_vocals_model'):
+    raise RuntimeError('Expected mixed accompaniment without standalone vocal tracks')
+for name in ('accompaniment',):
     audio, rate = sf.read(project / manifest[name], always_2d=True)
     if len(audio) == 0 or rate != 44100 or not np.isfinite(audio).all():
         raise RuntimeError(f'Invalid separated audio: {name}')
@@ -105,7 +107,7 @@ for name in ('vocals', 'accompaniment', 'backing_vocals'):
             env=batch_environment, cwd=work)
         run(python, "-I", "-c", audio_check,
             work / "batch-projects" / song.stem, cwd=work)
-    print("Program checks passed: offline model loading, default CLI separation and backing vocals output")
+    print("Program checks passed: offline model loading, default CLI separation and mixed accompaniment")
 
 
 if __name__ == "__main__":

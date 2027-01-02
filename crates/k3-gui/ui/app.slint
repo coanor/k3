@@ -1,11 +1,11 @@
-import { Button, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, SpinBox, Switch } from "std-widgets.slint";
 import { Strings } from "strings.slint";
 import { ActionButton, CopyableMessage, PlayButton, SectionLabel, SeparationProgressCard, StageProgressBar, Tokens, TrackPill, TransportIconButton } from "controls.slint";
 import "../assets/fonts/SourceHanSansCN-Regular.otf";
 
 export enum BackgroundAction { choose, album, clear }
 export enum ViewMode { setup, rehearsal }
-export enum Overlay { none, about, settings, backgrounds, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-discard-recording, confirm-project-delete, confirm-project-separation, project-details }
+export enum Overlay { none, about, settings, storage, cloud, backgrounds, levels, calibration, confirm-root-change, lyrics-search, confirm-take-delete, confirm-discard-recording, confirm-project-delete, confirm-project-separation, project-details }
 export enum ErrorKind { none, general, playback }
 export enum PlaybackState { unavailable, loading, paused, playing, finished, error }
 export enum PlaybackAction { toggle, back, forward, restart, retry }
@@ -16,7 +16,9 @@ export enum RecordingState { idle, starting, recording, stopping, discarding }
 export enum LyricsPanelState { idle, preparing, searching, results, saving }
 export enum SeparationState { idle, running, success, error }
 
+export struct CloudChoice { id: string, label: string, checked: bool }
 export struct ProjectItem {
+    cloud-state: string,
     id: string,
     title: string,
     path: string,
@@ -260,6 +262,84 @@ export component K3Window inherits Window {
     in property <bool> original-available: false;
     in property <bool> accompaniment-available: false;
     in property <bool> vocals-available: false;
+    in-out property <bool> save-vocal-track;
+    property <bool> show-vocals: root.save-vocal-track && root.vocals-available;
+    callback save-vocals-changed(bool);
+    callback cloud-command(string, string);
+    in-out property <string> cloud-profile-id;
+    in-out property <string> cloud-edit-id;
+    in-out property <string> cloud-name;
+    in-out property <string> cloud-endpoint;
+    in-out property <string> cloud-region;
+    in-out property <string> cloud-bucket;
+    in-out property <string> cloud-prefix: "k3/";
+    in-out property <string> cloud-access;
+    in-out property <string> cloud-secret;
+    in-out property <int> cloud-provider;
+    in-out property <bool> cloud-readonly;
+    in-out property <bool> cloud-path;
+    in-out property <bool> cloud-remember: true;
+    in-out property <int> cloud-profile-index: -1;
+    in property <[string]> cloud-profiles;
+    in property <string> cloud-profiles-json;
+    in property <string> cloud-rows-json;
+    in property <bool> cloud-writable;
+    in property <bool> cloud-cached;
+    in property <bool> cloud-session;
+    in property <string> cloud-status;
+    in property <string> cloud-profile-error;
+    in property <string> cloud-progress;
+    in property <string> cloud-task;
+    in property <int> cloud-count;
+    in property <bool> cloud-paused;
+    in property <bool> cloud-failed;
+    in property <bool> cloud-has-take;
+    in-out property <bool> cloud-also;
+    in-out property <string> cloud-open-after;
+    in-out property <[CloudChoice]> cloud-choices;
+    in-out property <string> cloud-page;
+    property <bool> cloud-on: root.cloud-profile-id != "";
+    property <bool> cloud-form: root.cloud-page == "profiles";
+    property <bool> cloud-batch: root.cloud-page == "batch-up" || root.cloud-page == "batch-down";
+    property <bool> cloud-resolve: root.cloud-page == "conflict";
+    property <bool> cloud-selecting: root.cloud-batch || root.cloud-page == "upload" || root.cloud-page == "download" || root.cloud-resolve;
+    property <string> cloud-message: root.cloud-resolve ? "" :
+        root.cloud-page == "queue" && root.cloud-paused ? Strings.cloud-paused-label :
+        root.cloud-status == "connected" ? Strings.cloud-ready :
+        root.cloud-status == "deleted" ? Strings.cloud-deleted :
+        root.cloud-status == "saved" ? Strings.cloud-saved : root.cloud-status == "offline" ? Strings.cloud-offline :
+        root.cloud-status == "working" ? Strings.cloud-working : root.cloud-status == "credentials" ? Strings.cloud-credentials :
+        root.cloud-status == "deleteFailed" ? Strings.cloud-deletion-failed : root.cloud-status == "failed" ? Strings.cloud-fail :
+        root.cloud-status == "pending" ? Strings.cloud-pending : "";
+    function cloud-panel(page: string, id: string) {
+        root.cloud-page = page;
+        root.overlay = Overlay.cloud;
+        root.cloud-command(page, id);
+    }
+    function open-row(project: ProjectItem) {
+        if (project.cloud-state == "only") {
+            root.cloud-command("open", project.id);
+            root.cloud-panel("queue", "");
+        } else { root.open-project(project.id); }
+    }
+    changed recording-active => { if (root.cloud-on) { root.cloud-command("recording", ""); } }
+    callback scan-storage();
+    callback clean-storage(bool, bool);
+    in property <bool> storage-busy;
+    in property <bool> storage-done;
+    in property <int> storage-projects;
+    in property <string> storage-total;
+    in property <int> storage-failures;
+    in property <int> storage-leads;
+    in property <int> storage-backs;
+    in property <string> lead-size;
+    in property <string> back-size;
+    in property <string> both-size;
+    in property <string> removed-size;
+    in-out property <bool> confirm-cleanup;
+    in-out property <bool> clean-leads;
+    in-out property <bool> clean-backs;
+    property <int> cleanup-count: (root.clean-leads ? root.storage-leads : 0) + (root.clean-backs ? root.storage-backs : 0);
     in property <bool> take-available: false;
     in property <int> active-lyric: -1;
     in property <int> lyric-countdown-index: -1;
@@ -482,7 +562,19 @@ export component K3Window inherits Window {
     }
 
     public function close-top-layer() -> bool {
-        if (root.project-deleting) { return true; }
+        if (root.project-deleting || root.storage-busy) { return true; }
+        if (root.overlay == Overlay.cloud) {
+            if (root.cloud-resolve) { root.cloud-command("cancel", ""); }
+            root.cloud-access = "";
+            root.cloud-secret = "";
+            root.overlay = root.cloud-form ? Overlay.settings : Overlay.none;
+            return true;
+        }
+        if (root.overlay == Overlay.storage) {
+            if (root.confirm-cleanup) { root.confirm-cleanup = false; }
+            else { root.overlay = Overlay.settings; }
+            return true;
+        }
         if (root.overlay == Overlay.calibration) {
             root.leave-calibration();
             return true;
@@ -582,8 +674,8 @@ export component K3Window inherits Window {
             }
             if (event.text == "1" && root.original-available) { root.switch-track(TrackSelection.original); return accept; }
             if (event.text == "2" && root.accompaniment-available) { root.switch-track(TrackSelection.accompaniment); return accept; }
-            if (event.text == "3" && root.vocals-available) { root.switch-track(TrackSelection.vocals); return accept; }
-            if (event.text == "4" && root.take-available && !root.take-busy) { root.switch-track(TrackSelection.take); return accept; }
+            if (event.text == "3" && root.show-vocals) { root.switch-track(TrackSelection.vocals); return accept; }
+            if ((event.text == "4" || (event.text == "3" && !root.show-vocals)) && root.take-available && !root.take-busy) { root.switch-track(TrackSelection.take); return accept; }
             if (event.text == Key.Delete && event.modifiers.shift) {
                 if (root.recording-state == RecordingState.recording && !event.repeat
                     && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
@@ -802,6 +894,10 @@ export component K3Window inherits Window {
                         }
                     }
 
+                    if root.cloud-on: Button {
+                        text: Strings.cloud-queue + "  " + root.cloud-count + (root.cloud-failed ? "  !" : root.cloud-cached ? "  ·  " + Strings.cloud-offline : "");
+                        clicked => { root.cloud-panel("queue", ""); }
+                    }
                     search-input := LineEdit {
                         property <int> focus-trigger: root.focus-search-serial;
                         text <=> root.search-query;
@@ -854,7 +950,7 @@ export component K3Window inherits Window {
                         vertical-stretch: 1;
                         for project[index] in root.projects: project-row := Rectangle {
                             height: 68px;
-                            property <bool> can-change-background: !root.background-busy && !root.loading && !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
+                            property <bool> can-change-background: project.path != "" && !root.background-busy && !root.loading && !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
                             border-radius: 5px;
                             background: project.selected ? Tokens.raised : project-touch.has-hover ? Tokens.hover : transparent;
                             border-width: project.selected || project-focus.has-focus ? 1px : 0px;
@@ -876,7 +972,12 @@ export component K3Window inherits Window {
                                     overflow: elide;
                                 }
                                 Text {
-                                    text: project.status == ProjectState.separating ? Strings.separating : project.status == ProjectState.ready ? Strings.project-ready : Strings.project-repair-needed;
+                                    text: project.status == ProjectState.separating ? Strings.separating :
+                                        project.cloud-state == "only" ? Strings.cloud-only :
+                                        project.status != ProjectState.ready ? Strings.project-repair-needed :
+                                        !root.cloud-on ? Strings.project-ready : project.cloud-state == "same" ? Strings.cloud-same :
+                                        project.cloud-state == "local" ? Strings.cloud-local-edits : project.cloud-state == "cloud" ? Strings.cloud-edits :
+                                        project.cloud-state == "both" ? Strings.cloud-both : project.cloud-state == "conflict" ? Strings.cloud-conflict : Strings.cloud-local;
                                     color: project.status == ProjectState.separating ? Tokens.cue : project.status == ProjectState.repair-needed ? Tokens.danger : Tokens.faint;
                                     font-size: 11px;
                                     overflow: elide;
@@ -887,10 +988,22 @@ export component K3Window inherits Window {
                                 enabled: !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
                                 clicked => {
                                     shortcuts.focus();
-                                    root.open-project(project.id);
+                                    root.open-row(project);
                                 }
                             }
-                            ContextMenuArea {
+                            if project.path == "" && !root.cloud-writable: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: Strings.cloud-select; activated => { root.action-project = project; root.cloud-panel("download", project.id); } }
+                                }
+                            }
+                            if project.path == "" && root.cloud-writable: ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: Strings.cloud-select; activated => { root.action-project = project; root.cloud-panel("download", project.id); } }
+                                    MenuItem { title: Strings.cloud-delete; enabled: root.cloud-writable;
+                                        activated => { root.action-project = project; root.cloud-panel("delete", project.id); } }
+                                }
+                            }
+                            if project.path != "": ContextMenuArea {
                                 Menu {
                                     MenuItem {
                                         title: Strings.reseparate-project;
@@ -936,22 +1049,23 @@ export component K3Window inherits Window {
                                         enabled: !root.loading && !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
                                         activated => {
                                             root.action-project = project;
+                                            root.cloud-also = false;
                                             root.overlay = Overlay.confirm-project-delete;
                                         }
                                     }
                                 }
-                                project-focus := FocusScope {
+                            }
+                            project-focus := FocusScope {
                                     focus-on-click: false;
                                     enabled: !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
                                     key-pressed(event) => {
                                         if (event.text == Key.Return || event.text == " ") {
                                             shortcuts.focus();
-                                            root.open-project(project.id);
+                                            root.open-row(project);
                                             return accept;
                                         }
                                         return reject;
                                     }
-                                }
                             }
                         }
                     }
@@ -1721,7 +1835,7 @@ export component K3Window inherits Window {
                                 enabled: root.accompaniment-available;
                                 selected => { root.switch-track(TrackSelection.accompaniment); }
                             }
-                            TrackPill {
+                            if root.show-vocals: TrackPill {
                                 width: 70px;
                                 label: Strings.vocals;
                                 unavailable-reason: Strings.vocals-unavailable;
@@ -2000,6 +2114,9 @@ export component K3Window inherits Window {
                     font-size: 14px;
                     vertical-stretch: 1;
                 }
+                if root.overlay == Overlay.confirm-project-delete && root.cloud-writable && root.action-project.cloud-state != "": CheckBox {
+                    text: Strings.cloud-also; checked <=> root.cloud-also;
+                }
                 if root.overlay == Overlay.project-details && root.details-loading: Text {
                     text: Strings.reading-project;
                     color: Tokens.muted;
@@ -2036,6 +2153,14 @@ export component K3Window inherits Window {
                         label: root.project-deleting ? Strings.deleting-project : Strings.trash-project;
                         clicked => { root.delete-project(root.action-project); }
                     }
+                    if root.overlay == Overlay.project-details && root.cloud-writable: Button {
+                        text: Strings.cloud-upload;
+                        clicked => { root.cloud-panel("upload", root.action-project.id); }
+                    }
+                    if root.overlay == Overlay.project-details && root.cloud-on && root.action-project.cloud-state != "": Button {
+                        text: Strings.cloud-download;
+                        clicked => { root.cloud-panel("download", root.action-project.id); }
+                    }
                     if root.overlay == Overlay.project-details: ActionButton {
                         label: Strings.open-project-folder;
                         clicked => { root.close-top-layer(); root.open-project-folder(root.action-project); }
@@ -2060,6 +2185,9 @@ export component K3Window inherits Window {
                 padding: 24px;
                 spacing: 14px;
                 Text { text: take-confirmation.discarding ? Strings.discard-title : Strings.delete-take-title; color: Tokens.ink; font-size: 22px; font-weight: 650; }
+                if !take-confirmation.discarding && root.cloud-writable && root.cloud-has-take: CheckBox {
+                    text: Strings.cloud-also; checked <=> root.cloud-also;
+                }
                 if !take-confirmation.discarding: Text { text: root.delete-take-name; color: Tokens.cue; font-size: 13px; overflow: elide; }
                 Text { text: take-confirmation.discarding ? Strings.discard-copy : Strings.delete-take-copy; color: Tokens.muted; font-size: 13px; wrap: word-wrap; vertical-stretch: 1; }
                 HorizontalLayout {
@@ -2343,6 +2471,202 @@ export component K3Window inherits Window {
         }
     }
 
+    if root.overlay == Overlay.cloud: Rectangle {
+        background: Tokens.overlay;
+        Rectangle {
+            width: min(560px, parent.width - 56px);
+            height: min(root.cloud-form ? 600px : 458px, parent.height - 36px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Tokens.panel;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 8px;
+                HorizontalLayout {
+                    height: 36px;
+                    Text {
+                        text: root.cloud-form ? Strings.cloud : root.cloud-resolve ? Strings.cloud-conflict :
+                            root.cloud-page == "delete" ? Strings.cloud-delete :
+                            root.cloud-selecting ? (root.cloud-page == "upload" || root.cloud-page == "batch-up" ? Strings.cloud-upload : Strings.cloud-download) : Strings.cloud-queue;
+                        color: Tokens.ink; font-size: 21px; vertical-alignment: center; horizontal-stretch: 1;
+                    }
+                    ActionButton { width: 36px; accessible-name: Strings.close; icon: @image-url("../assets/close.svg"); clicked => { root.close-top-layer(); } }
+                }
+                if root.cloud-form: VerticalLayout {
+                    spacing: 6px;
+                    if root.cloud-profiles.length > 0: ComboBox {
+                        model: root.cloud-profiles;
+                        current-index <=> root.cloud-profile-index;
+                        selected(value) => { root.cloud-command("load", value); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit { text <=> root.cloud-name; placeholder-text: Strings.cloud-name; }
+                        ComboBox { width: 160px; model: ["S3", "Alibaba Cloud OSS"]; current-index <=> root.cloud-provider; }
+                    }
+                    LineEdit { text <=> root.cloud-endpoint; placeholder-text: Strings.cloud-endpoint; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit { text <=> root.cloud-region; placeholder-text: Strings.cloud-region; }
+                        LineEdit { text <=> root.cloud-bucket; placeholder-text: Strings.cloud-bucket-label; }
+                        LineEdit { text <=> root.cloud-prefix; placeholder-text: Strings.cloud-prefix; }
+                    }
+                    HorizontalLayout {
+                        CheckBox { text: Strings.cloud-readonly; checked <=> root.cloud-readonly; }
+                        if root.cloud-provider == 0: CheckBox { text: Strings.cloud-path; checked <=> root.cloud-path; }
+                    }
+                    SettingsDivider {}
+                    LineEdit { text <=> root.cloud-access; placeholder-text: Strings.cloud-key; input-type: password; }
+                    LineEdit { text <=> root.cloud-secret; placeholder-text: Strings.cloud-secret-label; input-type: password; }
+                    CheckBox { text: Strings.cloud-remember; checked <=> root.cloud-remember; }
+                    Text { text: root.cloud-session ? Strings.cloud-session : Strings.cloud-warning; color: Tokens.muted; wrap: word-wrap; font-size: 12px; }
+                    Rectangle { vertical-stretch: 1; }
+                }
+                if root.cloud-selecting: VerticalLayout {
+                    spacing: 8px;
+                    if !root.cloud-resolve: Text { text: root.cloud-batch ? Strings.cloud-batch-hint : Strings.cloud-takes; color: Tokens.muted; font-size: 13px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { text: root.cloud-resolve ? Strings.cloud-all-local : Strings.cloud-all; clicked => { root.cloud-command("all", ""); } }
+                        Button { text: root.cloud-resolve ? Strings.cloud-all-remote : Strings.cloud-clear; clicked => { root.cloud-command("clear", ""); } }
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for choice[i] in root.cloud-choices: HorizontalLayout {
+                            height: 38px;
+                            spacing: 8px;
+                            if !root.cloud-resolve: CheckBox {
+                                checked: choice.checked;
+                                toggled => { root.cloud-choices[i].checked = self.checked; }
+                            }
+                            Text { text: choice.label; color: Tokens.ink; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                            if root.cloud-resolve: ComboBox {
+                                width: 140px; model: [Strings.cloud-choose-local, Strings.cloud-choose-remote];
+                                current-index: choice.checked ? 0 : 1;
+                                selected => { root.cloud-choices[i].checked = self.current-index == 0; }
+                            }
+                        }
+                    }
+                }
+                if root.cloud-page == "delete": VerticalLayout {
+                    Text { text: root.action-project.title; color: Tokens.cue; overflow: elide; }
+                    Text { text: Strings.cloud-delete-warning; color: Tokens.ink; wrap: word-wrap; }
+                }
+                if root.cloud-page == "queue": VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if root.cloud-writable: Button { text: Strings.cloud-upload-all; clicked => { root.cloud-panel("batch-up", ""); } }
+                        Button { text: Strings.cloud-download-all; clicked => { root.cloud-panel("batch-down", ""); } }
+                    }
+                    SettingsDivider {}
+                    Text { text: Strings.queued + "  " + root.cloud-count; color: Tokens.ink; font-size: 14px; }
+                    Text { text: root.cloud-task; color: Tokens.muted; font-size: 13px; wrap: word-wrap; overflow: elide; vertical-stretch: 1; }
+                    Text { text: root.cloud-progress == "" ? "" : root.cloud-progress + " " + Strings.cloud-remaining; color: Tokens.cue; font-size: 13px; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { enabled: root.cloud-count > 0; text: root.cloud-paused || root.cloud-failed ? Strings.cloud-resume : Strings.cloud-pause;
+                            clicked => { root.cloud-command(root.cloud-paused || root.cloud-failed ? "retry" : "pause", ""); } }
+                        Button { enabled: root.cloud-count > 0; text: Strings.cancel; clicked => { root.cloud-command("cancel", ""); } }
+                    }
+                }
+                if root.cloud-form && root.cloud-profile-error != "": CopyableMessage {
+                    height: 72px;
+                    message: root.localize-message(root.cloud-profile-error, root.language-index);
+                    message-color: Tokens.danger;
+                    message-font-size: 12px;
+                    copy-requested(message) => { root.copy-message(message); }
+                }
+                if !root.cloud-form || root.cloud-profile-error == "": Text {
+                    text: root.cloud-message; font-size: 12px; color: Tokens.muted; wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+                    if root.cloud-form && root.cloud-on: Button { text: Strings.cloud-off; clicked => { root.cloud-command("disconnect", ""); } }
+                    if root.cloud-form: Button { text: Strings.cloud-save; clicked => { root.cloud-command("save", ""); } }
+                    if root.cloud-form: Button { text: Strings.cloud-test; clicked => { root.cloud-command("activate", ""); } }
+                    if !root.cloud-form: Button { text: root.cloud-resolve ? Strings.cancel : Strings.close;
+                        clicked => { root.close-top-layer(); } }
+                    if root.cloud-selecting || root.cloud-page == "delete": Button {
+                        text: root.cloud-page == "delete" ? Strings.cloud-delete : root.cloud-resolve ? Strings.cloud-apply :
+                            root.cloud-page == "batch-up" || root.cloud-page == "upload" ? Strings.cloud-upload : Strings.cloud-download;
+                        clicked => { root.cloud-command("submit", root.action-project.id); root.cloud-page = "queue"; }
+                    }
+                }
+            }
+        }
+    }
+    if root.overlay == Overlay.storage: Rectangle {
+        background: Tokens.overlay;
+        Rectangle {
+            width: min(530px, parent.width - 60px);
+            height: 368px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Tokens.panel;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Tokens.line;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 10px;
+                Text { text: Strings.storage; color: Tokens.ink; font-size: 22px; }
+                Text {
+                    text: root.storage-busy ? Strings.storage-working :
+                        root.storage-done ? Strings.removed + " " + root.removed-size :
+                        Strings.projects + "  " + root.storage-projects + "   ·   " + root.storage-total;
+                    color: Tokens.muted;
+                }
+                SettingsDivider {}
+                if !root.storage-done: SettingsRow {
+                    label: Strings.lead-stems;
+                    Switch { accessible-label: Strings.lead-stems; checked <=> root.clean-leads;
+                        enabled: !root.storage-busy && !root.confirm-cleanup && root.storage-leads > 0; }
+                    Text { text: root.lead-size; color: Tokens.ink; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                if !root.storage-done: SettingsRow {
+                    label: Strings.back-stems;
+                    Switch { accessible-label: Strings.back-stems; checked <=> root.clean-backs;
+                        enabled: !root.storage-busy && !root.confirm-cleanup && root.storage-backs > 0; }
+                    Text { text: root.back-size; color: Tokens.ink; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                if !root.storage-done: Text {
+                    text: Strings.selected-files + " " + root.cleanup-count + "   ·   " +
+                        (root.clean-leads && root.clean-backs ? root.both-size : root.clean-leads ? root.lead-size : root.clean-backs ? root.back-size : "0 MiB");
+                    color: Tokens.ink;
+                }
+                Text {
+                    text: root.storage-done ? Strings.cleanup-finished : root.confirm-cleanup ? Strings.cleanup-warning : Strings.cleanup-hint;
+                    color: root.confirm-cleanup ? Tokens.danger : Tokens.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                Text { text: Strings.skipped-failed + " " + root.storage-failures; color: Tokens.muted; font-size: 12px; }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 12px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { width: 104px; text: root.confirm-cleanup ? Strings.cancel : Strings.close;
+                        enabled: !root.storage-busy; clicked => { root.close-top-layer(); } }
+                    if !root.storage-done: ActionButton {
+                        width: 196px;
+                        label: root.confirm-cleanup ? Strings.delete-permanent : Strings.cleanup;
+                        primary: true;
+                        enabled: !root.storage-busy && root.cleanup-count > 0;
+                        clicked => {
+                            if (root.confirm-cleanup) { root.clean-storage(root.clean-leads, root.clean-backs); }
+                            else { root.confirm-cleanup = true; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if root.overlay == Overlay.settings: Rectangle {
         background: Tokens.overlay;
         Rectangle {
@@ -2357,7 +2681,7 @@ export component K3Window inherits Window {
 
             VerticalLayout {
                 padding: 24px;
-                spacing: root.show-pipewire ? 6px : 9px;
+                spacing: root.show-pipewire ? 4px : 6px;
                 HorizontalLayout {
                     height: 36px;
                     Text {
@@ -2368,6 +2692,7 @@ export component K3Window inherits Window {
                         vertical-alignment: center;
                     }
                     Rectangle { horizontal-stretch: 1; }
+                    Button { text: Strings.cloud; clicked => { root.cloud-panel("profiles", ""); } }
                     ActionButton {
                         width: 36px;
                         accessible-name: Strings.close;
@@ -2492,6 +2817,33 @@ export component K3Window inherits Window {
                     }
                 }
 
+                storage-row := SettingsRow {
+                    label: Strings.save-vocal-track;
+                    vocal-switch := Switch {
+                        accessible-label: Strings.save-vocal-track;
+                        checked <=> root.save-vocal-track;
+                        enabled: !root.recording-active;
+                        toggled => {
+                            if (!self.checked && root.active-track == TrackSelection.vocals) {
+                                root.switch-track(TrackSelection.accompaniment);
+                            }
+                            root.save-vocals-changed(self.checked);
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        width: storage-row.button-width;
+                        text: Strings.storage;
+                        enabled: root.project-count > 0 && !root.loading && !root.playing && !root.recording-active && !root.take-busy && !root.background-busy && !root.separation-running && !root.netease-busy;
+                        clicked => {
+                            root.confirm-cleanup = false;
+                            root.clean-leads = false;
+                            root.clean-backs = false;
+                            root.overlay = Overlay.storage;
+                            root.scan-storage();
+                        }
+                    }
+                }
                 SettingsDivider {}
                 SettingsRow {
                     label: Strings.settings-language;

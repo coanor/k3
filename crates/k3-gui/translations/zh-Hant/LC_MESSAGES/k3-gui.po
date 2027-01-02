@@ -4,6 +4,258 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "Save vocal track"
+msgstr "儲存人聲音軌"
+
+msgid "Storage management"
+msgstr "儲存空間管理"
+
+msgid "Checking project files…"
+msgstr "正在檢查專案檔案…"
+
+msgid "Removed"
+msgstr "已刪除"
+
+msgid "Lead vocal tracks"
+msgstr "獨立主唱音軌"
+
+msgid "Backing vocal tracks"
+msgstr "獨立和聲音軌"
+
+msgid "Selected files"
+msgstr "選取檔案數"
+
+msgid "Cleanup complete. Original songs, accompaniment and recordings are unchanged."
+msgstr "清理完成。原曲、伴奏和個人錄音均已保留。"
+
+msgid "Permanently delete these tracks from all listed projects? This cannot be undone."
+msgstr "永久刪除清單中所有專案的這些音軌？此操作無法復原。"
+
+msgid "Select separate vocal tracks to remove across the entire library. This keeps the backing mix and your recordings."
+msgstr "選擇要從整個曲庫清理的獨立音軌。伴奏和個人錄音將會保留。"
+
+msgid "Skipped or failed"
+msgstr "略過或失敗"
+
+msgid "Delete permanently"
+msgstr "永久刪除"
+
+msgid "Clean up…"
+msgstr "清理…"
+
+msgid "Cloud storage"
+msgstr "雲端儲存"
+
+msgid "Profile name"
+msgstr "設定檔名稱"
+
+msgid "HTTPS endpoint"
+msgstr "HTTPS 服務位址"
+
+msgid "Region"
+msgstr "區域"
+
+msgid "Prefix"
+msgstr "前綴"
+
+msgid "Path-style addressing"
+msgstr "路徑式定址"
+
+msgid "Read only"
+msgstr "唯讀"
+
+msgid "Remember keys (plaintext JSON if keychain is unavailable)"
+msgstr "記住金鑰（系統鑰匙圈無法使用時以明文存入 JSON）"
+
+msgid "Credentials are available for this session only."
+msgstr "金鑰僅在本次執行期間有效。"
+
+msgid "Anyone with bucket access can read uploaded recordings."
+msgstr "具備儲存桶讀取權限的人可存取已上傳的錄音。"
+
+msgid "Check the access key ID, secret and region."
+msgstr "請檢查存取金鑰 ID、密鑰和區域。"
+
+msgid "Check the bucket name, endpoint and region."
+msgstr "請檢查儲存桶名稱、服務位址和區域。"
+
+msgid "Check permissions for this operation on the bucket and prefix."
+msgstr "請檢查目前金鑰對儲存桶和前綴是否具有此操作的權限。"
+
+msgid "The request timed out. Check the endpoint and network."
+msgstr "請求逾時。請檢查服務位址和網路。"
+
+msgid "TLS failed. Check the endpoint and its certificate."
+msgstr "TLS 連線失敗。請檢查服務位址和憑證。"
+
+msgid "Cannot connect. Check the endpoint, DNS and network."
+msgstr "無法連線。請檢查服務位址、DNS 和網路。"
+
+msgid "Cloud connection test failed."
+msgstr "雲端儲存連線測試失敗。"
+
+msgid "Enter an HTTPS endpoint without a bucket, path or query."
+msgstr "請輸入 HTTPS 服務位址，不含儲存桶名稱、路徑或查詢參數。"
+
+msgid "Enter a profile name of 1 to 80 characters."
+msgstr "請輸入 1 到 80 個字元的設定檔名稱。"
+
+msgid "Enter a valid bucket name without the endpoint."
+msgstr "請輸入有效的儲存桶名稱，不含服務位址。"
+
+msgid "Enter a region such as cn-hangzhou or us-east-1."
+msgstr "請輸入區域，例如 cn-hangzhou 或 us-east-1。"
+
+msgid "Check the folder prefix. Use a path such as k3/."
+msgstr "請檢查前綴，使用 k3/ 這樣的路徑。"
+
+msgid "GetObject returned different test data."
+msgstr "GetObject 讀取的測試資料與寫入內容不符。"
+
+msgid "The bucket did not enforce conditional writes."
+msgstr "儲存桶未執行條件寫入。"
+
+msgid "Enter both the access key ID and the secret access key."
+msgstr "請同時輸入存取金鑰 ID 和密鑰。"
+
+msgid "Cannot write the local cloud configuration."
+msgstr "無法寫入本機雲端儲存設定。"
+
+msgid "Cannot read the local cloud configuration."
+msgstr "無法讀取本機雲端儲存設定。"
+
+msgid "Test and activate"
+msgstr "測試並啟用"
+
+msgid "Save profile"
+msgstr "儲存設定檔"
+
+msgid "Disconnect"
+msgstr "中斷連線"
+
+msgid "Connected"
+msgstr "已連線"
+
+msgid "Cloud operation failed. Check the profile, permissions and project files."
+msgstr "雲端操作失敗，請檢查設定、權限和專案檔案。"
+
+msgid "Offline · cached results"
+msgstr "離線 · 快取結果"
+
+msgid "Enter credentials to reconnect."
+msgstr "輸入金鑰以重新連線。"
+
+msgid "Profile saved"
+msgstr "已儲存設定檔"
+
+msgid "Cloud deletion failed. The local result is unchanged."
+msgstr "雲端刪除失敗，本機操作結果不變。"
+
+msgid "Local only"
+msgstr "僅本機"
+
+msgid "Cloud only"
+msgstr "僅雲端"
+
+msgid "Up to date"
+msgstr "已是最新"
+
+msgid "Cloud changes"
+msgstr "雲端有變更"
+
+msgid "Local changes"
+msgstr "本機有變更"
+
+msgid "Changes on both devices"
+msgstr "兩端皆有變更"
+
+msgid "Resolve conflicts"
+msgstr "解決衝突"
+
+msgid "Upload"
+msgstr "上傳"
+
+msgid "Download"
+msgstr "下載"
+
+msgid "Download selected files…"
+msgstr "下載選取的檔案…"
+
+msgid "Select all"
+msgstr "全選"
+
+msgid "Clear selection"
+msgstr "取消全選"
+
+msgid "Include selected recordings. Required song files are included automatically."
+msgstr "僅包含選取的錄音。歌曲的必要檔案會自動包含。"
+
+msgid "Upload local projects"
+msgstr "上傳本機專案"
+
+msgid "Download cloud projects"
+msgstr "下載雲端專案"
+
+msgid "Batch uploads exclude recordings. Downloads include all cloud recordings."
+msgstr "批次上傳不含錄音，下載包含全部雲端錄音。"
+
+msgid "Transfers"
+msgstr "傳輸佇列"
+
+msgid "Pause transfers"
+msgstr "暫停傳輸"
+
+msgid "Resume / retry"
+msgstr "繼續 / 重試"
+
+msgid "Also delete from cloud"
+msgstr "同時從雲端刪除"
+
+msgid "Delete from cloud"
+msgstr "從雲端刪除"
+
+msgid "Permanently delete this cloud project and its recordings?"
+msgstr "永久刪除此雲端專案及錄音？"
+
+msgid "Local"
+msgstr "本機"
+
+msgid "Cloud"
+msgstr "雲端"
+
+msgid "Use all local"
+msgstr "全部使用本機版本"
+
+msgid "Use all cloud"
+msgstr "全部使用雲端版本"
+
+msgid "Apply choices"
+msgstr "套用選擇"
+
+msgid "Transferring…"
+msgstr "正在傳輸…"
+
+msgid "Waiting for cloud storage…"
+msgstr "正在等待雲端儲存…"
+
+msgid "Access key ID"
+msgstr "存取金鑰 ID"
+
+msgid "Secret access key"
+msgstr "存取金鑰 Secret"
+
+msgid "Bucket"
+msgstr "儲存桶"
+
+msgid "Skipped a project deleted in the cloud."
+msgstr "已略過雲端已刪除的專案。"
+
+msgid "Remaining"
+msgstr "剩餘"
+
+msgid "Transfers paused"
+msgstr "傳輸已暫停"
+
 msgid "K3 — Karaoke stage"
 msgstr "K3 — 卡拉 OK 排練室"
 

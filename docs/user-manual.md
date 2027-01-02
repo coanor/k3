@@ -208,6 +208,17 @@ Click Play and select a track:
 | **Vocals** | The separated lead vocal |
 | **Take** | Your selected saved recording mixed with accompaniment |
 
+**Settings → Save vocal track** is off by default. Turn it on before separation to keep
+the lead vocal. If a song has no vocal track, separate it again. The switch leaves existing
+files and microphone recordings intact. K3 mixes backing vocals into the accompaniment
+by default and discards the separate backing-vocal file.
+
+Use **Settings → Storage management** to review and permanently remove old vocal tracks.
+Check the file count and size before you confirm. Cleanup bypasses the trash.
+Older K3 versions require standalone tracks. Upgrade all devices before cleanup.
+Press `1` for Original, `2` for Backing, and `4` for Take. Press `3` for Vocals when
+visible or Take when hidden.
+
 Use the progress bar to seek, the volume slider to adjust sound, and the key controls to
 raise or lower the song's pitch.
 
@@ -220,6 +231,44 @@ to include line-timed versions (LRC) below word-timed results (YRC).
 A YRC line fills in as you sing, following the timing of
 each character or word. LRC keeps the whole line highlighted. Both formats keep
 the three-second countdown. Saving a YRC version keeps the original LRC file.
+
+### Cloud storage
+
+Open **Settings → Cloud storage**. Enter a profile name, provider, HTTPS endpoint,
+region, bucket and prefix (default `k3/`). Supply an access key ID and secret.
+Choose **Read only** to prevent writes. S3 endpoints can use path-style addressing.
+**Save profile** stores the configuration. **Test and activate** checks permissions
+and connects. A writable bucket must support conditional writes. K3 writes and
+removes a small test object in the prefix.
+
+With **Remember keys** enabled, K3 tries the system keychain first. If that fails,
+K3 stores the keys **in plaintext** in `cloud/profiles.json` in the K3 configuration
+directory. Keep this file private. To remove the plaintext copy, enter the keys
+again and save the same profile once the keychain works. Clear **Remember keys**
+to use newly entered keys only for the current session.
+
+K3 inherits bucket encryption. Anyone with read access can retrieve your
+uploaded recordings.
+Use a private prefix and grant only the required list, read, write and delete permissions.
+
+- Right-click a local project and open **Project details → Upload**. Choose any
+  dry recordings to include. Previously uploaded recordings stay in the cloud.
+  K3 excludes separate vocal stems, mixes and exports.
+- Click a cloud-only project to download and open it. Right-click and choose
+  **Download selected files…** to omit recordings. For a local project, use
+  **Project details → Download**. K3 rebuilds mixes locally from the dry recording
+  and current accompaniment. Replacing the accompaniment can change the sound.
+- Open **Transfers** above search to select multiple projects, pause, retry or cancel
+  the current task. Batch uploads exclude recordings. Batch downloads include them.
+  Closing the panel leaves the queue running. Refresh the library for updated status.
+- Resolve conflicts per item. Picking the destination copy skips that change.
+  Cancelling the conflict dialog leaves both versions intact. Transfers are manual.
+- Deleting a local copy leaves the cloud copy unless you select **Also delete from
+  cloud**. Cloud deletion leaves a marker that prevents stale uploads. A bucket
+  with versioning may retain old data under its own retention policy.
+
+The desktop app connects to OSS and S3 directly. Cloud storage works without Python
+or the optional stem separator.
 
 ## 5. Record yourself
 

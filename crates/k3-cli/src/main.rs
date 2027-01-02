@@ -47,7 +47,7 @@ enum Command {
         #[arg(long)]
         project: PathBuf,
     },
-    /// Separate the project song into local vocals and accompaniment WAV files.
+    /// Create an accompaniment WAV and optionally keep the isolated vocal track.
     Separate {
         #[arg(long)]
         project: PathBuf,

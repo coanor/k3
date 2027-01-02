@@ -4,6 +4,258 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "Save vocal track"
+msgstr "保存人声音轨"
+
+msgid "Storage management"
+msgstr "存储管理"
+
+msgid "Checking project files…"
+msgstr "正在检查工程文件…"
+
+msgid "Removed"
+msgstr "已删除"
+
+msgid "Lead vocal tracks"
+msgstr "独立主唱音轨"
+
+msgid "Backing vocal tracks"
+msgstr "独立和声音轨"
+
+msgid "Selected files"
+msgstr "选中文件数"
+
+msgid "Cleanup complete. Original songs, accompaniment and recordings are unchanged."
+msgstr "清理完成。原曲、伴奏和个人录音均已保留。"
+
+msgid "Permanently delete these tracks from all listed projects? This cannot be undone."
+msgstr "永久删除列表中所有工程的这些音轨？此操作无法撤销。"
+
+msgid "Select separate vocal tracks to remove across the entire library. This keeps the backing mix and your recordings."
+msgstr "选择要从整个曲库中清理的独立音轨。伴奏及个人录音将会保留。"
+
+msgid "Skipped or failed"
+msgstr "跳过或失败"
+
+msgid "Delete permanently"
+msgstr "永久删除"
+
+msgid "Clean up…"
+msgstr "清理…"
+
+msgid "Cloud storage"
+msgstr "云存储"
+
+msgid "Profile name"
+msgstr "配置名称"
+
+msgid "HTTPS endpoint"
+msgstr "HTTPS 服务地址"
+
+msgid "Region"
+msgstr "区域"
+
+msgid "Prefix"
+msgstr "前缀"
+
+msgid "Path-style addressing"
+msgstr "路径式寻址"
+
+msgid "Read only"
+msgstr "只读"
+
+msgid "Remember keys (plaintext JSON if keychain is unavailable)"
+msgstr "记住密钥（系统密钥库不可用时以明文存入 JSON）"
+
+msgid "Credentials are available for this session only."
+msgstr "密钥仅在本次运行期间有效。"
+
+msgid "Anyone with bucket access can read uploaded recordings."
+msgstr "拥有存储桶读取权限的人可访问已上传的录音。"
+
+msgid "Check the access key ID, secret and region."
+msgstr "请检查访问密钥 ID、密钥和区域。"
+
+msgid "Check the bucket name, endpoint and region."
+msgstr "请检查存储桶名称、服务地址和区域。"
+
+msgid "Check permissions for this operation on the bucket and prefix."
+msgstr "请检查当前密钥对存储桶和前缀是否具有此操作的权限。"
+
+msgid "The request timed out. Check the endpoint and network."
+msgstr "请求超时。请检查服务地址和网络。"
+
+msgid "TLS failed. Check the endpoint and its certificate."
+msgstr "TLS 连接失败。请检查服务地址和证书。"
+
+msgid "Cannot connect. Check the endpoint, DNS and network."
+msgstr "无法连接。请检查服务地址、DNS 和网络。"
+
+msgid "Cloud connection test failed."
+msgstr "云存储连接测试失败。"
+
+msgid "Enter an HTTPS endpoint without a bucket, path or query."
+msgstr "请输入 HTTPS 服务地址，不含存储桶名、路径或查询参数。"
+
+msgid "Enter a profile name of 1 to 80 characters."
+msgstr "请输入 1 到 80 个字符的配置名称。"
+
+msgid "Enter a valid bucket name without the endpoint."
+msgstr "请输入有效的存储桶名称，不含服务地址。"
+
+msgid "Enter a region such as cn-hangzhou or us-east-1."
+msgstr "请输入区域，例如 cn-hangzhou 或 us-east-1。"
+
+msgid "Check the folder prefix. Use a path such as k3/."
+msgstr "请检查前缀，使用 k3/ 这样的路径。"
+
+msgid "GetObject returned different test data."
+msgstr "GetObject 读取的测试数据与写入内容不一致。"
+
+msgid "The bucket did not enforce conditional writes."
+msgstr "存储桶未执行条件写入。"
+
+msgid "Enter both the access key ID and the secret access key."
+msgstr "请同时输入访问密钥 ID 和密钥。"
+
+msgid "Cannot write the local cloud configuration."
+msgstr "无法写入本地云存储配置。"
+
+msgid "Cannot read the local cloud configuration."
+msgstr "无法读取本地云存储配置。"
+
+msgid "Test and activate"
+msgstr "测试并启用"
+
+msgid "Save profile"
+msgstr "保存配置"
+
+msgid "Disconnect"
+msgstr "断开连接"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Cloud operation failed. Check the profile, permissions and project files."
+msgstr "云端操作失败，请检查配置、权限和工程文件。"
+
+msgid "Offline · cached results"
+msgstr "离线 · 缓存结果"
+
+msgid "Enter credentials to reconnect."
+msgstr "输入密钥以重新连接。"
+
+msgid "Profile saved"
+msgstr "配置已保存"
+
+msgid "Cloud deletion failed. The local result is unchanged."
+msgstr "云端删除失败，本地操作结果不变。"
+
+msgid "Local only"
+msgstr "仅本地"
+
+msgid "Cloud only"
+msgstr "仅云端"
+
+msgid "Up to date"
+msgstr "已是最新"
+
+msgid "Cloud changes"
+msgstr "云端有更改"
+
+msgid "Local changes"
+msgstr "本地有更改"
+
+msgid "Changes on both devices"
+msgstr "两端均有更改"
+
+msgid "Resolve conflicts"
+msgstr "解决冲突"
+
+msgid "Upload"
+msgstr "上传"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Download selected files…"
+msgstr "下载选定文件…"
+
+msgid "Select all"
+msgstr "全选"
+
+msgid "Clear selection"
+msgstr "取消全选"
+
+msgid "Include selected recordings. Required song files are included automatically."
+msgstr "仅包含选中的录音。歌曲的必要文件会自动包含。"
+
+msgid "Upload local projects"
+msgstr "上传本地工程"
+
+msgid "Download cloud projects"
+msgstr "下载云端工程"
+
+msgid "Batch uploads exclude recordings. Downloads include all cloud recordings."
+msgstr "批量上传不含录音，下载包含全部云端录音。"
+
+msgid "Transfers"
+msgstr "传输队列"
+
+msgid "Pause transfers"
+msgstr "暂停传输"
+
+msgid "Resume / retry"
+msgstr "继续 / 重试"
+
+msgid "Also delete from cloud"
+msgstr "同时从云端删除"
+
+msgid "Delete from cloud"
+msgstr "从云端删除"
+
+msgid "Permanently delete this cloud project and its recordings?"
+msgstr "永久删除此云端工程及其录音？"
+
+msgid "Local"
+msgstr "本地"
+
+msgid "Cloud"
+msgstr "云端"
+
+msgid "Use all local"
+msgstr "全部使用本地版本"
+
+msgid "Use all cloud"
+msgstr "全部使用云端版本"
+
+msgid "Apply choices"
+msgstr "应用选择"
+
+msgid "Transferring…"
+msgstr "正在传输…"
+
+msgid "Waiting for cloud storage…"
+msgstr "正在等待云存储…"
+
+msgid "Access key ID"
+msgstr "访问密钥 ID"
+
+msgid "Secret access key"
+msgstr "访问密钥 Secret"
+
+msgid "Bucket"
+msgstr "存储桶"
+
+msgid "Skipped a project deleted in the cloud."
+msgstr "已跳过云端已删除的工程。"
+
+msgid "Remaining"
+msgstr "剩余"
+
+msgid "Transfers paused"
+msgstr "传输已暂停"
+
 msgid "K3 — Karaoke stage"
 msgstr "K3 — 卡拉 OK 排练室"
 

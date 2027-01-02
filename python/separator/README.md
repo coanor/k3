@@ -74,8 +74,11 @@ Example requests:
 
 Health includes runtime availability, hardware recommendations, `device_selection`
 and `selected_backend` (null until an inference backend has been selected).
-Successful separation returns absolute paths to versioned vocals/accompaniment WAV
-files and model provenance. Existing outputs require explicit `"overwrite": true`.
+Successful separation returns an absolute path to the versioned accompaniment WAV
+and model provenance. Set `"save_vocal_track": true` to also return a lead vocal WAV.
+The CLI and batch wrappers accept `K3_SAVE_VOCAL_TRACK=1` for the same purpose.
+The worker discards the separate backing vocal file after mixing it. Existing
+outputs require explicit `"overwrite": true`.
 Missing model/profile/options use installation recommendations; explicit values win.
 
 ## Models and backing vocals

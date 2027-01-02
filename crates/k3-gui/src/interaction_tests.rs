@@ -116,6 +116,7 @@ fn recording_shortcuts_keep_all_rehearsal_controls_available() {
     ui.set_position_seconds(5.0);
     ui.set_original_available(true);
     ui.set_accompaniment_available(true);
+    ui.set_save_vocal_track(true);
     ui.set_vocals_available(true);
     ui.set_take_available(true);
 
@@ -313,6 +314,7 @@ fn custom_buttons_activate_on_first_click() {
         title: SharedString::from("Project one"),
         path: SharedString::from("/tmp/project-1"),
         status: ProjectState::Ready,
+        cloud_state: SharedString::default(),
         selected: false,
     }])));
 
@@ -803,6 +805,7 @@ fn window_and_thousand_project_first_frame_stay_within_budget() {
                 title: format!("Project {index:04}").into(),
                 path: format!("/tmp/project-{index:04}").into(),
                 status: ProjectState::Ready,
+                cloud_state: SharedString::default(),
                 selected: index == 0,
             })
             .collect::<Vec<_>>(),

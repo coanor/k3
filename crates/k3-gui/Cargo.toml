@@ -9,6 +9,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 directories = "=6.0.0"
 fontique = { version = "=0.10.0", features = ["fontconfig-dlopen"] }
 k3-app = { path = "../k3-app" }
+k3-cloud = { path = "../k3-cloud" }
 k3-core = { path = "../k3-core" }
 k3 = { path = "../k3-cli" }
 lofty = "0.24.0"

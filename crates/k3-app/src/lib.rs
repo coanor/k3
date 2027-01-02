@@ -353,7 +353,10 @@ impl LoadedProject {
         let (accompaniment, vocals) = match project.separation() {
             SeparationState::Ready(manifest) => (
                 Some(manifest.accompaniment.resolve(project.root())),
-                Some(manifest.vocals.resolve(project.root())),
+                manifest
+                    .vocals
+                    .as_ref()
+                    .map(|path| path.resolve(project.root())),
             ),
             _ => (None, None),
         };

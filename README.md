@@ -4,8 +4,11 @@
 
 K3 is a local-first karaoke workspace with a Linux/Windows desktop GUI and a cross-platform
 CLI/TUI. It saves song projects, imports LRC lyrics, runs a local stem-separation worker, and
-plays Original, Accompaniment, and Vocals tracks. The desktop GUI also records the default
+plays Original, Accompaniment, and optional Vocals tracks. The desktop GUI also records the default
 microphone, provides live monitoring, and searches for synchronized lyrics.
+
+The desktop GUI can transfer projects manually to your own S3-compatible bucket or
+Alibaba Cloud OSS. Cloud storage is off by default. See [Cloud storage](docs/user-manual.md#cloud-storage).
 
 <a href="https://slint.dev/"><img src="docs/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" width="120"></a>
 
@@ -177,7 +180,7 @@ built from source. Official macOS downloads include only the CLI and TUI.
 | Play or pause | `Space` | `Space` |
 | Skip back or forward 5 seconds | `←` / `→` | `←` / `→` |
 | Raise or lower the volume by 5 percentage points | `↑` / `↓` | `↑` / `↓` |
-| Select Original, Backing, Vocals or Take, respectively | `1` / `2` / `3` / `4` | `1` / `2` / `3` / `4` |
+| Original `1`, Backing `2`, Take `4`. `3` selects Vocals when visible, otherwise Take | `1` / `2` / `3` / `4` | `1` / `2` / `3` / `4` |
 | Lower or raise the key by one semitone | `,` / `.` | `,` / `.` |
 | Reset to the original key | `/` | `/` |
 | Find lyrics | `L` | `L` |
