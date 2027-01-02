@@ -228,6 +228,10 @@ impl Bucket {
             url.query_pairs_mut().extend_pairs(query);
         }
         let mut builder = Request::builder().method(method).uri(url.as_str());
+        if self.profile.provider == Provider::Oss {
+            // Sign Host before ureq adds it. OSS rejects an empty AdditionalHeaders (0002-00000209).
+            builder = builder.header("host", url.authority());
+        }
         if method == "PUT" {
             builder = builder.header("content-type", "application/octet-stream");
             builder = match self.profile.provider {

@@ -184,7 +184,22 @@ impl Session {
     fn connect(&mut self, cmd: &Value, activate: bool) -> Result<()> {
         let p = Profile::parse(&cmd["profile"])?;
         let id = p.id.clone();
-        let keys: Keys = serde_json::from_value(cmd["keys"].clone())?;
+        let mut keys: Keys = serde_json::from_value(cmd["keys"].clone())?;
+        // Reuse the selected profile's keys only when the region alone changed.
+        // Recompute its ID so a changed endpoint cannot inherit stored credentials.
+        if keys.iter().all(String::is_empty)
+            && !self.config.profiles.contains_key(&id)
+            && let Some(previous) = cmd["edit_id"].as_str()
+            && let Some(old) = self.config.profiles.get(previous)
+        {
+            let mut original = cmd["profile"].clone();
+            original["region"] = json!(old.region);
+            if Profile::parse(&original)?.id == previous
+                && let Some(pair) = self.pair(previous)
+            {
+                keys = pair;
+            }
+        }
         let supplied = keys.iter().any(|k| !k.is_empty());
         if supplied && keys.iter().any(|k| k.trim().is_empty()) {
             return Err(Error::Detail(MISSING.into()));
@@ -207,7 +222,7 @@ impl Session {
         next.save(&self.folder)?;
         self.config = next;
         if supplied {
-            self.keys.insert(id, keys);
+            self.keys.insert(id.clone(), keys);
             if cmd["remember"] != true {
                 self.status("session");
             }
@@ -215,7 +230,9 @@ impl Session {
         if activate {
             self.startup()
         } else {
-            (self.emit)(self.config.event());
+            let mut event = self.config.event();
+            event["selected"] = json!(id);
+            (self.emit)(event);
             self.status("saved");
             Ok(())
         }

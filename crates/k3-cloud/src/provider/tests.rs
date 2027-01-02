@@ -17,6 +17,25 @@ fn bucket(name: &str, readonly: bool, path_style: bool) -> Bucket {
 }
 
 #[test]
+fn hangzhou_list_signs_the_region_without_the_endpoint_prefix() -> Result<()> {
+    let mut profile = bucket("oss", false, false).profile;
+    profile.endpoint = "https://oss-cn-hangzhou.aliyuncs.com".into();
+    let store = Bucket::new(profile, ["demo-id".into(), "demo-secret".into()])?;
+    let req = store.request(
+        "GET",
+        "",
+        &[("list-type", "2"), ("prefix", "k3/projects/")],
+        &[],
+    )?;
+    assert_eq!(req.uri().host(), Some("songs.oss-cn-hangzhou.aliyuncs.com"));
+    let auth = req.headers()["authorization"].to_str().unwrap();
+    assert!(auth.contains("/cn-hangzhou/oss/aliyun_v4_request,"));
+    assert!(auth.contains("AdditionalHeaders=host,"));
+    assert_eq!(req.headers()["host"], "songs.oss-cn-hangzhou.aliyuncs.com");
+    Ok(())
+}
+
+#[test]
 fn writable_connection_test_signs_probe_and_cleans_up() -> Result<()> {
     for (provider, scheme, header, value, path_style) in [
         (
@@ -50,6 +69,10 @@ fn writable_connection_test_signs_probe_and_cleans_up() -> Result<()> {
                     })
                 );
                 let auth = req.headers()["authorization"].to_str().unwrap();
+                if provider == "oss" {
+                    assert!(auth.contains("AdditionalHeaders=host,"));
+                    assert_eq!(req.headers()["host"], uri.authority().unwrap().as_str());
+                }
                 assert!(
                     auth.starts_with(scheme)
                         && auth.contains("demo-id/")

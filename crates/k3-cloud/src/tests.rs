@@ -116,6 +116,52 @@ fn saved_keys_and_paused_queue_survive_a_restart_offline() -> Result<()> {
 }
 
 #[test]
+fn region_correction_reuses_selected_keys_only_for_the_same_destination() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut original = settings();
+    original["region"] = json!("hangzhou");
+    let previous = Profile::parse(&original)?;
+    let id = previous.id.clone();
+    let config = Config {
+        profiles: BTreeMap::from([(id.clone(), previous)]),
+        credentials: BTreeMap::from([(id.clone(), ["demo-id".into(), "demo-secret".into()])]),
+        ..Config::default()
+    };
+    config.save(dir.path())?;
+    let (tx, rx) = mpsc::channel();
+    let worker = start(dir.path().into(), move |event| tx.send(event).unwrap());
+    let receive = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let mut command = json!({
+        "op": "save", "edit_id": id, "profile": settings(), "keys": ["", ""], "remember": false
+    });
+    for field in ["endpoint", "bucket"] {
+        let mut other = command.clone();
+        other["profile"][field] = if field == "endpoint" {
+            json!("https://other.example.invalid")
+        } else {
+            json!("other")
+        };
+        worker.send(other);
+        assert_eq!(receive()["event"], "profiles");
+        assert_eq!(receive()["code"], "saved");
+    }
+    worker.send(command.clone());
+    assert_eq!(receive()["code"], "session");
+    let event = receive();
+    let corrected = Profile::parse(&settings())?.id;
+    assert_eq!(event["selected"], corrected);
+    assert!(!event.to_string().contains("demo-"));
+    assert_eq!(receive()["code"], "saved");
+    let stored: Config = load(&dir.path().join("profiles.json"))?;
+    assert_eq!(stored.credentials, config.credentials);
+    assert_eq!(stored.active, "");
+    command["keys"] = json!(["new-id", ""]);
+    worker.send(command);
+    assert_eq!(receive()["detail"], profile::MISSING);
+    Ok(())
+}
+
+#[test]
 fn worker_validates_then_saves_without_a_runtime_or_network() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (tx, rx) = mpsc::channel();

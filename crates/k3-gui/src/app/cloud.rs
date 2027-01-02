@@ -134,6 +134,7 @@ fn load_profile(ui: &K3Window, name: &str) {
         return;
     };
     let Some(p) = profiles.get(name) else { return };
+    ui.set_cloud_edit_id(string(&p["ref"]).into());
     ui.set_cloud_profile_error(SharedString::default());
     ui.set_cloud_name(string(&p["name"]).into());
     ui.set_cloud_provider(i32::from(p["provider"] == "oss"));
@@ -148,14 +149,14 @@ fn load_profile(ui: &K3Window, name: &str) {
 }
 
 fn profile(ui: &K3Window, op: &str) -> Value {
-    let cmd = json!({"op":op, "keys":[ui.get_cloud_access().as_str(),ui.get_cloud_secret().as_str()],
+    // Keep masked input until the saved or activated profile is loaded, or the form closes.
+    let cmd = json!({"op":op, "edit_id":ui.get_cloud_edit_id().as_str(),
+        "keys":[ui.get_cloud_access().as_str(),ui.get_cloud_secret().as_str()],
         "remember":ui.get_cloud_remember(),"profile":{
         "name":ui.get_cloud_name().as_str(),"provider":if ui.get_cloud_provider()==0{"s3"}else{"oss"},
         "endpoint":ui.get_cloud_endpoint().as_str(),"bucket":ui.get_cloud_bucket().as_str(),
         "prefix":ui.get_cloud_prefix().as_str(),"region":ui.get_cloud_region().as_str(),
         "readonly":ui.get_cloud_readonly(),"path_style":ui.get_cloud_path()}});
-    ui.set_cloud_access(SharedString::default());
-    ui.set_cloud_secret(SharedString::default());
     ui.set_cloud_session(false);
     ui.set_cloud_profile_error(SharedString::default());
     ui.set_cloud_status("pending".into());
@@ -278,6 +279,7 @@ pub(super) fn install(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
 
 fn profiles(ui: &K3Window, v: &Value) {
     let active = string(&v["active"]);
+    let editing = v["selected"].as_str().unwrap_or(active);
     let Some(list) = v["profiles"].as_object() else {
         return;
     };
@@ -290,7 +292,7 @@ fn profiles(ui: &K3Window, v: &Value) {
             string(&p["bucket"]),
             id.get(..6).unwrap_or_default()
         );
-        if id == active {
+        if id == editing {
             current.clone_from(&name);
         }
         options.insert(name, p.clone());
