@@ -391,6 +391,12 @@ fn finish_delete(
             // An earlier scan must not put the trashed directory back in the list.
             state.scan_generation = state.scan_generation.wrapping_add(1);
             state.projects.retain(|project| project.path != row.path);
+            let removed_effect = state
+                .settings
+                .recording
+                .first_take_effects
+                .remove(&row.id)
+                .is_some();
             if unloaded.is_some() {
                 state.selected_id = None;
                 state.selected_document_revision = None;
@@ -398,9 +404,9 @@ fn finish_delete(
                 state.takes.clear();
                 invalidate_lyrics_context(&mut state);
                 state.settings.last_project_id = None;
-                if state.settings_writable {
-                    writer.persist(state.settings.clone());
-                }
+            }
+            if state.settings_writable && (unloaded.is_some() || removed_effect) {
+                writer.persist(state.settings.clone());
             }
         }
     }
@@ -423,6 +429,7 @@ fn finish_delete(
         ui.set_current_project_id(SharedString::default());
         ui.set_take_options(slint::ModelRc::default());
         ui.set_selected_take_index(0);
+        ui.set_effect_index(0);
         ui.set_take_effect_message(SharedString::default());
         ui.set_recording_message(SharedString::default());
         ui.set_project_changed(false);

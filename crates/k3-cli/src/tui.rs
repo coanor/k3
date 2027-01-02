@@ -810,6 +810,12 @@ impl App {
         ));
     }
 
+    fn recording_effect(&self) -> VocalEffectPreset {
+        self.selected_take.map_or(self.default_effect, |index| {
+            self.session.project().takes()[index].effect_preset()
+        })
+    }
+
     fn play_selected_take(&mut self) {
         let Some(index) = self.selected_take else {
             self.recording_message = Some("Current project has no takes".into());
@@ -1060,7 +1066,7 @@ impl App {
             self.session.project(),
             &summary,
             self.lyrics.as_ref(),
-            self.default_effect,
+            self.recording_effect(),
             100,
         ) {
             Ok(result) => result,
@@ -1624,13 +1630,7 @@ fn draw_project(
     let track = playback
         .track
         .map_or("unavailable", SessionTrackKind::label);
-    let current_effect = if app.session.state() == RecordingState::Idle {
-        app.selected_take.map_or(app.default_effect, |index| {
-            project.takes()[index].effect_preset()
-        })
-    } else {
-        app.default_effect
-    };
+    let current_effect = app.recording_effect();
     let take_status = app.selected_take.map_or_else(
         || "selected take: none".to_owned(),
         |index| format!("selected take: {}/{}", index + 1, project.takes().len()),

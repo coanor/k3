@@ -280,7 +280,7 @@ when word timings are unavailable or do not match.
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
-2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
+2. Open a prepared song with a Backing track. The first recording defaults to **Clean**. If you pick a different **Effect**, K3 remembers it for that song.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
 4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
 5. Click **Stop**. K3 saves the recording automatically. The progress panel shows the current step, elapsed time, and the percentage of vocals mixed with the backing track.
@@ -368,8 +368,10 @@ For troubleshooting, launching K3 from a terminal with `K3_DIAGNOSE_BLEED=1` ena
 optional correlation report on standard error when a new recording is mixed. It does
 not change the saved timing.
 
-Change **Effect** to rebuild the selected recording's mix; the original microphone recording
-is preserved. The progress bar shows the vocal mix percentage, followed by finishing,
+Each take keeps its own **Effect** in `project.json`. Switching songs or takes restores the
+selected recording's effect and reuses its mix. New recordings use the selected effect.
+Changing **Effect** manually rebuilds only the selected take and preserves the original
+microphone recording. The progress bar shows the vocal mix percentage, followed by finishing,
 compression when needed, saving and loading. K3 skips the progress window for a cached mix.
 
 ## 6. Share or delete a recording

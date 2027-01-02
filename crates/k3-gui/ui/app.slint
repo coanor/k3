@@ -2015,7 +2015,7 @@ export component K3Window inherits Window {
                         height: 32px;
                         model: [Strings.effect-clean, Strings.effect-studio, Strings.effect-ktv, Strings.effect-theater, Strings.effect-church];
                         current-index <=> root.effect-index;
-                        enabled: root.recording-state == RecordingState.idle && !root.take-busy && !root.loading && !root.current-project-separating;
+                        enabled: root.current-project-id != "" && root.recording-state == RecordingState.idle && !root.take-busy && !root.loading && !root.current-project-separating;
                         accessible-label: Strings.take-effect;
                         selected => { root.select-effect(effect-select.current-index); }
                     }

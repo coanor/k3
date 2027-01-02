@@ -75,6 +75,27 @@ struct AppData {
 }
 
 impl AppData {
+    fn take_selection(&self, project_id: Uuid) -> (i32, VocalEffectPreset) {
+        if let Some(id) = &self.selected_take_id
+            && let Some((index, take)) = self
+                .takes
+                .iter()
+                .enumerate()
+                .find(|(_, take)| take.id == *id)
+        {
+            return (i32::try_from(index).unwrap_or(i32::MAX), take.effect);
+        }
+        (
+            0,
+            self.settings
+                .recording
+                .first_take_effects
+                .get(&project_id)
+                .copied()
+                .unwrap_or_default(),
+        )
+    }
+
     fn project_is_separating(&self, id: Uuid) -> bool {
         self.active_separation.as_ref().is_some_and(|job| {
             self.projects
@@ -155,6 +176,7 @@ struct SelectedSeparation {
 #[derive(Clone)]
 struct TakeChoice {
     id: String,
+    effect: VocalEffectPreset,
 }
 
 struct PendingTakeDeletion {
@@ -417,7 +439,6 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
         logical_dimension(settings.window.height),
     ));
     ui.set_volume(settings.volume);
-    ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
     let format = RECORDING_FORMATS
         .iter()
@@ -1809,6 +1830,7 @@ fn install_open_project_callback(
 enum TakePlayback {
     SavedPaused,
     FromStart,
+    ApplyEffect(VocalEffectPreset),
     ApplyVocalLevel(u16),
     ApplyCorrection(i32),
     KeepPosition,
@@ -2089,6 +2111,63 @@ fn install_level_callbacks(
     });
 }
 
+fn install_select_effect_callback(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    playback: &Arc<PlaybackService>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+    settings_writer: &SettingsWriterHandle,
+) {
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    let playback = Arc::clone(playback);
+    let recording = Arc::clone(recording);
+    let settings_writer = settings_writer.clone();
+    ui.on_select_effect(move |index| {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_recording_state() != RecordingState::Idle
+            || window.get_take_busy()
+            || window.get_loading()
+            || window.get_current_project_separating()
+        {
+            return;
+        }
+        let Some(effect) = effect_for_index(index) else {
+            return;
+        };
+        window.set_take_effect_message(SharedString::default());
+        let selected = data.lock().ok().and_then(|mut state| {
+            let project_id = state.selected_id?;
+            if state.takes.is_empty() {
+                let effects = &mut state.settings.recording.first_take_effects;
+                if effect == VocalEffectPreset::Clean {
+                    effects.remove(&project_id);
+                } else {
+                    effects.insert(project_id, effect);
+                }
+                if state.settings_writable {
+                    settings_writer.persist(state.settings.clone());
+                }
+                return None;
+            }
+            let take_id = state.selected_take_id.as_ref()?;
+            let take = state.takes.iter().find(|take| take.id == *take_id)?;
+            (take.effect != effect).then(|| (project_id, take.id.clone()))
+        });
+        if let Some((project_id, take_id)) = selected {
+            request_project_open(
+                &weak,
+                &data,
+                &playback,
+                &recording,
+                project_id,
+                Some(take_id),
+                Some(TakePlayback::ApplyEffect(effect)),
+            );
+        }
+    });
+}
+
 fn install_recording_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -2099,6 +2178,7 @@ fn install_recording_callbacks(
     install_level_callbacks(ui, data, playback, recording, settings_writer);
     install_calibration_callbacks(ui, data, playback, recording, settings_writer);
     install_automatic_calibration(ui, data);
+    install_select_effect_callback(ui, data, playback, recording, settings_writer);
     {
         let weak = ui.as_weak();
         let data = Arc::clone(data);
@@ -2109,48 +2189,6 @@ fn install_recording_callbacks(
                 && window.get_recording_state() == RecordingState::Recording
             {
                 discard_gui_recording(&window, Arc::clone(&data), Arc::clone(&recording));
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let data = Arc::clone(data);
-        let playback = Arc::clone(playback);
-        let recording = Arc::clone(recording);
-        let settings_writer = settings_writer.clone();
-        ui.on_select_effect(move |index| {
-            let Some(window) = weak.upgrade() else { return };
-            if window.get_recording_state() != RecordingState::Idle
-                || window.get_take_busy()
-                || window.get_loading()
-                || window.get_current_project_separating()
-            {
-                return;
-            }
-            let Some(effect) = effect_for_index(index) else {
-                return;
-            };
-            window.set_take_effect_message(SharedString::default());
-            let selected = data.lock().ok().and_then(|mut state| {
-                state.settings.recording.default_effect = effect;
-                if state.settings_writable {
-                    settings_writer.persist(state.settings.clone());
-                }
-                let project_id = state.selected_id?;
-                let take_id = state.selected_take_id.as_ref()?;
-                let take = state.takes.iter().find(|take| take.id == *take_id)?;
-                Some((project_id, take.id.clone()))
-            });
-            if let Some((project_id, take_id)) = selected {
-                request_project_open(
-                    &weak,
-                    &data,
-                    &playback,
-                    &recording,
-                    project_id,
-                    Some(take_id),
-                    Some(TakePlayback::FromStart),
-                );
             }
         });
     }
@@ -2474,9 +2512,10 @@ fn start_gui_recording(
             .iter()
             .find(|project| project.id == selected)?;
         let settings = &data.settings.recording;
+        let (_, effect) = data.take_selection(selected);
         Some((
             project.path.clone(),
-            settings.default_effect,
+            effect,
             settings.format,
             settings.monitoring,
             settings.levels,
@@ -3043,6 +3082,8 @@ fn reset_root_selection(ui: &K3Window, data: &Mutex<AppData>, root: &Path) {
     ui.set_background_progress(BackgroundProgress::default());
     ui.set_take_options(ModelRc::new(VecModel::default()));
     ui.set_selected_take_index(0);
+    ui.set_effect_index(0);
+    ui.set_current_project_id(SharedString::default());
     ui.set_take_effect_message(SharedString::default());
     ui.set_separation_source(SharedString::default());
     ui.set_separation_selected_count(0);
@@ -3064,7 +3105,6 @@ fn open_project(
 ) {
     thread::spawn(move || {
         let loaded = load_project_for_playback(
-            &data,
             &playback,
             &project.path,
             preferred_take,
@@ -3104,20 +3144,21 @@ fn open_project(
                 Ok(loaded) => loaded,
                 Err(error) => {
                     clear_pending_open(&data, generation);
+                    if let Ok(state) = data.lock()
+                        && let Some(id) = state.selected_id
+                    {
+                        sync_take_selection(&ui, &state, id);
+                    }
                     ui.set_loading(false);
                     show_error(&ui, error);
                     start_next_queued_separation(&ui, &data);
                     return;
                 }
             };
-            let selected_index = selected
-                .as_ref()
-                .and_then(|id| takes.iter().position(|take| take.id == *id))
-                .unwrap_or(0);
-            let take_options = take_options(
+            ui.set_take_options(take_options(
                 takes.len(),
                 GuiLanguage::from_index(ui.get_language_index()).unwrap_or_default(),
-            );
+            ));
             let mut refresh_projects = false;
             if let Ok(mut state) = data.lock() {
                 if let Some(row) = state.projects.iter_mut().find(|row| row.id == project.id)
@@ -3131,13 +3172,12 @@ fn open_project(
                     ui.set_take_effect_message(SharedString::default());
                 }
                 state.takes = takes;
-                state.selected_take_id.clone_from(&selected);
+                state.selected_take_id = selected;
+                sync_take_selection(&ui, &state, project.id);
             }
             if refresh_projects {
                 publish_projects(&ui, &data, ui.get_search_query().as_str());
             }
-            ui.set_take_options(take_options);
-            ui.set_selected_take_index(i32::try_from(selected_index).unwrap_or(i32::MAX));
             match playback.dispatch(command) {
                 Ok(()) => {}
                 Err(error) => {
@@ -3153,13 +3193,22 @@ fn open_project(
     });
 }
 
+fn sync_take_selection(ui: &K3Window, state: &AppData, project_id: Uuid) {
+    let (index, effect) = state.take_selection(project_id);
+    ui.set_selected_take_index(index);
+    ui.set_effect_index(effect_index(effect));
+}
+
 fn render_selected_take(
-    data: &Mutex<AppData>,
     project: &mut k3_core::Project,
     take_id: &str,
     action: TakePlayback,
     progress: &mut dyn FnMut(RecordingSaveStage),
 ) -> Result<(), String> {
+    let saved_effect = project
+        .take(take_id)
+        .ok_or("The selected take is no longer available")?
+        .effect_preset();
     let staged = match action {
         TakePlayback::ApplyVocalLevel(percent) => {
             Some(project.with_take_vocal_level(take_id, percent))
@@ -3173,22 +3222,17 @@ fn render_selected_take(
             Some(project.with_take_correction(take_id, ms))
         }
         TakePlayback::SavedPaused => return Ok(()),
-        TakePlayback::FromStart | TakePlayback::KeepPosition => None,
+        TakePlayback::FromStart | TakePlayback::KeepPosition | TakePlayback::ApplyEffect(_) => None,
     };
     let rendered = if let Some(updated) = staged {
         *project = updated.map_err(|error| error.to_string())?;
-        let effect = project
-            .take(take_id)
-            .ok_or("The selected take is no longer available")?
-            .effect_preset();
-        k3_app::render_and_save_take_with_progress(project, take_id, effect, progress).map(Some)
+        k3_app::render_and_save_take_with_progress(project, take_id, saved_effect, progress)
+            .map(Some)
     } else {
-        let effect = data
-            .lock()
-            .map_err(|error| error.to_string())?
-            .settings
-            .recording
-            .default_effect;
+        let effect = match action {
+            TakePlayback::ApplyEffect(effect) => effect,
+            _ => saved_effect,
+        };
         ensure_take_render_with_progress(project, take_id, effect, progress)
     }
     .map_err(|error| error.to_string())?;
@@ -3208,7 +3252,6 @@ struct PreparedPlayback {
 }
 
 fn load_project_for_playback(
-    data: &Mutex<AppData>,
     playback: &PlaybackService,
     root: &Path,
     preferred_take: Option<String>,
@@ -3242,22 +3285,26 @@ fn load_project_for_playback(
                 .map_err(|error| error.to_string())?;
         }
     }
-    let mut project = FileProjectRepository
+    let project = FileProjectRepository
         .open(root)
         .map_err(|error| error.to_string())?;
-    let takes = project
-        .takes()
-        .iter()
-        .map(|take| TakeChoice {
-            id: take.id().to_owned(),
-        })
-        .collect::<Vec<_>>();
-    let selected = preferred_take.filter(|id| takes.iter().any(|take| take.id == *id));
+    prepare_project_playback(project, preferred_take, take_playback, resume, progress)
+}
+
+fn prepare_project_playback(
+    mut project: k3_core::Project,
+    preferred_take: Option<String>,
+    take_playback: Option<TakePlayback>,
+    resume: Option<(Duration, bool)>,
+    progress: &mut dyn FnMut(RecordingSaveStage),
+) -> Result<PreparedPlayback, String> {
+    let selected = preferred_take.filter(|id| project.take(id).is_some());
     // Never fall back to the latest take for a write requested on another one.
     if matches!(
         take_playback,
         Some(
             TakePlayback::SavedPaused
+                | TakePlayback::ApplyEffect(_)
                 | TakePlayback::ApplyVocalLevel(_)
                 | TakePlayback::ApplyCorrection(_)
         )
@@ -3265,12 +3312,20 @@ fn load_project_for_playback(
     {
         return Err("The selected take is no longer available".into());
     }
-    let selected = selected.or_else(|| takes.last().map(|take| take.id.clone()));
+    let selected = selected.or_else(|| project.takes().last().map(|take| take.id().to_owned()));
     if let Some(action) = take_playback
         && let Some(take_id) = selected.as_deref()
     {
-        render_selected_take(data, &mut project, take_id, action, progress)?;
+        render_selected_take(&mut project, take_id, action, progress)?;
     }
+    let takes = project
+        .takes()
+        .iter()
+        .map(|take| TakeChoice {
+            id: take.id().to_owned(),
+            effect: take.effect_preset(),
+        })
+        .collect();
     let loaded = match selected.as_deref() {
         Some(take_id) => LoadedProject::from_project_with_lyrics_for_take(&project, take_id)
             .map_err(|error| error.to_string())?,
@@ -3517,7 +3572,17 @@ fn apply_published_snapshot(
                 .map(|row| row.path.clone());
             data.selected_id = Some(project_id);
             data.settings.last_project_id = Some(project_id.to_string());
-            settings = data.settings_writable.then(|| data.settings.clone());
+        }
+        let first_take_saved = presentation_changed
+            && !data.takes.is_empty()
+            && data
+                .settings
+                .recording
+                .first_take_effects
+                .remove(&project_id)
+                .is_some();
+        if data.settings_writable && (selected_changed || first_take_saved) {
+            settings = Some(data.settings.clone());
         }
         if !snapshot.reload_required {
             data.selected_document_revision
@@ -3534,9 +3599,9 @@ fn apply_published_snapshot(
     if selected_changed {
         project_actions::load_background(ui, background_root);
         publish_projects(ui, data, ui.get_search_query().as_str());
-        if let Some(settings) = settings {
-            settings_writer.persist(settings);
-        }
+    }
+    if let Some(settings) = settings {
+        settings_writer.persist(settings);
     }
     apply_snapshot(ui, snapshot);
 }
@@ -3712,7 +3777,68 @@ mod interaction_tests;
 mod selection_tests {
     use std::fs;
 
-    use super::select_separation_sources;
+    use k3_core::{FileProjectRepository, ProjectRepository, VocalEffectPreset};
+
+    use super::{TakePlayback, prepare_project_playback, select_separation_sources};
+
+    #[test]
+    fn switching_takes_reuses_each_saved_effect_and_mix() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path();
+        let document = r#"{
+            "schema_version": 1, "id": "135a282d-5915-4b7f-a8da-1c5beff3eee3",
+            "title": "Effects", "source": "song.wav", "separation": {"status": "not_requested"},
+            "takes": [
+                {"id": "one", "dry_audio": "one.wav", "mix_audio": "one-mix.wav", "effect_preset": "ktv"},
+                {"id": "two", "dry_audio": "two.wav", "mix_audio": "two-mix.wav", "effect_preset": "theater"}
+            ],
+            "latency_compensation_ms": 0, "effects_schema_version": 1
+        }"#;
+        fs::write(root.join("project.json"), document).unwrap();
+        fs::write(root.join("one-mix.wav"), b"first mix").unwrap();
+        fs::write(root.join("two-mix.wav"), b"second mix").unwrap();
+        let prepare = |id: Option<&str>, action| {
+            prepare_project_playback(
+                FileProjectRepository.open(root).unwrap(),
+                id.map(str::to_owned),
+                action,
+                None,
+                &mut |_| panic!("cached playback must not start a render"),
+            )
+        };
+        let opened = prepare(None, None).unwrap();
+        assert_eq!(opened.selected.as_deref(), Some("two"));
+        for (id, action, effect) in [
+            ("one", TakePlayback::FromStart, VocalEffectPreset::Ktv),
+            (
+                "two",
+                TakePlayback::KeepPosition,
+                VocalEffectPreset::Theater,
+            ),
+            ("one", TakePlayback::KeepPosition, VocalEffectPreset::Ktv),
+        ] {
+            let prepared = prepare(Some(id), Some(action)).unwrap();
+            assert_eq!(prepared.selected.as_deref(), Some(id));
+            let take = prepared.takes.iter().find(|take| take.id == id).unwrap();
+            assert_eq!(take.effect, effect);
+        }
+        let change = TakePlayback::ApplyEffect(VocalEffectPreset::Studio);
+        assert!(matches!(
+            prepare(Some("deleted"), Some(change)),
+            Err(message) if message == "The selected take is no longer available"
+        ));
+        // Only an explicit change needs the backing track, absent from this fixture.
+        assert!(matches!(
+            prepare(Some("one"), Some(change)),
+            Err(message) if message == "project accompaniment is not ready"
+        ));
+        assert_eq!(
+            fs::read_to_string(root.join("project.json")).unwrap(),
+            document
+        );
+        assert_eq!(fs::read(root.join("one-mix.wav")).unwrap(), b"first mix");
+        assert_eq!(fs::read(root.join("two-mix.wav")).unwrap(), b"second mix");
+    }
 
     #[test]
     fn batch_allows_existing_projects_and_skips_colliding_names() {
