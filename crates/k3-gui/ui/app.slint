@@ -142,7 +142,6 @@ export struct ReadingGroup {
 
 export struct ReadingItem {
     text: string,
-    edit-text: string,
     groups: [ReadingGroup],
 }
 
@@ -250,10 +249,7 @@ export component K3Window inherits Window {
     in property <[ReadingItem]> readings;
     in-out property <int> reading-mode;
     in property <bool> reading-busy;
-    in-out property <int> edit-reading-index: -1;
-    private property <string> reading-draft;
     callback select-reading(int);
-    callback correct-reading(int, string);
 
     reading-measure := Text {
         visible: false;
@@ -567,11 +563,6 @@ export component K3Window inherits Window {
 
     public function close-top-layer() -> bool {
         if (root.project-deleting) { return true; }
-        if (root.edit-reading-index >= 0 && root.overlay == Overlay.none) {
-            root.edit-reading-index = -1;
-            shortcuts.focus();
-            return true;
-        }
         if (root.overlay == Overlay.calibration) {
             root.leave-calibration();
             return true;
@@ -1202,23 +1193,15 @@ export component K3Window inherits Window {
                             vertical-alignment: center;
                         }
                         if !root.separation-panel-open && root.lyrics.length > 0: reading-select := ComboBox {
-                            width: 162px;
+                            min-width: 162px;
+                            preferred-width: 202px;
+                            max-width: 202px;
                             height: 28px;
                             accessible-label: Strings.pronunciation;
-                            model: [Strings.reading-auto, Strings.reading-off, Strings.jyutping, Strings.jyutping-tones, Strings.romaji, Strings.kana];
+                            model: [Strings.reading-auto, Strings.reading-off, Strings.jyutping, Strings.jyutping-tones, Strings.easy-cantonese, Strings.romaji, Strings.kana];
                             current-index <=> root.reading-mode;
-                            enabled: !root.loading && !root.reading-busy && root.edit-reading-index < 0;
+                            enabled: !root.loading && !root.reading-busy;
                             selected => { root.select-reading(reading-select.current-index); }
-                        }
-                        if !root.separation-panel-open && root.follow-lyrics && root.lyrics.length > 0 && root.reading-mode != 1: ActionButton {
-                            width: 103px;
-                            height: 28px;
-                            label: Strings.edit-reading;
-                            enabled: !root.loading && !root.reading-busy && !root.recording-active && root.edit-reading-index < 0;
-                            clicked => {
-                                root.edit-reading-index = max(0, root.active-lyric);
-                                root.reading-draft = root.edit-reading-index < root.readings.length ? root.readings[root.edit-reading-index].edit-text : "";
-                            }
                         }
                         Rectangle { horizontal-stretch: 1; }
                         if !root.separation-panel-open && !root.follow-lyrics && root.lyrics.length > 0: ActionButton {
@@ -1240,37 +1223,6 @@ export component K3Window inherits Window {
                             label: root.separation-panel-open ? Strings.back-to-lyrics : Strings.separate-song;
                             enabled: !root.recording-active;
                             clicked => { root.separation-panel-open = !root.separation-panel-open; }
-                        }
-                    }
-
-                    if !root.separation-panel-open && root.edit-reading-index >= 0: VerticalLayout {
-                        spacing: 4px;
-                        Text {
-                            text: root.lyrics[root.edit-reading-index].text;
-                            color: Tokens.ink;
-                            overflow: elide;
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            height: 32px;
-                            LineEdit {
-                                text <=> root.reading-draft;
-                                placeholder-text: Strings.empty-reading;
-                                enabled: !root.reading-busy;
-                                accepted => { root.correct-reading(root.edit-reading-index, root.reading-draft); }
-                            }
-                            ActionButton {
-                                width: 80px;
-                                label: Strings.cancel;
-                                enabled: !root.reading-busy;
-                                clicked => { root.edit-reading-index = -1; shortcuts.focus(); }
-                            }
-                            ActionButton {
-                                width: 80px;
-                                label: Strings.save-reading;
-                                enabled: !root.reading-busy;
-                                clicked => { root.correct-reading(root.edit-reading-index, root.reading-draft); shortcuts.focus(); }
-                            }
                         }
                     }
 

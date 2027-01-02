@@ -3575,7 +3575,6 @@ fn apply_project_snapshot(ui: &K3Window, snapshot: &PlaybackSnapshot) {
         .unwrap_or_default();
     ui.set_follow_lyrics(false);
     ui.set_readings(ModelRc::default());
-    ui.set_edit_reading_index(-1);
     ui.set_lyrics(ModelRc::new(VecModel::from(lyrics)));
     ui.set_active_lyric(-1);
     readings::set_active_words(ui, snapshot.lyrics.as_deref(), 0);

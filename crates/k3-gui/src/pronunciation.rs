@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use wana_kana::{ConvertJapanese, Options};
 
 const TONES: [char; 6] = ['1', '2', '3', '4', '5', '6'];
+const SUPERSCRIPTS: [char; 6] = ['¹', '²', '³', '⁴', '⁵', '⁶'];
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -23,6 +24,8 @@ pub enum Mode {
     Jyutping,
     #[serde(rename = "jyutping_with_tones")]
     JyutpingWithTones,
+    #[serde(rename = "easy_cantonese")]
+    EasyCantonese,
     Romaji,
     Kana,
 }
@@ -33,16 +36,17 @@ impl Mode {
             1 => Self::Off,
             2 => Self::Jyutping,
             3 => Self::JyutpingWithTones,
-            4 => Self::Romaji,
-            5 => Self::Kana,
+            4 => Self::EasyCantonese,
+            5 => Self::Romaji,
+            6 => Self::Kana,
             _ => Self::Auto,
         }
     }
 
-    // Both views use the original Jyutping corrections, including saved tones.
+    // Cantonese display styles share the same dictionary and legacy readings.
     fn source(self) -> Self {
         match self {
-            Self::JyutpingWithTones => Self::Jyutping,
+            Self::JyutpingWithTones | Self::EasyCantonese => Self::Jyutping,
             other => other,
         }
     }
@@ -52,19 +56,14 @@ impl Mode {
 #[serde(default)]
 struct Preferences {
     mode: Mode,
+    // Keep readings saved by older builds when switching modes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     corrections: BTreeMap<Mode, BTreeMap<String, String>>,
-}
-
-pub enum Change {
-    Load,
-    Select(Mode),
-    Correct { index: usize, value: String },
 }
 
 #[derive(Default)]
 pub struct Reading {
     pub text: String,
-    pub edit_text: Option<String>,
     // Each annotation covers one or more whole timed words.
     pub groups: Vec<(usize, String)>,
 }
@@ -79,7 +78,7 @@ fn optional_text(path: &Path) -> io::Result<String> {
 pub fn prepare(
     root: &Path,
     lyrics: &LyricsTimeline,
-    change: Change,
+    selection: Option<Mode>,
 ) -> io::Result<(Mode, Vec<Reading>)> {
     let path = root.join("lyrics/pronunciation.json");
     let saved = optional_text(&path)?;
@@ -88,23 +87,8 @@ pub fn prepare(
     } else {
         serde_json::from_str(&saved)?
     };
-    let save = !matches!(change, Change::Load);
-    match change {
-        Change::Select(mode) => prefs.mode = mode,
-        Change::Correct { index, value } => {
-            let Some(line) = lyrics.lines().get(index) else {
-                return Err(io::Error::other("The selected line has changed"));
-            };
-            let overrides = prefs.corrections.entry(prefs.mode.source()).or_default();
-            if value.trim().is_empty() {
-                overrides.remove(&line.text);
-            } else {
-                overrides.insert(line.text.clone(), value.trim().to_owned());
-            }
-        }
-        Change::Load => (),
-    }
-    if save {
+    if let Some(mode) = selection {
+        prefs.mode = mode;
         let mut file = tempfile::NamedTempFile::new_in(root.join("lyrics"))?;
         serde_json::to_writer_pretty(&mut file, &prefs)?;
         file.persist(path)?;
@@ -169,7 +153,9 @@ fn render(lyrics: &LyricsTimeline, provider: &LyricsTimeline, prefs: &Preference
                 supplied(line, value, None)
             } else if let Some((_, source)) = found
                 && mode != Mode::Kana
-                && (mode != Mode::Jyutping || source.text.contains(TONES))
+                && (mode != Mode::Jyutping
+                    || source.text.contains(TONES)
+                    || source.text.contains(SUPERSCRIPTS))
             {
                 supplied(line, &source.text, Some(source))
             } else {
@@ -180,11 +166,10 @@ fn render(lyrics: &LyricsTimeline, provider: &LyricsTimeline, prefs: &Preference
                 }
             };
             // An otherwise ambiguous Han line may have supplied Jyutping in Auto.
-            if matches!(mode, Mode::Auto | Mode::Jyutping) && prefs.mode != Mode::JyutpingWithTones
-            {
-                reading.edit_text = hide_tones(&mut reading.text);
+            if matches!(mode, Mode::Auto | Mode::Jyutping) {
+                reading.text = display_jyutping(&reading.text, prefs.mode);
                 for (_, label) in &mut reading.groups {
-                    let _ = hide_tones(label);
+                    *label = display_jyutping(label, prefs.mode);
                 }
             }
             reading
@@ -205,7 +190,6 @@ fn supplied(line: &LyricsLine, value: &str, source: Option<&LyricsLine>) -> Read
     };
     Reading {
         text: value.trim().to_owned(),
-        edit_text: None,
         groups,
     }
 }
@@ -261,9 +245,9 @@ static JYUTPING: LazyLock<Dictionary> = LazyLock::new(|| {
     Dictionary::index(&TABLE)
 });
 
-// Strip only tone suffixes on known syllables, preserving years and labels like MP3.
-// Return the original for editing so saving a displayed line cannot erase its tones.
-fn hide_tones(text: &mut String) -> Option<String> {
+// Interpret a digit only after a known syllable. Timed readings may run
+// together ("jyu4gwo2") or include ordinary numbers and labels like MP3.
+fn display_jyutping(mut text: &str, mode: Mode) -> String {
     static SYLLABLES: LazyLock<HashSet<&str>> = LazyLock::new(|| {
         JYUTPING
             .rows
@@ -272,33 +256,68 @@ fn hide_tones(text: &mut String) -> Option<String> {
             .map(|s| s.trim_end_matches(TONES))
             .collect()
     });
-    let mut plain = String::new();
-    let mut start = 0;
-    for (i, _) in text.match_indices(TONES) {
-        let syllable = text[..i]
-            .rsplit(|c: char| !c.is_ascii_alphabetic())
-            .next()?;
-        if syllable.is_empty()
-            || text.as_bytes().get(i + 1).is_some_and(u8::is_ascii_digit)
-            || !SYLLABLES.contains(syllable.to_ascii_lowercase().as_str())
-        {
+    let mut result = String::with_capacity(text.len());
+    while let Some(start) = text.find(|c: char| c.is_ascii_alphabetic()) {
+        result.push_str(&text[..start]);
+        text = &text[start..];
+        let end = text
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(text.len());
+        let syllable = &text[..end];
+        text = &text[end..];
+        let lower = syllable.to_ascii_lowercase();
+        if !SYLLABLES.contains(lower.as_str()) {
+            result.push_str(syllable);
             continue;
         }
-        plain.push_str(&text[start..i]);
-        start = i + 1;
-        if text
-            .as_bytes()
-            .get(start)
-            .is_some_and(u8::is_ascii_alphabetic)
+        if mode == Mode::EasyCantonese {
+            push_easy_syllable(&mut result, &lower);
+        } else {
+            result.push_str(syllable);
+        }
+        if let Some(c) = text.chars().next()
+            && let Some(tone) = TONES
+                .iter()
+                .position(|&t| t == c)
+                .or_else(|| SUPERSCRIPTS.iter().position(|&t| t == c))
+            && !text[c.len_utf8()..].starts_with(|c: char| c.is_ascii_digit())
         {
-            plain.push(' ');
+            if mode == Mode::JyutpingWithTones {
+                result.push(SUPERSCRIPTS[tone]);
+            }
+            text = &text[c.len_utf8()..];
+            if text.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                result.push(' ');
+            }
         }
     }
-    if start == 0 {
-        return None;
+    result.push_str(text);
+    result
+}
+
+// Use Pinyin-friendly initials and keyboard "v" for ü. Keep Cantonese
+// vowel length and final consonants distinct, including -p, -t and -k.
+fn push_easy_syllable(out: &mut String, syllable: &str) {
+    let split = syllable
+        .find(['a', 'e', 'i', 'o', 'u', 'y'])
+        .unwrap_or(syllable.len());
+    let (initial, rhyme) = syllable.split_at(split);
+    let front = rhyme.starts_with('i') || rhyme.starts_with("yu");
+    out.push_str(match initial {
+        "gw" => "gu",
+        "kw" => "ku",
+        "j" => "y",
+        "z" if front => "j",
+        "c" if front => "q",
+        "s" if front => "x",
+        _ => initial,
+    });
+    if let Some(rest) = rhyme.strip_prefix("yu") {
+        out.push('v');
+        out.push_str(rest);
+    } else {
+        out.push_str(rhyme);
     }
-    plain.push_str(&text[start..]);
-    Some(std::mem::replace(text, plain))
 }
 
 fn cantonese(line: &LyricsLine) -> Reading {
@@ -434,9 +453,45 @@ mod tests {
         assert_eq!(rows[0].groups, [(1, "nei".into()), (1, "hou".into())]);
         assert_eq!(rows[1].text, "oi oi");
         let rows = read(raw, Mode::JyutpingWithTones, "");
-        assert_eq!(rows[0].text, "nei5 hou2");
-        assert_eq!(rows[0].groups, [(1, "nei5".into()), (1, "hou2".into())]);
-        assert_eq!(rows[1].text, "oi3 oi3");
+        assert_eq!(rows[0].text, "nei⁵ hou²");
+        assert_eq!(rows[0].groups, [(1, "nei⁵".into()), (1, "hou²".into())]);
+        assert_eq!(rows[1].text, "oi³ oi³");
+    }
+
+    #[test]
+    fn cantonese_styles_follow_timed_words_and_whole_lines() {
+        let raw = "[1000,800](1000,300,0)如(1300,500,0)果\n[00:02]如果";
+        for (mode, first, second) in [
+            (Mode::Jyutping, "jyu", "gwo"),
+            (Mode::JyutpingWithTones, "jyu⁴", "gwo²"),
+            (Mode::EasyCantonese, "yv", "guo"),
+        ] {
+            let rows = read(raw, mode, "");
+            assert_eq!(rows[0].text, format!("{first} {second}"));
+            assert_eq!(rows[0].groups, [(1, first.into()), (1, second.into())]);
+            assert_eq!(rows[1].text, rows[0].text);
+            assert!(rows[1].groups.is_empty());
+        }
+    }
+
+    #[test]
+    fn easy_cantonese_converts_syllables_without_rewriting_other_words() {
+        let raw = "[1000,800](1000,300,0)如(1300,500,0)果\n[00:02]例";
+        let provider = "[1000,800](1000,300,0)jyu4(1300,500,0)gwo2\n[00:02]kwong2 jing1 zi6 cing4 syut3 jyun4, Jazz MP3";
+        let rows = read(raw, Mode::EasyCantonese, provider);
+        assert_eq!(rows[0].text, "yv guo");
+        assert_eq!(rows[0].groups, [(1, "yv".into()), (1, "guo".into())]);
+        assert_eq!(rows[1].text, "kuong ying ji qing xvt yvn, Jazz MP3");
+    }
+
+    #[test]
+    fn only_syllable_tones_become_superscripts() {
+        let provider = "[00:01]si1 si2 si3 si4 si5 si6, K3 MP3 2026 si12\n[00:02]jyu⁴gwo²";
+        let raw = "[00:01]例\n[00:02]如果";
+        let rows = read(raw, Mode::JyutpingWithTones, provider);
+        assert_eq!(rows[0].text, "si¹ si² si³ si⁴ si⁵ si⁶, K3 MP3 2026 si12");
+        assert_eq!(rows[1].text, "jyu⁴ gwo²");
+        assert_eq!(read(raw, Mode::Jyutping, provider)[1].text, "jyu gwo");
     }
 
     #[test]
@@ -453,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn jyutping_views_share_existing_corrections_and_keep_tones_for_editing() {
+    fn cantonese_styles_preserve_legacy_readings() {
         let lyrics = LyricsTimeline::parse("[00:01]你");
         let mut prefs: Preferences =
             serde_json::from_str(r#"{"mode":"jyutping","corrections":{"jyutping":{"你":"lei5"}}}"#)
@@ -461,11 +516,12 @@ mod tests {
         let provider = LyricsTimeline::default();
         let rows = render(&lyrics, &provider, &prefs);
         assert_eq!(rows[0].text, "lei");
-        assert_eq!(rows[0].edit_text.as_deref(), Some("lei5"));
+        prefs.mode = Mode::from_index(4);
+        assert_eq!(render(&lyrics, &provider, &prefs)[0].text, "lei");
         prefs.mode = Mode::from_index(3);
         let saved = serde_json::to_string(&prefs).unwrap();
         let reopened: Preferences = serde_json::from_str(&saved).unwrap();
-        assert_eq!(render(&lyrics, &provider, &reopened)[0].text, "lei5");
+        assert_eq!(render(&lyrics, &provider, &reopened)[0].text, "lei⁵");
     }
 
     #[test]
@@ -498,12 +554,12 @@ mod tests {
     }
 
     #[test]
-    fn project_persists_mode_and_corrections_without_rewriting_source() {
+    fn project_persists_only_the_selected_mode_and_leaves_lyrics_intact() {
         let sandbox = tempfile::tempdir().unwrap();
         let root = sandbox.path().join("project");
         let song = sandbox.path().join("demo.mp3");
         let source = sandbox.path().join("demo.lrc");
-        let raw = "[00:01]明日";
+        let raw = "[00:01]如果";
         fs::write(&song, b"audio").unwrap();
         fs::write(&source, raw).unwrap();
         let project = FileProjectRepository
@@ -515,24 +571,19 @@ mod tests {
             })
             .unwrap();
         let lyrics = LyricsTimeline::parse(raw);
-        let command = |change| prepare(&root, &lyrics, change).unwrap().1;
-        command(Change::Select(Mode::Romaji));
-        command(Change::Correct {
-            index: 0,
-            value: "asu".into(),
-        });
-        assert_eq!(command(Change::Load)[0].text, "asu");
-        assert!(command(Change::Select(Mode::Off)).is_empty());
-        assert!(command(Change::Load).is_empty());
-        assert_eq!(command(Change::Select(Mode::Romaji))[0].text, "asu");
+        let command = |mode| prepare(&root, &lyrics, mode).unwrap().1;
+        command(Some(Mode::EasyCantonese));
+        assert_eq!(command(None)[0].text, "yv guo");
         assert_eq!(
-            command(Change::Correct {
-                index: 0,
-                value: String::new()
-            })[0]
-                .text,
-            "ashita"
+            serde_json::from_slice::<serde_json::Value>(
+                &fs::read(root.join("lyrics/pronunciation.json")).unwrap()
+            )
+            .unwrap(),
+            serde_json::json!({"mode":"easy_cantonese"})
         );
+        assert!(command(Some(Mode::Off)).is_empty());
+        assert!(command(None).is_empty());
+        assert_eq!(command(Some(Mode::JyutpingWithTones))[0].text, "jyu⁴ gwo²");
         assert_eq!(
             fs::read_to_string(project.lyrics().unwrap().resolve(&root)).unwrap(),
             raw

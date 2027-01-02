@@ -7,30 +7,14 @@ use k3_core::LyricsTimeline;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{AppData, K3Window, ReadingGroup, ReadingItem, TimedWord, WordGroup, show_error};
-use crate::pronunciation::{self, Change, Mode, Reading};
+use crate::pronunciation::{self, Mode, Reading};
 
 pub(super) fn install(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
     let window = ui.as_weak();
     let state = Arc::clone(data);
     ui.on_select_reading(move |index| {
         if let Some(ui) = window.upgrade() {
-            refresh(&ui, &state, Change::Select(Mode::from_index(index)));
-        }
-    });
-    let window = ui.as_weak();
-    let state = Arc::clone(data);
-    ui.on_correct_reading(move |index, value| {
-        if let Some(ui) = window.upgrade()
-            && let Ok(index) = usize::try_from(index)
-        {
-            refresh(
-                &ui,
-                &state,
-                Change::Correct {
-                    index,
-                    value: value.to_string(),
-                },
-            );
+            refresh(&ui, &state, Some(Mode::from_index(index)));
         }
     });
 }
@@ -38,10 +22,10 @@ pub(super) fn install(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
 pub(super) fn load(ui: &K3Window, data: &Arc<Mutex<AppData>>) {
     ui.set_reading_mode(0);
     ui.set_reading_busy(false);
-    refresh(ui, data, Change::Load);
+    refresh(ui, data, None);
 }
 
-fn refresh(ui: &K3Window, data: &Arc<Mutex<AppData>>, change: Change) {
+fn refresh(ui: &K3Window, data: &Arc<Mutex<AppData>>, selection: Option<Mode>) {
     let Some((root, generation, lyrics)) = data.lock().ok().and_then(|data| {
         let selected = data.selected_id?;
         let project = data.projects.iter().find(|row| row.id == selected)?;
@@ -57,7 +41,7 @@ fn refresh(ui: &K3Window, data: &Arc<Mutex<AppData>>, change: Change) {
     let window = ui.as_weak();
     let data = Arc::clone(data);
     thread::spawn(move || {
-        let result = pronunciation::prepare(&root, &lyrics, change);
+        let result = pronunciation::prepare(&root, &lyrics, selection);
         let _ = window.upgrade_in_event_loop(move |ui| {
             if !data.lock().is_ok_and(|state| {
                 state.presented_project_generation == generation
@@ -73,7 +57,6 @@ fn refresh(ui: &K3Window, data: &Arc<Mutex<AppData>>, change: Change) {
                 Ok((mode, readings)) => {
                     ui.set_reading_mode(mode as i32);
                     ui.set_readings(model(readings.into_iter().map(reading_item)));
-                    ui.set_edit_reading_index(-1);
                     let index = usize::try_from(ui.get_active_lyric()).unwrap_or_default();
                     set_active_words(&ui, Some(&lyrics), index);
                 }
@@ -88,10 +71,8 @@ fn model<T: Clone + 'static>(values: impl Iterator<Item = T>) -> ModelRc<T> {
 }
 
 fn reading_item(reading: Reading) -> ReadingItem {
-    let text = SharedString::from(reading.text);
     ReadingItem {
-        edit_text: reading.edit_text.map_or_else(|| text.clone(), Into::into),
-        text,
+        text: reading.text.into(),
         groups: model(
             reading
                 .groups

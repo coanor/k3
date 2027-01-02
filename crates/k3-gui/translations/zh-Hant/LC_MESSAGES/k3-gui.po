@@ -307,20 +307,14 @@ msgstr "粵語 · 粵拼"
 msgid "Jyutping with tones"
 msgstr "粵拼（帶聲調）"
 
+msgid "Easy Cantonese"
+msgstr "粵語 · 易讀拼音"
+
 msgid "Japanese · Romaji"
 msgstr "日語 · 羅馬音"
 
 msgid "Japanese · Kana"
 msgstr "日語 · 假名"
-
-msgid "Edit reading"
-msgstr "修改讀音"
-
-msgid "Leave empty to reset this reading"
-msgstr "留空以重設讀音"
-
-msgid "Save"
-msgstr "儲存"
 
 msgid "LYRIC CUE"
 msgstr "歌詞提示"

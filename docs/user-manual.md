@@ -259,19 +259,23 @@ A YRC line fills in as you sing, following the timing of
 each character or word. LRC keeps the whole line highlighted. Both formats keep
 the three-second countdown. Saving a YRC version keeps the original LRC file.
 
-**Reading · Auto** uses available timed pronunciation from NetEase and shows
-romaji when it detects Japanese kana. For Chinese lyrics, choose **Cantonese ·
-Jyutping** if Auto cannot identify the language. Auto and Jyutping hide tone
-numbers. Choose **Jyutping with tones** to see them. Both Jyutping views share
-corrections, and the editor keeps the original tone numbers. **Japanese · Kana** shows
-hiragana. **Reading · Off** hides readings. These choices work with existing
-lyrics offline. The original audio and lyrics stay unchanged.
+**Reading · Auto** uses available timed readings from NetEase and local dictionaries.
+It hides Cantonese tone numbers and shows romaji when it detects Japanese kana.
+For songs written entirely in Chinese characters, you may need to choose a mode.
 
-K3 uses local dictionaries to fill gaps. A reading can cover several timed
-characters. If a supplied reading cannot be aligned to words, it appears above
-the whole line. To correct a reading, select the line and click **Edit reading**.
-Clear the field and save to restore the default. Corrections apply to identical
-lines in the chosen mode within this project.
+| Cantonese mode | Reading for 如果 |
+| --- | --- |
+| **Cantonese · Jyutping** | jyu gwo |
+| **Jyutping with tones** | jyu⁴ gwo² |
+| **Easy Cantonese** | yv guo |
+
+**Easy Cantonese** uses familiar Pinyin spellings such as `v` for the vowel ü.
+It keeps Cantonese endings such as `-p`, `-t` and `-k`. **Japanese · Kana** shows
+hiragana. **Reading · Off** hides readings.
+
+K3 remembers the mode for each project and leaves the original lyrics intact.
+Readings work offline. They follow timed words or appear above the whole line
+when word timings are unavailable or do not match.
 
 ## 5. Record yourself
 
