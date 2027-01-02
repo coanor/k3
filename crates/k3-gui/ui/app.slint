@@ -22,7 +22,25 @@ export struct ProjectItem {
     title: string,
     path: string,
     status: ProjectState,
+    take-count: int,
     selected: bool,
+}
+
+component ProjectIcon inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint;
+    in property <string> description;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: root.tint.with-alpha(0.10);
+    Image {
+        width: 17px;
+        height: 17px;
+        source: root.icon;
+        colorize: root.tint;
+    }
+    Tooltip { text: root.description; }
 }
 
 export struct BackgroundProgress {
@@ -924,9 +942,15 @@ export component K3Window inherits Window {
                     project-list := ListView {
                         vertical-stretch: 1;
                         for project[index] in root.projects: project-row := Rectangle {
-                            height: 68px;
+                            height: 48px;
                             property <bool> processing: project.status == ProjectState.separating || project.status == ProjectState.preparing;
                             property <bool> busy: processing || project.status == ProjectState.queued;
+                            property <string> status-description: processing ? Strings.separating
+                                : project.status == ProjectState.queued ? Strings.queued
+                                : project.status == ProjectState.failed ? Strings.project-failed
+                                : project.status == ProjectState.original ? Strings.project-original
+                                : project.status == ProjectState.repair-needed ? Strings.project-repair-needed : "";
+                            property <string> takes-description: project.take-count > 0 ? Strings.detail-takes + " " + project.take-count : "";
                             property <bool> can-change-background: !root.background-busy && !root.loading && !root.recording-active && !root.take-busy && !busy;
                             border-radius: 5px;
                             background: project.selected ? Tokens.raised : project-touch.has-hover ? Tokens.hover : transparent;
@@ -934,38 +958,43 @@ export component K3Window inherits Window {
                             border-color: project-focus.has-focus ? Tokens.cue : Tokens.line;
                             accessible-role: list-item;
                             accessible-label: project.title;
+                            accessible-description: status-description + (status-description != "" && takes-description != "" ? " · " : "") + takes-description;
 
-                            VerticalLayout {
-                                padding-left: 14px;
-                                padding-right: 12px;
-                                padding-top: 9px;
-                                padding-bottom: 9px;
-                                spacing: 3px;
-                                Text {
-                                    text: project.title;
-                                    color: project.selected ? Tokens.ink : Tokens.song-title;
-                                    font-size: 14px;
-                                    font-weight: project.selected ? 600 : 400;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: project-row.processing ? Strings.separating
-                                        : project.status == ProjectState.queued ? Strings.queued
-                                        : project.status == ProjectState.failed ? Strings.project-failed
-                                        : project.status == ProjectState.original ? Strings.project-original
-                                        : project.status == ProjectState.ready ? Strings.project-ready : Strings.project-repair-needed;
-                                    color: project-row.processing ? Tokens.cue : project.status == ProjectState.queued ? Tokens.amber
-                                        : project.status == ProjectState.repair-needed || project.status == ProjectState.failed ? Tokens.danger : Tokens.faint;
-                                    font-size: 11px;
-                                    overflow: elide;
-                                }
-                            }
-                            // TouchArea grabs every button. Let the menu see right clicks first.
+                            // Let icon tooltips observe the pointer and the menu handle right clicks first.
                             project-touch := TouchArea {
                                 enabled: !root.recording-active && !root.take-busy && project.status != ProjectState.separating;
                                 clicked => {
                                     shortcuts.focus();
                                     root.open-project(project.id);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 12px;
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 6px;
+                                Text {
+                                    text: project.title;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    color: project.selected ? Tokens.ink : Tokens.song-title;
+                                    font-size: 14px;
+                                    font-weight: project.selected ? 600 : 400;
+                                    overflow: elide;
+                                }
+                                if project.status != ProjectState.ready: ProjectIcon {
+                                    description: project-row.status-description;
+                                    icon: project.status == ProjectState.original ? @image-url("../assets/split-off.svg")
+                                        : project.status == ProjectState.queued ? @image-url("../assets/clock.svg")
+                                        : project-row.processing ? @image-url("../assets/refresh.svg") : @image-url("../assets/warning.svg");
+                                    tint: project-row.processing ? Tokens.cue
+                                        : project.status == ProjectState.original || project.status == ProjectState.queued ? Tokens.amber : Tokens.danger;
+                                }
+                                if project.take-count > 0: ProjectIcon {
+                                    description: project-row.takes-description;
+                                    icon: @image-url("../assets/microphone.svg");
+                                    tint: Tokens.downloaded;
                                 }
                             }
                             ContextMenuArea {

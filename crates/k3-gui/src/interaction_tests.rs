@@ -298,6 +298,7 @@ fn custom_buttons_activate_on_first_click() {
         title: SharedString::from("Project one"),
         path: SharedString::from("/tmp/project-1"),
         status: ProjectState::Ready,
+        take_count: 0,
         selected: false,
     }])));
 
@@ -528,6 +529,7 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             id: first_id,
             title: "First".into(),
             path: PathBuf::from("/projects/first"),
+            take_count: 0,
             source_available: true,
             separation: k3_app::ProjectSeparation::Ready,
             created_at: None,
@@ -538,6 +540,7 @@ fn delayed_lyrics_results_cannot_cross_project_boundaries() {
             id: second_id,
             title: "Second".into(),
             path: PathBuf::from("/projects/second"),
+            take_count: 0,
             source_available: true,
             separation: k3_app::ProjectSeparation::Ready,
             created_at: None,
@@ -573,6 +576,7 @@ fn reopened_lyrics_search_rejects_the_previous_search_result() {
         id: project_id,
         title: "Same project".into(),
         path: PathBuf::from("/projects/same"),
+        take_count: 0,
         source_available: true,
         separation: k3_app::ProjectSeparation::Ready,
         created_at: None,
@@ -791,6 +795,7 @@ fn window_and_thousand_project_first_frame_stay_within_budget() {
                 title: format!("Project {index:04}").into(),
                 path: format!("/tmp/project-{index:04}").into(),
                 status: ProjectState::Ready,
+                take_count: 0,
                 selected: index == 0,
             })
             .collect::<Vec<_>>(),

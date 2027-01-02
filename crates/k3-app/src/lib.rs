@@ -134,6 +134,7 @@ pub struct ProjectSummary {
     pub source_available: bool,
     pub separation: ProjectSeparation,
     pub created_at: Option<SystemTime>,
+    pub take_count: usize,
     pub last_recorded_at: Option<SystemTime>,
     pub document_revision: Option<ProjectRevision>,
 }
@@ -201,6 +202,7 @@ impl ProjectLibrary {
                     }
                 },
                 created_at,
+                take_count: project.takes().len(),
                 last_recorded_at: Self::last_recorded_at(&project),
                 document_revision: project.document_revision().cloned(),
                 path,

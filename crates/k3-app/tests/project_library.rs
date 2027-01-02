@@ -16,6 +16,7 @@ fn project_library_finds_projects_sorted_by_title() {
 
     let projects = ProjectLibrary::scan(directory.path()).unwrap();
 
+    assert!(projects.iter().all(|project| project.take_count == 0));
     assert_eq!(
         projects
             .iter()
@@ -140,6 +141,7 @@ fn recording_order_uses_start_times_across_offsets_and_legacy_ids() {
     ]);
     fs::write(&path, serde_json::to_vec(&project).unwrap()).unwrap();
     let row = ProjectLibrary::scan(directory.path()).unwrap().remove(0);
+    assert_eq!(row.take_count, 3);
     let midnight: SystemTime = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
         .unwrap()
         .into();
@@ -156,6 +158,7 @@ fn recording_order_uses_start_times_across_offsets_and_legacy_ids() {
     );
     let refreshed = ProjectLibrary::scan(directory.path()).unwrap().remove(0);
     assert_eq!(refreshed.created_at, row.created_at);
+    assert_eq!(refreshed.take_count, 2);
     assert_eq!(refreshed.last_recorded_at, Some(midnight));
 }
 

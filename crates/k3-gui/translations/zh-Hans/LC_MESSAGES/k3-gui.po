@@ -220,8 +220,8 @@ msgstr "刷新项目"
 msgid "Repair needed"
 msgstr "需要修复"
 
-msgid "Original only"
-msgstr "仅原声"
+msgid "Not separated"
+msgstr "未分离"
 
 msgid "Separation failed"
 msgstr "分离失败"
@@ -237,9 +237,6 @@ msgstr "无法保存分离队列：{error}"
 
 msgid "Cannot open the separation queue: {error}"
 msgstr "无法打开分离队列：{error}"
-
-msgid "Ready"
-msgstr "就绪"
 
 msgid "NOW REHEARSING"
 msgstr "正在排练"

@@ -3118,16 +3118,14 @@ fn open_project(
                 takes.len(),
                 GuiLanguage::from_index(ui.get_language_index()).unwrap_or_default(),
             );
-            let mut reorder = false;
+            let mut refresh_projects = false;
             if let Ok(mut state) = data.lock() {
                 if let Some(row) = state.projects.iter_mut().find(|row| row.id == project.id)
-                    && row.last_recorded_at != last_recorded_at
+                    && (row.take_count != takes.len() || row.last_recorded_at != last_recorded_at)
                 {
+                    row.take_count = takes.len();
                     row.last_recorded_at = last_recorded_at;
-                    reorder = matches!(
-                        state.settings.project_order,
-                        ProjectOrder::RecordedNewest | ProjectOrder::RecordedOldest
-                    );
+                    refresh_projects = true;
                 }
                 if state.selected_id != Some(project.id) {
                     ui.set_take_effect_message(SharedString::default());
@@ -3135,7 +3133,7 @@ fn open_project(
                 state.takes = takes;
                 state.selected_take_id.clone_from(&selected);
             }
-            if reorder {
+            if refresh_projects {
                 publish_projects(&ui, &data, ui.get_search_query().as_str());
             }
             ui.set_take_options(take_options);
@@ -3434,6 +3432,7 @@ fn publish_projects(ui: &K3Window, data: &Mutex<AppData>, query: &str) {
             id: project.id.to_string().into(),
             title: project.title.as_str().into(),
             path: path_text(&project.path),
+            take_count: i32::try_from(project.take_count).unwrap_or(i32::MAX),
             status: if !project.source_available {
                 ProjectState::RepairNeeded
             } else if let Some(active) = data

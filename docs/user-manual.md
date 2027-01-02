@@ -145,6 +145,10 @@ Under **Appearance**, choose **Follow system**
 (the default), **Always dark** or **Always light**. The theme changes immediately.
 K3 saves your settings automatically and reopens your last project paused at startup.
 
+In **Projects**, an amber crossed-out split arrow marks a song that still needs
+separation. A green microphone means the song has saved takes. Hover over the
+microphone to see how many. A separated song without takes shows just its title.
+
 Choose **Name**, **Recorded**, or **Created** next to **Projects**. Click the
 arrow beside the menu to switch between ascending (∧) and descending (∨).
 For dates, ascending shows the oldest first. K3 remembers the order and applies
