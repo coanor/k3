@@ -470,7 +470,7 @@ mod tests {
             assert_eq!(rows[0].text, format!("{first} {second}"));
             assert_eq!(rows[0].groups, [(1, first.into()), (1, second.into())]);
             assert_eq!(rows[1].text, rows[0].text);
-            assert!(rows[1].groups.is_empty());
+            assert_eq!(rows[1].groups, [] as [(usize, String); 0]);
         }
     }
 
