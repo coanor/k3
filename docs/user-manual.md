@@ -240,13 +240,16 @@ To rehearse without recording, wear headphones, open **Settings → Recording le
 **Backing track** sets the backing level during recording. Neither headphone level changes the saved mix. If you use hardware direct monitoring, stop preview and turn off **Monitor while recording** in K3.
 
 Before recording, choose **Monitor input** and **Monitor effect** in the same
-panel. **Stereo** keeps both channels. Choose **Input 1** or **Input 2** to
-hear one mic in both ears. A mono device supplies the same signal to both.
+panel. **Mono / stereo** sends a single input to both ears and preserves the
+first pair on devices with two or more channels. If a mic comes through in one
+ear, select **Input 1** or **Input 2** to center it. With a mono input all
+three options give the same result.
 **Clean** bypasses the effects. **Live** filters low rumble, boosts vocal
-presence, controls peaks and sibilance, and adds room reverb. Disable hardware
-direct monitoring to hear the processed voice alone.
+presence, controls peaks and sibilance, and adds room reverb. If your device
+also plays the dry mic signal directly, turn off hardware monitoring to avoid
+hearing both signals.
 
-These choices apply only to your headphones. The dry take retains all input
+These choices apply only to your headphones. The dry take retains all captured
 channels. To hear Live in the saved mix, choose **Live** in the take effect
 menu. The saved mix centers a single active input automatically.
 
@@ -286,10 +289,15 @@ For each JACK take, K3 reads the sample rate, buffer size and port latencies.
 It aligns the dry track to the backing on the shared clock. A manual project
 offset still applies. Saved ALSA calibration only affects ALSA recordings.
 
-On Windows, K3 tries **Focusrite USB ASIO** when both default audio devices
-use Focusrite USB and the driver exposes two inputs and two outputs. Look
-for the driver name in the recording status. The backing and microphone share
-one stream. K3 uses the driver's current input and output latencies to align
+On Windows, K3 tries ASIO for recording when the default input and output
+report the same interface name and exactly one installed ASIO driver matches.
+Automatic ASIO routing supports one or two inputs and stereo output. With
+separate devices, an ambiguous match or a different channel layout, K3 keeps
+the Windows default audio path. The same vocal effects work on both paths.
+Mic preview uses the Windows defaults.
+
+Check the recording status for the driver in use. On ASIO, the backing and
+microphone share one stream. K3 uses the driver's input and output latencies to align
 the dry track. Auto-calibration measures the Windows shared audio path, and
 its saved correction is ignored for ASIO takes. An explicit project offset
 still applies.
@@ -304,7 +312,7 @@ Calibration is optional. Use it if your device has a consistent delay that its
 timestamps do not account for.
 
 To measure your device delay, open **Settings → Recording levels → Auto-calibrate**.
-Pause playback, take off your headphones and turn off direct monitoring on the interface.
+Pause playback, take off your headphones and turn off hardware monitoring if enabled.
 Hold one earcup near the microphone, then choose **Play test sounds**. Keep it still
 for about four seconds. The microphone audio stays in memory and is discarded.
 You can cancel at any time. Restore direct monitoring afterwards if you use it.

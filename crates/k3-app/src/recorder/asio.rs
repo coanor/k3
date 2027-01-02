@@ -1,4 +1,4 @@
-//! Focusrite USB ASIO capture is opened only for a take. The same buffer
+//! ASIO capture is opened only for a take. The same buffer
 //! switch supplies both the recorded input and Rodio's backing output.
 use std::{
     error::Error,
@@ -13,8 +13,8 @@ use std::{
 };
 
 use super::{
-    AudioPlayer, AudioRecorder, CaptureState, InputStream, Monitor, duplex_clock::DuplexClock,
-    frame_duration, packet_sink,
+    AudioPlayer, AudioRecorder, CaptureState, InputStream, Monitor, asio_route,
+    duplex_clock::DuplexClock, frame_duration, packet_sink,
 };
 use crate::rodio_player::OutputClock;
 use maolan_asio::{Driver, StreamConfig, abi, stream::event};
@@ -27,28 +27,23 @@ use rodio::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const NAME: &str = "Focusrite USB ASIO";
 
-fn focusrite(device: &cpal::Device) -> bool {
-    let Ok(description) = device.description() else {
-        return false;
-    };
-    description
-        .driver()
-        .into_iter()
-        .chain([description.name()])
-        .chain(description.extended().iter().map(String::as_str))
-        .any(|name| name.to_ascii_lowercase().contains("focusrite usb"))
-}
-
-fn selected() -> bool {
+fn selected() -> Option<maolan_asio::DriverInfo> {
     let host = cpal::default_host();
-    host.default_input_device().as_ref().is_some_and(focusrite)
-        && host.default_output_device().as_ref().is_some_and(focusrite)
+    let input = host.default_input_device()?.description().ok()?;
+    let output = host.default_output_device()?.description().ok()?;
+    let mut drivers = maolan_asio::drivers().ok()?;
+    let index = asio_route::driver_index(
+        input.driver()?,
+        output.driver()?,
+        drivers.iter().map(|driver| driver.name.as_str()),
+    )?;
+    Some(drivers.swap_remove(index))
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Format {
+    channels: u16,
     rate: u32,
     block: u32,
     input: u64,
@@ -57,9 +52,8 @@ struct Format {
 
 impl Format {
     fn read(driver: &Driver) -> Result<Self> {
-        if driver.channels()? != (2, 2) {
-            return Err("Expected a stereo Focusrite interface".into());
-        }
+        let channels = asio_route::input_channels(driver.channels()?)
+            .ok_or("ASIO channel layout requires the Windows default audio path")?;
         let rate = driver.sample_rate()?;
         if rate.fract() != 0.0 || !(8000.0..=384_000.0).contains(&rate) {
             return Err("Invalid ASIO sample rate".into());
@@ -73,6 +67,7 @@ impl Format {
             return Err("Invalid ASIO buffer size or latency".into());
         }
         Ok(Self {
+            channels,
             rate,
             block,
             input,
@@ -84,7 +79,7 @@ impl Format {
         StreamConfig {
             sample_rate: f64::from(self.rate),
             buffer_size: self.block as usize,
-            num_inputs: 2,
+            num_inputs: usize::from(self.channels),
             num_outputs: 2,
         }
     }
@@ -118,7 +113,7 @@ struct Prepared {
 }
 
 impl Prepared {
-    fn open() -> Result<Self> {
+    fn open(info: maolan_asio::DriverInfo) -> Result<Self> {
         let (format_tx, format_rx) = mpsc::sync_channel(1);
         let (session, request) = mpsc::channel::<Session>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -129,10 +124,6 @@ impl Prepared {
                 let run = || -> Result<()> {
                     let guard = maolan_asio::com::initialize()
                         .map_err(|e| std::io::Error::from_raw_os_error(e.0))?;
-                    let info = maolan_asio::drivers()?
-                        .into_iter()
-                        .find(|d| d.name.eq_ignore_ascii_case(NAME))
-                        .ok_or("Focusrite USB ASIO is not installed")?;
                     let mut driver = Driver::open(&info, &guard)?;
                     let format = Format::read(&driver)?;
                     format_tx.send(format)?;
@@ -209,12 +200,13 @@ fn run_duplex(
         ready,
     } = session;
     let read_input = capture.is_some();
-    let mut submit = capture.map(|s| packet_sink(s, 2, format.rate));
+    let channels = usize::from(format.channels);
+    let mut submit = capture.map(|s| packet_sink(s, u64::from(format.channels), format.rate));
     let (mut recycle, mut free) = rtrb::RingBuffer::new(32);
     let (mut send, mut blocks) = rtrb::RingBuffer::new(32);
     let frames = format.block as usize;
     for _ in 0..32 {
-        let _ = recycle.push(vec![0.0; 2 * frames]);
+        let _ = recycle.push(vec![0.0; channels * frames]);
     }
     let mut timeline = DuplexClock::new(format.rate, format.input, format.output);
     let mut dropped_frames = 0;
@@ -228,9 +220,10 @@ fn run_duplex(
         dropped_frames += missing;
         if let Ok(mut input) = free.pop() {
             if read_input {
-                for (i, frame) in input.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                    frame[0] = ctx.input(0)[i];
-                    frame[1] = ctx.input(1)[i];
+                for (i, frame) in input.chunks_exact_mut(channels).enumerate() {
+                    for (channel, sample) in frame.iter_mut().enumerate() {
+                        *sample = ctx.input(channel)[i];
+                    }
                 }
             }
             // Only the owner thread allocates WAV packets. Every vector
@@ -248,7 +241,9 @@ fn run_duplex(
             clock.set_frame(output + frame_duration(i as u64, format.rate));
             let backing = [samples.next().unwrap_or(0.0), samples.next().unwrap_or(0.0)];
             let [left, right] = match &mut monitor {
-                Some(monitor) => monitor.mix(backing, [ctx.input(0)[i], ctx.input(1)[i]]),
+                Some(monitor) => {
+                    monitor.mix(backing, [ctx.input(0)[i], ctx.input(channels - 1)[i]])
+                }
                 None => backing,
             };
             ctx.output(0)[i] = left;
@@ -308,11 +303,11 @@ pub(crate) fn try_start(
     volume: f32,
     monitoring: crate::MonitorConfig,
 ) -> Option<(AudioPlayer, AudioRecorder)> {
-    if !selected() {
-        return None;
-    }
-    let setup = Prepared::open().ok()?;
+    let info = selected()?;
+    let name = info.name.clone();
+    let setup = Prepared::open(info).ok()?;
     let Format {
+        channels,
         rate,
         block,
         input,
@@ -322,11 +317,13 @@ pub(crate) fn try_start(
     player.set_volume(volume);
     player.load(path, Duration::ZERO, false, shift).ok()?;
     let config = cpal::StreamConfig {
-        channels: 2,
+        channels,
         sample_rate: rate,
         buffer_size: cpal::BufferSize::Fixed(block),
     };
-    let label = format!("{NAME} ({rate} Hz, {block} frames, input {input}, output {output})");
+    let label = format!(
+        "{name} ({rate} Hz, {channels} ch, {block} frames, input {input}, output {output})"
+    );
     let recorder = AudioRecorder::open_capture(
         destination,
         Some(&player),
@@ -355,21 +352,18 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "queries the Focusrite USB ASIO driver without starting it"]
-    fn probe_default_focusrite() {
-        assert!(
-            selected(),
-            "The Windows defaults are not a Focusrite USB pair"
-        );
-        let prepared = Prepared::open().unwrap();
+    #[ignore = "queries the matching ASIO driver without starting it"]
+    fn probe_default_driver() {
+        let info = selected().expect("No unique ASIO driver for the Windows defaults");
+        let prepared = Prepared::open(info).unwrap();
         println!("ASIO format: {:?}", prepared.format);
     }
 
     #[test]
-    #[ignore = "requires a Focusrite 2i2; plays silence and discards input"]
+    #[ignore = "requires a matching ASIO interface; plays silence and discards input"]
     fn silent_duplex() {
-        assert!(selected());
-        let prepared = Prepared::open().unwrap();
+        let info = selected().expect("No unique ASIO driver for the Windows defaults");
+        let prepared = Prepared::open(info).unwrap();
         println!("ASIO format: {:?}", prepared.format);
         let (player, samples, clock) = AudioPlayer::duplex(prepared.format.rate).unwrap();
         player.append_silence(&clock, prepared.format.rate);

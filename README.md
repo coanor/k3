@@ -194,13 +194,21 @@ In a text field or dialog, Space and the left and right arrow keys stay with tha
 
 ## Vocal monitoring
 
+K3 processes the microphone signal in software. You can use a built-in
+microphone, a USB mic, a headset or an audio interface. Select your
+input and headphones in the system audio settings.
+
 In the desktop app, open **Settings → Recording levels** before recording.
-Choose **Input 1** or **Input 2** for one microphone on a stereo interface.
+Leave **Mono / stereo** selected for a mono mic or a stereo pair. If a
+single mic comes through on only one side, choose **Input 1** or **Input 2**
+to hear it in both ears.
 Choose **Live** under **Monitor effect** for EQ, compression, de-essing,
 and a short room sound. **Clean** keeps the monitor dry. Select the saved
 mix effect separately in the rehearsal window.
 
 Wear headphones and click **Mic preview** to listen without recording.
+If your device also sends the mic directly to the headphones, turn off
+that hardware monitoring to avoid hearing your voice twice.
 You can close Settings and play a song while listening. Press `M` in the
 rehearsal window to start or stop preview. Starting a take ends preview
 and uses **Monitor while recording**.

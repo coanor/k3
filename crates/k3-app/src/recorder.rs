@@ -26,6 +26,8 @@ use crate::{
 
 #[cfg(windows)]
 mod asio;
+#[cfg(any(windows, test))]
+mod asio_route;
 #[cfg(windows)]
 pub(crate) use asio::try_start as try_duplex;
 #[cfg(target_os = "linux")]

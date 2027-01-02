@@ -346,6 +346,44 @@ mod tests {
     }
 
     #[test]
+    fn live_uses_the_device_rate_and_centers_a_single_mic_for_any_saved_route() {
+        for hz in [16_000, 44_100, 48_000, 96_000] {
+            let rate = SampleRate::new(hz).unwrap();
+            for input in [
+                MonitorInput::Left,
+                MonitorInput::Right,
+                MonitorInput::Stereo,
+            ] {
+                let voice = Monitor::new(
+                    MonitorConfig {
+                        enabled: true,
+                        level: 100,
+                        preset: VocalEffectPreset::Live,
+                        input,
+                    },
+                    rate,
+                );
+                let (mut tap, mut source) = queued(1, voice, 0);
+                let mut reference = VocalChain::live(rate);
+                assert_eq!(source.sample_rate(), rate);
+                tap.send_typed(&[8192_i16, 0, -8192]);
+                for sample in [0.25, 0.0, -0.25] {
+                    assert_eq!(frame(&mut source), reference.process([sample; 2]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multichannel_streams_keep_the_first_pair_in_frame_order() {
+        let voice = monitor(VocalEffectPreset::Clean, MonitorInput::Stereo);
+        let (mut tap, mut source) = queued(4, voice, 0);
+        tap.send(&[0.5, 0.25, 1.0, -1.0, -0.5, -0.25, -1.0, 1.0]);
+        assert_eq!(frame(&mut source), [0.5, 0.25]);
+        assert_eq!(frame(&mut source), [-0.5, -0.25]);
+    }
+
+    #[test]
     fn live_monitor_can_be_toggled_and_applies_monitor_gain() {
         let voice = monitor(VocalEffectPreset::Clean, MonitorInput::Stereo);
         let control = voice.control.clone();

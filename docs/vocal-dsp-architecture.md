@@ -21,6 +21,12 @@ points for listening tests. The original presets keep their existing sound.
 The design below records the initial proposal. The shipped interface differs
 in these ways.
 
+* Device selection belongs to the audio backend. The processor only receives
+  the negotiated sample rate and stereo frames. A mono microphone supplies
+  both lanes. A wider stream supplies its first pair. No hardware monitoring
+  feature is required. [Windows ASIO selection](../crates/k3-app/src/recorder/asio_route.rs)
+  requires a unique driver name match for both default endpoints, one or two
+  inputs, and stereo output. Other configurations use the Windows defaults.
 * Desktop mic preview is opt-in and independent of the saved recording
   preference. It can run with the transport paused or playing. It owns
   a JACK graph on Linux when available, otherwise a CPAL input and output.
@@ -67,7 +73,7 @@ Recording the exact live output would require a separate capture path.
 ## Decision 1. Choose the transport by clock
 
 At the baseline, [begin_capture](../crates/k3-app/src/session_playback.rs) tried
-[Focusrite ASIO](../crates/k3-app/src/recorder/asio.rs) on Windows or
+[ASIO](../crates/k3-app/src/recorder/asio.rs) on Windows or
 [JACK](../crates/k3-app/src/recorder/linux.rs) on Linux. Both callbacks sent
 samples to `MonitorTap` only after obtaining a free recording buffer. Both
 then pulled the Rodio mixer. When the worker stopped returning buffers, the
@@ -312,8 +318,10 @@ The proposed DSP p99 budget is one quarter of each period, about 0.33 and
 0.67 ms. Measure physical latency separately. Test 44.1,
 48, and 96 kHz at supported periods of 32, 64, 128, 256, and 512 frames.
 Record the negotiated values, deadline misses, queue occupancy, and dropped
-frames. Validate the target of less than 10 ms separately on the Scarlett
-2i2 with a physical loopback and hardware direct monitoring disabled.
+frames. Use a physical loopback to check whether round-trip latency is below
+10 ms for each device pair, backend and buffer setting. Disable hardware monitoring
+if present. Include a built-in mic, a USB microphone with separate playback,
+and a duplex audio interface in the test matrix.
 
 The first implementation keeps the two existing files and makes the
 processed monitor opt-in. A separately exported processed vocal file remains
