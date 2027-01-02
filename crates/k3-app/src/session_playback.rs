@@ -95,6 +95,19 @@ impl PlaybackEngine<RodioBackend> {
         destination: &Path,
         monitoring: bool,
     ) -> Result<crate::AudioRecorder, Box<dyn Error>> {
+        self.begin_capture_with_monitor(destination, crate::MonitorConfig::dry(monitoring))
+    }
+
+    /// Starts capture with the monitor initialized before the first device callback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if capture or the temporary recording cannot start.
+    pub fn begin_capture_with_monitor(
+        &mut self,
+        destination: &Path,
+        monitoring: crate::MonitorConfig,
+    ) -> Result<crate::AudioRecorder, Box<dyn Error>> {
         #[cfg(any(windows, target_os = "linux"))]
         if let Some(kind) = self.snapshot.track
             && let Some(path) = self
@@ -119,7 +132,7 @@ impl PlaybackEngine<RodioBackend> {
                 return Ok(recorder);
             }
         }
-        crate::AudioRecorder::start(destination, self.monitor_player(), monitoring)
+        crate::AudioRecorder::start_configured(destination, self.monitor_player(), monitoring)
     }
 
     /// Restore ordinary playback after the recorder releases its duplex stream.

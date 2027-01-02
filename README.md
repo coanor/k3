@@ -182,7 +182,7 @@ built from source. Official macOS downloads include only the CLI and TUI.
 | Reset to the original key | `/` | `/` |
 | Find lyrics | `L` | `L` |
 | Start or stop recording | `R` | `R` |
-| Toggle microphone monitoring | `M` | `M` |
+| Toggle mic preview, or monitoring during a recording | `M` | `M` |
 | Discard a recording in progress after confirmation | `Shift + Delete` | `Shift + Fn + Delete` |
 | Delete the selected take after confirmation | `Delete` | `Fn + Delete` |
 | Page through the NetEase Cloud Music song list | `Page Up` / `Page Down` | `Fn + ↑` / `Fn + ↓` |
@@ -191,6 +191,47 @@ built from source. Official macOS downloads include only the CLI and TUI.
 
 On a Mac, `⌘` means Command. The `Fn` combinations assume a MacBook keyboard.
 In a text field or dialog, Space and the left and right arrow keys stay with that control.
+
+## Vocal monitoring
+
+K3 processes the microphone signal in software. You can use a built-in
+microphone, a USB mic, a headset or an audio interface. Select your
+input and headphones in the system audio settings.
+
+In the desktop app, open **Settings → Recording levels** before recording.
+Leave **Mono / stereo** selected for a mono mic or a stereo pair. If a
+single mic comes through on only one side, choose **Input 1** or **Input 2**
+to hear it in both ears.
+Choose **Live** under **Vocal effect** for EQ, compression, de-essing,
+and a short room sound. **Clean** bypasses processing. Mic preview,
+monitoring and the new take's mix use the same preset. Turning monitoring
+off still records the mic and applies the preset to the mix. K3 keeps
+the dry recording so you can change **TAKE FX** later.
+
+For a personalized sound, open **Custom FX** next to **Mic preview**.
+Wear headphones and start preview inside the panel. Adjust the voice as
+you sing, use **Bypass** for a dry comparison, then turn bypass off.
+Enter a name and click **Save preset** to reuse the sound. K3 remembers
+your current settings even without a name. Each take stores its own copy.
+See the [vocal controls](docs/user-manual.md#custom-vocal-effects).
+
+Wear headphones and click **Mic preview** to listen without recording.
+If your device also sends the mic directly to the headphones, turn off
+that hardware monitoring to avoid hearing your voice twice.
+You can close Settings and play a song while listening. Press `M` in the
+rehearsal window to start or stop preview. Starting a take ends preview
+and uses **Monitor while recording**.
+
+Watch **Input peak** while singing the loudest line. If **CLIP** lights up,
+lower the input gain on the microphone, interface or system. The meter
+keeps working during recording with monitoring off. See the
+[meter guide](docs/user-manual.md#microphone-meters) for gap warnings.
+
+In the TUI, press `Shift+M` before recording to cycle effects for the next take.
+Press `m` to toggle monitoring. To apply Live to a selected take, press
+`e` then `6`. Library mode reads `recording.default_effect` and
+`recording.monitor_input` from the [library config](docs/library-config.example.json).
+Input options are `stereo`, `left`, and `right`.
 
 ## Building from source
 

@@ -20,6 +20,7 @@ mod audio_config;
 mod effects;
 mod lyrics_download;
 mod mix;
+mod monitor;
 #[cfg(target_os = "linux")]
 mod pipewire;
 #[cfg(target_os = "linux")]
@@ -27,6 +28,7 @@ pub use pipewire::prepare_pipewire;
 mod playback;
 mod recorder;
 mod recording;
+pub mod recording_effect;
 mod rodio_backend;
 mod rodio_player;
 mod session_playback;
@@ -40,6 +42,7 @@ pub use lyrics_download::{
     save_lyrics_choice, save_project_lyrics,
 };
 pub use mix::{ensure_take_render, render_and_save_take, render_recorded_take, render_take_mix};
+pub use monitor::{MonitorConfig, MonitorControl, MonitorInput, MonitorTap, VocalMeter};
 pub use playback::{
     AudioCommand, AudioSnapshot, PlaybackBackend, PlaybackCommand, PlaybackEngine, PlaybackService,
     PlaybackServiceError, PlaybackSnapshot, PlaybackStatus,
@@ -53,7 +56,7 @@ pub use recording::{
     RecordingPaths, RecordingSaveStage,
 };
 pub use rodio_backend::RodioBackend;
-pub use rodio_player::{AudioPlayer, MonitorControl, MonitorTap};
+pub use rodio_player::AudioPlayer;
 pub use session_playback::{SessionPlayback, SessionTrackKind};
 pub use take_audio::RecordingFormat;
 

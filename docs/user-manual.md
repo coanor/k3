@@ -224,9 +224,9 @@ the three-second countdown. Saving a YRC version keeps the original LRC file.
 ## 5. Record yourself
 
 1. Connect your headphones and microphone. Choose the input and output in your system audio settings.
-2. Open a prepared song with a Backing track. Choose an **Effect**; start with **Clean**.
+2. Open a prepared song with a Backing track. In **Settings → Recording levels**, set **Vocal effect** to **Clean** to start.
 3. Click the round **Record** button. K3 starts the backing track from the beginning and records your microphone.
-4. Live microphone monitoring is on by default while recording. Use **Microphone monitoring** in Settings or press **M** to change the saved preference.
+4. Live microphone monitoring is on by default while recording. Use **Monitor while recording** in Settings or press **M** during a take to change the saved preference.
 5. Click **Stop**. K3 saves the recording automatically. The progress panel shows the current step, elapsed time, and the percentage of vocals mixed with the backing track.
 6. K3 selects the new **Take** and pauses at 00:00. Press **Space** to listen.
 
@@ -235,7 +235,24 @@ To abandon a recording **before stopping**, press **Shift + Delete** and choose
 to keep recording. Discarding removes the temporary audio, skips mixing and leaves
 all previous takes intact.
 
-Open **Settings → Recording levels** to adjust the backing track and software monitor in your headphones. Neither changes the saved mix. If you use direct monitoring on your audio interface, turn off **Microphone monitoring** in K3 and lower the backing track if needed.
+To rehearse without recording, wear headphones, open **Settings → Recording levels** and click **Mic preview**. Adjust **Software monitor** to hear yourself. You can close the panel and play a song. Press **M** in the rehearsal window to start or stop preview. K3 saves no preview audio. Preview ends when you start recording, enter automatic calibration or exit K3.
+
+**Backing track** sets the backing level during recording. Neither headphone level changes the saved mix. If you use hardware direct monitoring, stop preview and turn off **Monitor while recording** in K3.
+
+Before recording, choose **Monitor input** and **Vocal effect** in the same
+panel. **Mono / stereo** sends a single input to both ears and preserves the
+first pair on devices with two or more channels. If a mic comes through in one
+ear, select **Input 1** or **Input 2** to center it. With a mono input all
+three options give the same result.
+**Clean** bypasses the effects. **Live** filters low rumble, boosts vocal
+presence, controls peaks and sibilance, and adds room reverb. If your device
+also plays the dry mic signal directly, turn off hardware monitoring to avoid
+hearing both signals.
+
+Mic preview, monitoring and the new mix use the same vocal effect. During
+preview, **MIC FX** in the rehearsal window also changes this preset.
+Turning monitoring off leaves the effect on the new mix. The dry recording
+retains all captured channels. The mix centers a single active input automatically.
 
 **Vocal level** controls the saved mix. At 100%, K3 sets one gain for each new take based on its active vocal level. Lower it to soften the voice or raise it to bring the voice forward. For an existing recording, select the take and click **Apply to selected take** to replace its mix. The dry recording stays intact.
 
@@ -273,10 +290,15 @@ For each JACK take, K3 reads the sample rate, buffer size and port latencies.
 It aligns the dry track to the backing on the shared clock. A manual project
 offset still applies. Saved ALSA calibration only affects ALSA recordings.
 
-On Windows, K3 tries **Focusrite USB ASIO** when both default audio devices
-use Focusrite USB and the driver exposes two inputs and two outputs. Look
-for the driver name in the recording status. The backing and microphone share
-one stream. K3 uses the driver's current input and output latencies to align
+On Windows, K3 tries ASIO for recording when the default input and output
+report the same interface name and exactly one installed ASIO driver matches.
+Automatic ASIO routing supports one or two inputs and stereo output. With
+separate devices, an ambiguous match or a different channel layout, K3 keeps
+the Windows default audio path. The same vocal effects work on both paths.
+Mic preview uses the Windows defaults.
+
+Check the recording status for the driver in use. On ASIO, the backing and
+microphone share one stream. K3 uses the driver's input and output latencies to align
 the dry track. Auto-calibration measures the Windows shared audio path, and
 its saved correction is ignored for ASIO takes. An explicit project offset
 still applies.
@@ -291,7 +313,7 @@ Calibration is optional. Use it if your device has a consistent delay that its
 timestamps do not account for.
 
 To measure your device delay, open **Settings → Recording levels → Auto-calibrate**.
-Pause playback, take off your headphones and turn off direct monitoring on the interface.
+Pause playback, take off your headphones and turn off hardware monitoring if enabled.
 Hold one earcup near the microphone, then choose **Play test sounds**. Keep it still
 for about four seconds. The microphone audio stays in memory and is discarded.
 You can cancel at any time. Restore direct monitoring afterwards if you use it.
@@ -312,8 +334,52 @@ For troubleshooting, launching K3 from a terminal with `K3_DIAGNOSE_BLEED=1` ena
 optional correlation report on standard error when a new recording is mixed. It does
 not change the saved timing.
 
-Change **Effect** to rebuild the selected recording's mix; the original microphone recording
-is preserved. Wait for processing to finish before switching takes or recording again.
+Stop preview and change **TAKE FX** to rebuild only the selected recording's mix.
+K3 preserves the original microphone recording and the preset for future takes.
+Wait for processing to finish before switching takes or recording again.
+
+### Microphone meters
+
+In the desktop app, start **Mic preview** or a recording. Sing the loudest
+line and check **Input peak**. It measures the selected input before effects,
+even when monitoring is off during recording. **CLIP** stays lit for about
+one second after a full-scale sample. Reduce the input gain on your mic,
+interface or system. Lowering the headphone volume cannot repair clipping.
+
+**Gain reduction** shows how much the monitor compressor turns the voice
+down. Clean and bypass read 0 dB. A dash means monitoring is off.
+
+**Monitor gap** means the headphone feed skipped audio. **Recording gap**
+means the recording lost frames. Check the take before moving on. Warnings
+remain until you stop preview or recording. If gaps recur, increase the
+audio buffer in your system or driver, for example from 128 to 256 frames.
+
+### Custom vocal effects
+
+Open **Custom FX** in the rehearsal window or under **Settings → Recording levels**.
+Put on headphones and click **Mic preview** inside the panel. You can start the
+backing track before opening the panel. Adjusting a control activates **Custom**
+for preview and future takes. The six built-in presets stay available.
+
+| Control | What to listen for |
+|---|---|
+| Input gain | Adjust how strongly the voice drives the effects. Keep the mic input itself below clipping. |
+| Noise gate | Raise the threshold to soften background noise between phrases. Lower it if quiet syllables disappear. The lowest position turns it off. |
+| Warmth | Cut or boost around 220 Hz. |
+| Clarity, frequency and Q | Adjust the gain and center frequency of the presence band. Higher Q narrows the band. |
+| Compression and de-esser | Tame loud notes and sharp S sounds. Set either to zero to disable it. |
+| Reverb and delay | Mix in room reflections and a short repeating echo. |
+| Limiter ceiling | Set the maximum sample peak of the processed voice before headphone volume or mix gain. |
+
+Use **Bypass** for a dry comparison and turn it off before recording if you
+want effects. **Reset** restores the custom starting values. Enter a name
+and click **Save preset** to recall this sound later. Saving under the same
+name replaces that preset.
+
+K3 locks the settings when recording starts and stores them in the take.
+For a custom take, **Load take settings** recalls that snapshot. Use
+**Apply to selected take** to rebuild the selected mix from the dry file.
+Older K3 versions without Custom support cannot open projects with custom takes.
 
 ## 6. Share or delete a recording
 

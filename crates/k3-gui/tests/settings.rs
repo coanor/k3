@@ -16,8 +16,11 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
         project_order: k3_app::ProjectOrder::RecordedNewest,
         recording: RecordingSettings {
             default_effect: VocalEffectPreset::Church,
+            last_custom: Some(k3_core::VocalSettings::default()),
+            vocal_presets: [("My voice".into(), k3_core::VocalSettings::default())].into(),
             format: k3_app::RecordingFormat::Lossless,
             monitoring: false,
+            monitor_input: k3_app::MonitorInput::Right,
             pipewire_stable: true,
             device_corrections_ms: [("input-output".into(), 47)].into(),
             levels: k3_app::RecordingLevels {
@@ -41,6 +44,44 @@ fn gui_settings_round_trip_without_reusing_tui_configuration() {
     expected.save_to(&path).unwrap();
 
     assert_eq!(GuiSettings::load_from(&path).unwrap(), expected);
+}
+
+#[test]
+fn updating_a_named_sound_keeps_the_selected_custom_values() {
+    let mut settings: RecordingSettings = serde_json::from_str(
+        r#"{"default_effect":{"custom":{"gate_db":-52,"reverb":21}},
+            "vocal_presets":{"Studio A":{"reverb":21}}}"#,
+    )
+    .unwrap();
+    settings.vocal_presets.get_mut("Studio A").unwrap().reverb = 64;
+    let saved = serde_json::to_string(&settings).unwrap();
+    let loaded: RecordingSettings = serde_json::from_str(&saved).unwrap();
+    assert_eq!(loaded.vocal_presets["Studio A"].reverb, 64);
+    assert_eq!(
+        loaded.default_effect,
+        VocalEffectPreset::Custom(k3_core::VocalSettings {
+            gate_db: -52,
+            reverb: 21,
+            ..Default::default()
+        })
+    );
+}
+
+#[test]
+fn split_recording_settings_migrate_to_the_auditioned_preset() {
+    let settings: RecordingSettings = serde_json::from_str(
+        r#"{"monitoring":false,"default_effect":"ktv","monitor_effect":"live"}"#,
+    )
+    .unwrap();
+    assert_eq!(settings.default_effect, VocalEffectPreset::Live);
+    assert!(!settings.monitoring);
+    let saved = serde_json::to_value(&settings).unwrap();
+    assert_eq!(saved["default_effect"], "live");
+    assert!(saved.get("monitor_effect").is_none());
+    assert_eq!(
+        serde_json::from_value::<RecordingSettings>(saved).unwrap(),
+        settings
+    );
 }
 
 #[test]

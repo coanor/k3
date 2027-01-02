@@ -3638,6 +3638,7 @@ dependencies = [
  "jack",
  "k3-audio",
  "k3-core",
+ "k3-dsp",
  "lofty",
  "maolan-asio",
  "rodio",
@@ -3647,6 +3648,7 @@ dependencies = [
  "symphonia-core",
  "tempfile",
  "thiserror 2.0.20",
+ "triple_buffer",
  "ureq",
  "uuid",
  "wasapi",
@@ -3666,12 +3668,20 @@ version = "0.1.9"
 dependencies = [
  "hound",
  "image",
+ "k3-dsp",
  "lofty",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
  "uuid",
+]
+
+[[package]]
+name = "k3-dsp"
+version = "0.1.9"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -7481,6 +7491,15 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "urlencoding",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "triple_buffer"
+version = "9.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ebd806b3ef7a896384cf1e718e7c010e49a80394df74f94a67f6a3037a5749c"
+dependencies = [
+ "crossbeam-utils",
 ]
 
 [[package]]

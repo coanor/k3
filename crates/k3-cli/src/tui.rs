@@ -400,6 +400,7 @@ struct App {
     recording_message: Option<String>,
     project_dirty: bool,
     monitoring_enabled: bool,
+    monitor_input: k3_app::MonitorInput,
     selected_take: Option<usize>,
     effect_selecting: bool,
     pending_take_delete: Option<String>,
@@ -429,6 +430,7 @@ impl App {
             recording_message: startup_message,
             project_dirty: false,
             monitoring_enabled: false,
+            monitor_input: k3_app::MonitorInput::Stereo,
             selected_take,
             effect_selecting: false,
             pending_take_delete: None,
@@ -468,21 +470,18 @@ impl App {
             self.recording_message = Some("Wait for the lyrics search before recording".into());
             return false;
         }
-        if self.effect_selecting {
-            if let Some(preset) = effect_preset_for_key(key) {
-                self.effect_selecting = false;
-                self.apply_take_effect(preset);
-                return false;
-            }
-            if matches!(key, KeyCode::Esc | KeyCode::Char('e')) {
-                self.effect_selecting = false;
-                self.recording_message = Some("Effect selection cancelled".into());
-                return false;
-            }
-            self.effect_selecting = false;
+        if self.effect_selecting && self.handle_effect_key(key) {
+            return false;
         }
         match (self.session.state(), key) {
             (_, KeyCode::Char('m')) => self.toggle_monitoring(),
+            (RecordingState::Idle | RecordingState::Armed, KeyCode::Char('M')) => {
+                self.default_effect = self.default_effect.next();
+                self.recording_message = Some(format!(
+                    "Mic and new take effect: {} · m toggles monitoring",
+                    self.default_effect.label()
+                ));
+            }
             (RecordingState::Idle, KeyCode::Char('a')) => self.arm(),
             (RecordingState::Idle, KeyCode::Char('[')) => self.select_take(-1),
             (RecordingState::Idle, KeyCode::Char(']')) => self.select_take(1),
@@ -877,6 +876,18 @@ impl App {
         self.playback.execute(PlaybackCommand::Load(loaded));
     }
 
+    fn handle_effect_key(&mut self, key: KeyCode) -> bool {
+        self.effect_selecting = false;
+        if let Some(preset) = effect_preset_for_key(key) {
+            self.apply_take_effect(preset);
+        } else if matches!(key, KeyCode::Esc | KeyCode::Char('e')) {
+            self.recording_message = Some("Effect selection cancelled".into());
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn begin_effect_selection(&mut self) {
         if self.selected_take.is_none() {
             self.recording_message = Some("Current project has no takes".into());
@@ -884,7 +895,7 @@ impl App {
         }
         self.effect_selecting = true;
         self.recording_message = Some(
-            "Select effect: 1 clean · 2 studio · 3 ktv · 4 theater · 5 church · Esc cancel".into(),
+            "Select effect: 1 clean · 2 studio · 3 ktv · 4 theater · 5 church · 6 live · Esc cancel".into(),
         );
     }
 
@@ -990,10 +1001,14 @@ impl App {
             self.recording_message = Some(error.to_string());
             return;
         }
-        let recorder = match self
-            .playback
-            .begin_capture(&paths.dry_temporary_path, self.monitoring_enabled)
-        {
+        let recorder = match self.playback.begin_capture_with_monitor(
+            &paths.dry_temporary_path,
+            k3_app::MonitorConfig {
+                preset: self.default_effect,
+                input: self.monitor_input,
+                ..k3_app::MonitorConfig::dry(self.monitoring_enabled)
+            },
+        ) {
             Ok(recorder) => recorder,
             Err(error) => {
                 self.recording_message = Some(error.to_string());
@@ -1201,6 +1216,7 @@ fn open_library_project(config: &LibraryConfig, path: &Path) -> Result<App, Box<
         &mut |_| {},
     )?;
     app.format = config.recording.format;
+    app.monitor_input = config.recording.monitor_input;
     Ok(app)
 }
 
@@ -1892,7 +1908,7 @@ fn draw_project_footer(
                 "[/] select take",
                 has_take && mode(FooterAction::SelectTake),
             ),
-            ("e+1..5 effect", has_take && mode(FooterAction::Effect)),
+            ("e+1..6 effect", has_take && mode(FooterAction::Effect)),
             (
                 "Del delete take",
                 has_take && mode(FooterAction::SelectTake),
@@ -1908,6 +1924,7 @@ fn draw_project_footer(
             ),
             ("Enter start/stop", mode(FooterAction::RecordToggle)),
             ("m monitor", mode(FooterAction::Monitor)),
+            ("M new take FX", mode(FooterAction::Arm)),
         ]),
     ])
     .block(
@@ -2335,6 +2352,7 @@ fn effect_preset_for_key(key: KeyCode) -> Option<VocalEffectPreset> {
         KeyCode::Char('3') => Some(VocalEffectPreset::Ktv),
         KeyCode::Char('4') => Some(VocalEffectPreset::Theater),
         KeyCode::Char('5') => Some(VocalEffectPreset::Church),
+        KeyCode::Char('6') => Some(VocalEffectPreset::Live),
         _ => None,
     }
 }
@@ -3898,7 +3916,7 @@ mod tests {
             effect_preset_for_key(KeyCode::Char('5')),
             Some(VocalEffectPreset::Church)
         );
-        assert_eq!(effect_preset_for_key(KeyCode::Char('6')), None);
+        assert_eq!(effect_preset_for_key(KeyCode::Char('7')), None);
     }
 
     #[test]

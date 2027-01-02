@@ -472,8 +472,8 @@ msgstr "自动校准"
 msgid "Play test sounds"
 msgstr "播放测试音"
 
-msgid "Take off your headphones. Turn off direct monitoring on your interface. Hold one earcup near the microphone and keep the room quiet."
-msgstr "请先摘下耳机，关闭声卡的直通监听。将一侧耳罩靠近麦克风，保持周围安静。"
+msgid "Take off your headphones. If hardware monitoring is on, turn it off. Hold one earcup near the microphone and keep the room quiet."
+msgstr "请先摘下耳机。如果开启了硬件直通监听，请将它关闭。将一侧耳罩靠近麦克风，保持周围安静。"
 
 msgid "K3 plays three short sounds and listens for about four seconds. No audio is saved. A reliable result replaces the correction for this device pair."
 msgstr "K3 会播放三段短音，用麦克风检测约 4 秒，不保存音频。测量可靠时，会自动替换这组设备的校准值。"
@@ -523,8 +523,8 @@ msgstr "人声偏晚时填正数，偏早时填负数。校准值自动用于这
 msgid "Recording levels"
 msgstr "录音音量"
 
-msgid "While recording"
-msgstr "录制时监听"
+msgid "Headphone mix"
+msgstr "耳机混音"
 
 msgid "Backing track"
 msgstr "伴奏音量"
@@ -532,8 +532,17 @@ msgstr "伴奏音量"
 msgid "Software monitor"
 msgstr "软件耳返"
 
-msgid "These levels only affect what you hear. For direct monitoring, turn off microphone monitoring in Settings and use your audio interface."
-msgstr "这两项只影响录制时听到的声音。使用声卡直通时，请在设置里关闭麦克风耳返，并在声卡上调节直通音量。"
+msgid "Use headphones. Preview saves no audio. The same effect applies to preview, monitoring and new mixes."
+msgstr "请使用耳机。试麦不会保存音频。试麦、耳返和新录音的成品都会应用同一个人声效果。"
+
+msgid "Mic preview"
+msgstr "试麦"
+
+msgid "Stop preview"
+msgstr "停止试麦"
+
+msgid "Mic preview unavailable. Check the input and output devices."
+msgstr "无法试麦，请检查输入和输出设备。"
 
 msgid "Saved mix"
 msgstr "保存的混音"
@@ -556,8 +565,8 @@ msgstr "低延迟 · 128 帧"
 msgid "Stable · 256 frames"
 msgstr "稳定 · 256 帧"
 
-msgid "Microphone monitoring"
-msgstr "麦克风耳返"
+msgid "Monitor while recording"
+msgstr "录音时麦克风耳返"
 
 msgid "Clean"
 msgstr "纯净"
@@ -571,14 +580,128 @@ msgstr "KTV"
 msgid "Theater"
 msgstr "剧院"
 
+msgid "Live"
+msgstr "现场"
+
+msgid "live"
+msgstr "现场"
+
+msgid "Monitor input"
+msgstr "耳返输入"
+
+msgid "Input gain"
+msgstr "输入增益"
+
+msgid "Noise gate"
+msgstr "噪声门"
+
+msgid "Warmth"
+msgstr "温暖度"
+
+msgid "Clarity"
+msgstr "清晰度"
+
+msgid "Clarity frequency"
+msgstr "清晰度频率"
+
+msgid "Clarity Q"
+msgstr "清晰度 Q 值"
+
+msgid "Compression"
+msgstr "压缩"
+
+msgid "De-esser"
+msgstr "齿音抑制"
+
+msgid "Reverb"
+msgstr "混响"
+
+msgid "Delay"
+msgstr "延迟效果"
+
+msgid "Limiter ceiling"
+msgstr "限幅上限"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "Custom FX"
+msgstr "自定义效果"
+
+msgid "Custom vocal effects"
+msgstr "自定义人声效果"
+
+msgid "Bypass"
+msgstr "旁通"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "Preset name"
+msgstr "预设名称"
+
+msgid "Saved presets"
+msgstr "已保存的预设"
+
+msgid "Save preset"
+msgstr "保存预设"
+
+msgid "Update preset"
+msgstr "更新预设"
+
+msgid "Use headphones. Changes apply to mic preview and new mixes."
+msgstr "请戴上耳机。调整会应用到试麦和新录音的成品。"
+
+msgid "Bypass is on. Preview and new mixes use the dry voice."
+msgstr "旁通已开启。试麦和新录音的成品将使用干声。"
+
+msgid "Input peak"
+msgstr "输入峰值"
+
+msgid "Gain reduction"
+msgstr "压缩衰减"
+
+msgid "CLIP"
+msgstr "过载"
+
+msgid "Recording gap"
+msgstr "录音丢帧"
+
+msgid "Monitor gap"
+msgstr "耳返中断"
+
+msgid "Custom FX selected for new takes"
+msgstr "新录音将使用自定义效果"
+
+msgid "Use custom FX"
+msgstr "启用自定义效果"
+
+msgid "Load take settings"
+msgstr "载入录音参数"
+
+msgid "Vocal effect"
+msgstr "人声效果"
+
+msgid "Mono / stereo"
+msgstr "单声道 / 立体声"
+
+msgid "Input 1"
+msgstr "输入 1"
+
+msgid "Input 2"
+msgstr "输入 2"
+
 msgid "Church"
 msgstr "教堂"
 
 msgid "TAKE"
 msgstr "录音片段"
 
-msgid "EFFECT"
-msgstr "效果"
+msgid "MIC FX"
+msgstr "麦克风"
+
+msgid "TAKE FX"
+msgstr "录音效果"
 
 msgid "K3 · Rehearsal room"
 msgstr "K3 · 排练室"

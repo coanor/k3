@@ -24,6 +24,7 @@
   },
   "recording": {
     "default_effect": "clean",
+    "monitor_input": "stereo",
     "format": "compact"
   },
   "lyrics": {

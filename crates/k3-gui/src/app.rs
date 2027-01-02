@@ -36,6 +36,7 @@ use uuid::Uuid;
 mod netease_gui;
 mod project_actions;
 mod updates_gui;
+mod vocal_fx;
 
 slint::include_modules!();
 
@@ -108,6 +109,7 @@ struct SelectedSeparation {
 #[derive(Clone)]
 struct TakeChoice {
     id: String,
+    effect: VocalEffectPreset,
 }
 
 struct PendingTakeDeletion {
@@ -329,8 +331,14 @@ fn configure_window(ui: &K3Window, settings: &GuiSettings) -> Result<(), Box<dyn
         logical_dimension(settings.window.height),
     ));
     ui.set_volume(settings.volume);
-    ui.set_effect_index(effect_index(settings.recording.default_effect));
     ui.set_monitoring(settings.recording.monitoring);
+    ui.set_mic_effect_index(effect_index(settings.recording.default_effect));
+    vocal_fx::configure(ui, &settings.recording);
+    ui.set_monitor_input_index(match settings.recording.monitor_input {
+        k3_app::MonitorInput::Stereo => 0,
+        k3_app::MonitorInput::Left => 1,
+        k3_app::MonitorInput::Right => 2,
+    });
     let format = RECORDING_FORMATS
         .iter()
         .position(|format| *format == settings.recording.format);
@@ -517,6 +525,34 @@ fn install_recording_preferences(
     settings_writer: &SettingsWriterHandle,
 ) {
     ui.on_recording_format_name(|label| recording_format_name(&label).into());
+    {
+        let data = Arc::clone(data);
+        let settings_writer = settings_writer.clone();
+        ui.on_set_monitor_sound(move |effect, input| {
+            let input = match input {
+                0 => k3_app::MonitorInput::Stereo,
+                1 => k3_app::MonitorInput::Left,
+                2 => k3_app::MonitorInput::Right,
+                _ => return,
+            };
+            if let Ok(mut data) = data.lock() {
+                let Some(preset) =
+                    effect_for_index(effect, vocal_fx::current(&data.settings.recording))
+                else {
+                    return;
+                };
+                if let VocalEffectPreset::Custom(settings) = data.settings.recording.default_effect
+                {
+                    data.settings.recording.last_custom = Some(settings);
+                }
+                data.settings.recording.default_effect = preset;
+                data.settings.recording.monitor_input = input;
+                if data.settings_writable {
+                    settings_writer.persist(data.settings.clone());
+                }
+            }
+        });
+    }
     {
         let data = Arc::clone(data);
         let writer = settings_writer.clone();
@@ -1657,6 +1693,7 @@ fn install_open_project_callback(
 enum TakePlayback {
     SavedPaused,
     FromStart,
+    ApplyEffect(VocalEffectPreset),
     ApplyVocalLevel(u16),
     ApplyCorrection(i32),
     KeepPosition,
@@ -1933,6 +1970,84 @@ fn install_level_callbacks(
     });
 }
 
+fn install_preview_callbacks(
+    ui: &K3Window,
+    data: &Arc<Mutex<AppData>>,
+    recording: &Arc<Mutex<GuiRecordingController>>,
+) {
+    let weak = ui.as_weak();
+    let controller = Arc::clone(recording);
+    ui.on_check_preview(move || {
+        if let Some(window) = weak.upgrade()
+            && let Ok(mut controller) = controller.try_lock()
+            && let Some(error) = controller.take_preview_error()
+        {
+            window.set_preview_active(false);
+            window.set_preview_failed(true);
+            show_error(&window, error);
+        }
+    });
+    let weak = ui.as_weak();
+    let data = Arc::clone(data);
+    let recording = Arc::clone(recording);
+    ui.on_set_preview(move |enabled| {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_preview_busy()
+            || window.get_recording_state() != RecordingState::Idle
+            || window.get_calibration_state() == CalibrationState::Measuring
+        {
+            return;
+        }
+        let config = if enabled {
+            let Ok(state) = data.lock() else { return };
+            let settings = &state.settings.recording;
+            Some(k3_app::MonitorConfig {
+                enabled: true,
+                level: settings.levels.monitor,
+                preset: settings.default_effect,
+                input: settings.monitor_input,
+            })
+        } else {
+            None
+        };
+        window.set_preview_busy(true);
+        if window.get_preview_failed() {
+            window.set_preview_failed(false);
+            clear_general_error(&window);
+        }
+        let weak = weak.clone();
+        let recording = Arc::clone(&recording);
+        thread::spawn(move || {
+            let result = recording
+                .lock()
+                .map_err(|_| "recording state is unavailable".to_owned())
+                .and_then(|mut controller| {
+                    controller.set_preview(config).map_err(|e| e.to_string())
+                });
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(window) = weak.upgrade() else { return };
+                window.set_preview_busy(false);
+                window.set_preview_active(enabled && result.is_ok());
+                // A first slider drag may continue while the custom stream opens.
+                if let Some(k3_app::MonitorConfig {
+                    preset: VocalEffectPreset::Custom(start),
+                    ..
+                }) = config
+                    && result.is_ok()
+                    && start != k3_core::VocalSettings::from(window.get_voice_tuning())
+                    && let Ok(controller) = recording.lock()
+                {
+                    controller.tune_preview(window.get_voice_tuning().into());
+                }
+                if let Err(error) = result {
+                    window.set_preview_failed(true);
+                    show_error(&window, format!("Cannot preview microphone: {error}"));
+                }
+            });
+        });
+    });
+}
+
 fn install_recording_callbacks(
     ui: &K3Window,
     data: &Arc<Mutex<AppData>>,
@@ -1940,6 +2055,8 @@ fn install_recording_callbacks(
     recording: &Arc<Mutex<GuiRecordingController>>,
     settings_writer: &SettingsWriterHandle,
 ) {
+    install_preview_callbacks(ui, data, recording);
+    vocal_fx::install(ui, data, recording, settings_writer);
     install_level_callbacks(ui, data, playback, recording, settings_writer);
     install_calibration_callbacks(ui, data, playback, recording, settings_writer);
     install_automatic_calibration(ui, data);
@@ -1961,41 +2078,19 @@ fn install_recording_callbacks(
         let data = Arc::clone(data);
         let playback = Arc::clone(playback);
         let recording = Arc::clone(recording);
-        let settings_writer = settings_writer.clone();
         ui.on_select_effect(move |index| {
             let Some(window) = weak.upgrade() else { return };
-            if window.get_recording_state() != RecordingState::Idle
-                || window.get_take_busy()
-                || window.get_loading()
-                || window.get_current_project_separating()
-            {
-                return;
-            }
-            let Some(effect) = effect_for_index(index) else {
+            let Some(effect) = effect_for_index(index, window.get_voice_tuning().into()) else {
                 return;
             };
-            window.set_take_effect_message(SharedString::default());
-            let selected = data.lock().ok().and_then(|mut state| {
-                state.settings.recording.default_effect = effect;
-                if state.settings_writable {
-                    settings_writer.persist(state.settings.clone());
-                }
-                let project_id = state.selected_id?;
-                let take_id = state.selected_take_id.as_ref()?;
-                let take = state.takes.iter().find(|take| take.id == *take_id)?;
-                Some((project_id, take.id.clone()))
-            });
-            if let Some((project_id, take_id)) = selected {
-                request_project_open(
-                    &weak,
-                    &data,
-                    &playback,
-                    &recording,
-                    project_id,
-                    Some(take_id),
-                    Some(TakePlayback::FromStart),
-                );
-            }
+            request_take_open(
+                &weak,
+                &data,
+                &playback,
+                &recording,
+                window.get_selected_take_index(),
+                TakePlayback::ApplyEffect(effect),
+            );
         });
     }
 
@@ -2273,13 +2368,15 @@ fn request_take_open(
     );
 }
 
-const fn effect_for_index(index: i32) -> Option<VocalEffectPreset> {
+const fn effect_for_index(index: i32, custom: k3_core::VocalSettings) -> Option<VocalEffectPreset> {
     match index {
         0 => Some(VocalEffectPreset::Clean),
         1 => Some(VocalEffectPreset::Studio),
         2 => Some(VocalEffectPreset::Ktv),
         3 => Some(VocalEffectPreset::Theater),
         4 => Some(VocalEffectPreset::Church),
+        5 => Some(VocalEffectPreset::Live),
+        6 => Some(VocalEffectPreset::Custom(custom)),
         _ => None,
     }
 }
@@ -2291,6 +2388,8 @@ const fn effect_index(effect: VocalEffectPreset) -> i32 {
         VocalEffectPreset::Ktv => 2,
         VocalEffectPreset::Theater => 3,
         VocalEffectPreset::Church => 4,
+        VocalEffectPreset::Live => 5,
+        VocalEffectPreset::Custom(_) => 6,
     }
 }
 
@@ -2301,7 +2400,9 @@ fn start_gui_recording(
     recording: Arc<Mutex<GuiRecordingController>>,
 ) {
     if ui.upgrade().is_none_or(|window| {
-        window.get_recording_state() != RecordingState::Idle || window.get_loading()
+        window.get_recording_state() != RecordingState::Idle
+            || window.get_loading()
+            || window.get_preview_busy()
     }) {
         return;
     }
@@ -2317,18 +2418,9 @@ fn start_gui_recording(
             .projects
             .iter()
             .find(|project| project.id == selected)?;
-        let settings = &data.settings.recording;
-        Some((
-            project.path.clone(),
-            settings.default_effect,
-            settings.format,
-            settings.monitoring,
-            settings.levels,
-            settings.device_corrections_ms.clone(),
-        ))
+        Some((project.path.clone(), data.settings.recording.clone()))
     });
-    let Some((project_root, effect_preset, format, monitoring, levels, corrections)) = selection
-    else {
+    let Some((project_root, settings)) = selection else {
         if let Some(ui) = ui.upgrade() {
             show_error(&ui, "Choose a project before recording");
         }
@@ -2337,6 +2429,8 @@ fn start_gui_recording(
     let volume = ui.upgrade().map_or(1.0, |ui| ui.get_volume());
     let data = Arc::clone(data);
     if let Some(ui) = ui.upgrade() {
+        ui.set_preview_active(false);
+        ui.set_preview_failed(false);
         ui.set_recording_state(RecordingState::Starting);
         ui.set_recording_message("Opening microphone…".into());
         if ui.get_playback_state() == PlaybackState::Playing {
@@ -2348,15 +2442,16 @@ fn start_gui_recording(
             .lock()
             .map_err(|_| "recording state is unavailable".to_owned())
             .and_then(|mut recording| {
-                recording.set_format(format);
-                recording.set_levels(levels);
+                recording.set_format(settings.format);
+                recording.set_monitor_input(settings.monitor_input);
+                recording.set_levels(settings.levels);
                 recording
                     .start(
                         &project_root,
-                        monitoring,
+                        settings.monitoring,
                         volume,
-                        effect_preset,
-                        &corrections,
+                        settings.default_effect,
+                        &settings.device_corrections_ms,
                     )
                     .map_err(|error| error.to_string())
             });
@@ -2885,13 +2980,8 @@ fn open_project(
     take_playback: Option<TakePlayback>,
 ) {
     thread::spawn(move || {
-        let loaded = load_project_for_playback(
-            &data,
-            &playback,
-            &project.path,
-            preferred_take,
-            take_playback,
-        );
+        let loaded =
+            load_project_for_playback(&playback, &project.path, preferred_take, take_playback);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else {
                 return;
@@ -2913,6 +3003,16 @@ fn open_project(
             } = match loaded {
                 Ok(loaded) => loaded,
                 Err(error) => {
+                    if let Ok(state) = data.lock()
+                        && let Some((index, take)) = state
+                            .takes
+                            .iter()
+                            .enumerate()
+                            .find(|(_, take)| Some(&take.id) == state.selected_take_id.as_ref())
+                    {
+                        ui.set_selected_take_index(i32::try_from(index).unwrap_or(i32::MAX));
+                        ui.set_effect_index(effect_index(take.effect));
+                    }
                     clear_pending_open(&data, generation);
                     ui.set_loading(false);
                     show_error(&ui, error);
@@ -2924,6 +3024,12 @@ fn open_project(
                 .as_ref()
                 .and_then(|id| takes.iter().position(|take| take.id == *id))
                 .unwrap_or(0);
+            if let Some(take) = takes.get(selected_index) {
+                ui.set_effect_index(effect_index(take.effect));
+                if let VocalEffectPreset::Custom(voice) = take.effect {
+                    ui.set_take_tuning(voice.into());
+                }
+            }
             let take_options = take_options(
                 takes.len(),
                 GuiLanguage::from_index(ui.get_language_index()).unwrap_or_default(),
@@ -2966,7 +3072,6 @@ fn open_project(
 }
 
 fn render_selected_take(
-    data: &Mutex<AppData>,
     project: &mut k3_core::Project,
     take_id: &str,
     action: TakePlayback,
@@ -2984,22 +3089,19 @@ fn render_selected_take(
             Some(project.with_take_correction(take_id, ms))
         }
         TakePlayback::SavedPaused => return Ok(()),
-        TakePlayback::FromStart | TakePlayback::KeepPosition => None,
+        TakePlayback::FromStart | TakePlayback::KeepPosition | TakePlayback::ApplyEffect(_) => None,
+    };
+    let effect = match action {
+        TakePlayback::ApplyEffect(preset) => preset,
+        _ => project
+            .take(take_id)
+            .ok_or("The selected take is no longer available")?
+            .effect_preset(),
     };
     let rendered = if let Some(updated) = staged {
         *project = updated.map_err(|error| error.to_string())?;
-        let effect = project
-            .take(take_id)
-            .ok_or("The selected take is no longer available")?
-            .effect_preset();
         k3_app::render_and_save_take(project, take_id, effect).map(Some)
     } else {
-        let effect = data
-            .lock()
-            .map_err(|error| error.to_string())?
-            .settings
-            .recording
-            .default_effect;
         ensure_take_render(project, take_id, effect)
     }
     .map_err(|error| error.to_string())?;
@@ -3019,7 +3121,6 @@ struct PreparedPlayback {
 }
 
 fn load_project_for_playback(
-    data: &Mutex<AppData>,
     playback: &PlaybackService,
     root: &Path,
     preferred_take: Option<String>,
@@ -3055,19 +3156,13 @@ fn load_project_for_playback(
     let mut project = FileProjectRepository
         .open(root)
         .map_err(|error| error.to_string())?;
-    let takes = project
-        .takes()
-        .iter()
-        .map(|take| TakeChoice {
-            id: take.id().to_owned(),
-        })
-        .collect::<Vec<_>>();
-    let selected = preferred_take.filter(|id| takes.iter().any(|take| take.id == *id));
+    let selected = preferred_take.filter(|id| project.take(id).is_some());
     // Never fall back to the latest take for a write requested on another one.
     if matches!(
         take_playback,
         Some(
             TakePlayback::SavedPaused
+                | TakePlayback::ApplyEffect(_)
                 | TakePlayback::ApplyVocalLevel(_)
                 | TakePlayback::ApplyCorrection(_)
         )
@@ -3075,12 +3170,20 @@ fn load_project_for_playback(
     {
         return Err("The selected take is no longer available".into());
     }
-    let selected = selected.or_else(|| takes.last().map(|take| take.id.clone()));
+    let selected = selected.or_else(|| project.takes().last().map(|take| take.id().to_owned()));
     if let Some(action) = take_playback
         && let Some(take_id) = selected.as_deref()
     {
-        render_selected_take(data, &mut project, take_id, action)?;
+        render_selected_take(&mut project, take_id, action)?;
     }
+    let takes = project
+        .takes()
+        .iter()
+        .map(|take| TakeChoice {
+            id: take.id().to_owned(),
+            effect: take.effect_preset(),
+        })
+        .collect();
     let loaded = match selected.as_deref() {
         Some(take_id) => LoadedProject::from_project_with_lyrics_for_take(&project, take_id)
             .map_err(|error| error.to_string())?,

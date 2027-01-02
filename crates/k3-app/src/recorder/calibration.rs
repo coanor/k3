@@ -166,19 +166,25 @@ pub fn calibrate_recording_route(
     }
     let (sender, receiver) = mpsc::sync_channel(WRITER_QUEUE_DEPTH);
     let first_capture = Arc::new(CaptureTimes::default());
-    let overrun = Arc::new(AtomicBool::new(false));
+    let loss = Arc::new(super::CaptureLoss::default());
     let stream_error = Arc::new(Mutex::new(None));
     let state = CaptureState {
         first_capture: Arc::clone(&first_capture),
         epoch: player.epoch(),
         sender,
-        overrun: Arc::clone(&overrun),
+        loss: Arc::clone(&loss),
         captured_samples: Arc::default(),
         pause: Arc::default(),
         stream_error: Arc::clone(&stream_error),
     };
-    let stream = build_stream(&device, &config, supported.sample_format(), state, None)
-        .map_err(|_| Device)?;
+    let stream = build_stream(
+        &device,
+        &config,
+        supported.sample_format(),
+        super::InputMode::Capture(state),
+        None,
+    )
+    .map_err(|_| Device)?;
     let channels = usize::from(config.channels);
     let count = config.sample_rate as usize * CAPTURE_MS / 1000 * channels;
     let mut mic = Vec::with_capacity(count);
@@ -192,7 +198,7 @@ pub fn calibrate_recording_route(
         if cancel.load(Ordering::Acquire) {
             return Err(Cancelled);
         }
-        if Instant::now() >= deadline || overrun.load(Ordering::Relaxed) {
+        if Instant::now() >= deadline || loss.total() > 0 {
             return Err(Device);
         }
         match receiver.recv_timeout(Duration::from_millis(25)) {

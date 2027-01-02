@@ -9,6 +9,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 hound = "3.5.1"
 k3-audio = { path = "../k3-audio" }
 k3-core = { path = "../k3-core" }
+k3-dsp = { path = "../k3-dsp" }
 lofty = "0.24.0"
 rodio = "0.22.2"
 rtrb = "0.3.4"
@@ -19,6 +20,7 @@ symphonia-core = "0.5.5"
 thiserror.workspace = true
 ureq = { version = "3.4.0", features = ["json"] }
 uuid.workspace = true
+triple_buffer = "9.0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 jack = "0.14.0"

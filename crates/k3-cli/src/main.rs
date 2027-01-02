@@ -143,6 +143,7 @@ enum EffectArgument {
     Ktv,
     Theater,
     Church,
+    Live,
 }
 
 impl From<EffectArgument> for k3_core::VocalEffectPreset {
@@ -153,6 +154,7 @@ impl From<EffectArgument> for k3_core::VocalEffectPreset {
             EffectArgument::Ktv => Self::Ktv,
             EffectArgument::Theater => Self::Theater,
             EffectArgument::Church => Self::Church,
+            EffectArgument::Live => Self::Live,
         }
     }
 }

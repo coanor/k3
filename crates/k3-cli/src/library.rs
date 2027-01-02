@@ -115,8 +115,10 @@ pub struct LyricsConfig {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct RecordingConfig {
-    #[serde(default)]
+    #[serde(flatten, with = "k3_app::recording_effect")]
     pub default_effect: VocalEffectPreset,
+    #[serde(default)]
+    pub monitor_input: k3_app::MonitorInput,
     #[serde(default)]
     pub format: k3_app::RecordingFormat,
 }

@@ -52,7 +52,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn focusrite_position_uses_clock_units_and_only_previous_writes() {
+    fn position_uses_clock_units_and_only_previous_writes() {
         let mut cursor = RenderPosition::new(48_000, 384_000);
         // Initial silence is submitted while the device clock is stationary.
         for frames in [1056, 480, 480, 480, 480] {
