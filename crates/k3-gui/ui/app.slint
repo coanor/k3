@@ -40,7 +40,7 @@ component ProjectIcon inherits Rectangle {
         source: root.icon;
         colorize: root.tint;
     }
-    Tooltip { text: root.description; }
+    Tooltip { text: @markdown("\{root.description}"); }
 }
 
 export struct BackgroundProgress {
